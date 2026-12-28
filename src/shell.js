@@ -91,11 +91,14 @@ export function registerServiceWorker() {
     navigator.serviceWorker
       .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
-        reg.update();
-        setInterval(() => reg.update(), 30 * 60 * 1000); // 長時間開きっぱなし対策
+        // **失敗は黙って見送る。** オフラインでは必ず失敗するので、拾わないと
+        // crash.js が「非同期処理でエラー」の帯を出してしまう(次の機会にまた確かめる)
+        const check = () => reg.update().catch(() => {});
+        check();
+        setInterval(check, 30 * 60 * 1000); // 長時間開きっぱなし対策
         // ホーム画面アプリは前面に戻っただけで再読込されないので、そこでも確認する
         document.addEventListener('visibilitychange', () => {
-          if (!document.hidden) reg.update();
+          if (!document.hidden) check();
         });
       })
       .catch((e) => console.warn('SW登録失敗:', e));
