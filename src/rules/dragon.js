@@ -1,18 +1,24 @@
+// @ts-check
 // ドラゴンの島(独自ルール第3弾)
 // 盗賊の代わりにドラゴンが島に棲む。ゾロ目で暴走し、最も豊かなヘックスを
 // 炎上させる。見張り塔で襲撃を撃退すると財宝(+1点+資源1枚)を得る。
+
+/** @import { Board, Cost, GameState, HexId, Pid, Resource, VertexId } from '../types.d.ts' */
 
 import { LAYOUT, PIPS, TERRAIN_RESOURCE } from './board.js';
 import { rngInt } from '../rng.js';
 import { RESOURCES, addLog } from './../state.js';
 import { grantResource } from './build.js';
 
+/** @type {Cost} */
 export const TOWER_COST = { wood: 1, brick: 1, ore: 1 };
 export const MAX_TOWERS = 2;
 export const BURN_TURNS = 8; // 炎上の継続(手番数)
 
 // ドラゴンの巣: 最も出目の良い山ヘックス(なければ砂漠)
+/** @param {Board} board */
 export function dragonNestHex(board) {
+  /** @type {HexId | null} */
   let best = null;
   let bestPips = -1;
   for (const hid of board.hexIds) {
@@ -23,14 +29,25 @@ export function dragonNestHex(board) {
       best = hid;
     }
   }
-  return best ?? board.hexIds.find((h) => board.hexes[h].terrain === 'desert');
+  // どちらかは必ずある(山か砂漠の無い盤は作らない)
+  return best
+    ?? /** @type {HexId} */ (board.hexIds.find((h) => board.hexes[h].terrain === 'desert'));
 }
 
+/**
+ * @param {GameState} state
+ * @param {HexId} hid
+ */
 export function isBurning(state, hid) {
   return (state.burned?.[hid] ?? 0) > state.turn;
 }
 
 // 見張り塔の建設可否
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function canBuildTower(state, pid, vid) {
   const b = state.buildings[vid];
   if (!b || b.player !== pid) return '自分の開拓地・都市の上に建てます';
@@ -41,6 +58,11 @@ export function canBuildTower(state, pid, vid) {
 }
 
 // vid のプレイヤーの塔が hid に隣接しているか
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {HexId} hid
+ */
 function towerProtects(state, pid, hid) {
   return LAYOUT.hexVertices[hid].some(
     (vid) => state.towers[vid] === pid,
@@ -48,6 +70,10 @@ function towerProtects(state, pid, hid) {
 }
 
 // 財宝獲得: +1点(computePoints で加算)+ 銀行からランダム資源1枚
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function grantTreasure(state, pid) {
   const p = state.players[pid];
   p.treasures += 1;
@@ -64,7 +90,9 @@ export function grantTreasure(state, pid) {
 
 // 暴走の襲撃先: 産出価値(pips × 建物重み)が最大の土地ヘックス。
 // 炎上中・現在地は除く。候補がなければ null(巣へ帰る)。
+/** @param {GameState} state */
 export function rampageTarget(state) {
+  /** @type {HexId | null} */
   let best = null;
   let bestValue = 0;
   for (const hid of state.board.hexIds) {
@@ -87,10 +115,11 @@ export function rampageTarget(state) {
 }
 
 // ゾロ目の暴走を解決する(資源分配の後に呼ぶ)
+/** @param {GameState} state */
 export function resolveRampage(state) {
   const target = rampageTarget(state);
   if (target == null) {
-    state.board.robber = state.dragon.nestHex;
+    if (state.dragon) state.board.robber = state.dragon.nestHex;
     addLog(state, '🐉 ドラゴンは獲物を見つけられず、巣へ帰りました');
     return;
   }
@@ -100,6 +129,7 @@ export function resolveRampage(state) {
   addLog(state, `🐉🔥 ドラゴンが暴走! ${num}のヘックスが炎上(${BURN_TURNS}手番 産出停止)`);
 
   // 隣接プレイヤー: 見張り塔があれば撃退して財宝、なければ1枚奪われる
+  /** @type {Set<Pid>} */
   const victims = new Set();
   for (const vid of LAYOUT.hexVertices[target]) {
     const b = state.buildings[vid];
@@ -112,6 +142,7 @@ export function resolveRampage(state) {
       continue;
     }
     const t = state.players[pid];
+    /** @type {Resource[]} */
     const pool = [];
     for (const r of RESOURCES) for (let i = 0; i < t.resources[r]; i++) pool.push(r);
     if (!pool.length) continue;

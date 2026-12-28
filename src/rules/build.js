@@ -1,10 +1,19 @@
+// @ts-check
 // 建設可否判定・コスト(設計書 §5)
 // すべて純粋関数。エラー理由の文字列 or null(合法)を返す。
+
+/**
+ * @import {
+ *   Cost, EdgeId, GameState, Pid, Player, Resource, Verdict, VertexId,
+ * } from '../types.d.ts'
+ */
 
 import { LAYOUT, vertexHexesOf } from './board.js';
 import { isLandHex } from './sea.js';
 import { RESOURCES } from '../state.js';
+import { entriesOf } from '../typed.js';
 
+/** @type {Record<'road' | 'settlement' | 'city' | 'devCard', Cost>} */
 export const COSTS = {
   road: { wood: 1, brick: 1 },
   settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
@@ -14,6 +23,7 @@ export const COSTS = {
 
 export const PIECE_LIMITS = { road: 15, settlement: 5, city: 4 };
 
+/** @param {Player} player */
 export function totalResources(player) {
   return RESOURCES.reduce((s, r) => s + player.resources[r], 0);
 }
@@ -21,6 +31,7 @@ export function totalResources(player) {
 // 手札総数(資源 + 商品)。7 の捨て札判定に使う。
 // オンライン対戦で他人を見ているときは内訳が伏せられている(hiddenCards が実数)。
 // 枚数そのものは公開情報なので、ここで足して見え方を揃える。
+/** @param {Player} player */
 export function totalCards(player) {
   const com = player.commodities
     ? Object.values(player.commodities).reduce((a, b) => a + b, 0)
@@ -29,11 +40,16 @@ export function totalCards(player) {
 }
 
 // この手札は伏せられているか(オンラインで他人の手札を見ているとき)
+/** @param {Player} player */
 export function handHidden(player) {
   return !!player?.hidden;
 }
 
 // 手札上限(基本 7、城壁1枚につき +2。設計書 §9.6)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function handLimit(state, pid) {
   if (state.mode !== 'cak') return 7;
   const walls = Object.values(state.walls).filter((p) => p === pid).length;
@@ -41,12 +57,22 @@ export function handLimit(state, pid) {
 }
 
 export const WALL_LIMIT = 3;
+/** @type {Cost} */
 export const WALL_COST = { brick: 2 };
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function wallsLeft(state, pid) {
   return WALL_LIMIT - Object.values(state.walls ?? {}).filter((x) => x === pid).length;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function canBuildWall(state, pid, vid) {
   const b = state.buildings[vid];
   if (!b || b.player !== pid || b.type !== 'city') return '自分の都市の下にのみ建てられます';
@@ -56,19 +82,34 @@ export function canBuildWall(state, pid, vid) {
   return null;
 }
 
+/**
+ * @param {Player} player
+ * @param {Cost} cost
+ */
 export function canAfford(player, cost) {
-  return Object.entries(cost).every(([r, n]) => player.resources[r] >= n);
+  return entriesOf(cost).every(([r, n]) => player.resources[r] >= n);
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Cost} cost
+ */
 export function payCost(state, pid, cost) {
   const p = state.players[pid];
-  for (const [r, n] of Object.entries(cost)) {
+  for (const [r, n] of entriesOf(cost)) {
     p.resources[r] -= n;
     state.bank.resources[r] += n;
   }
 }
 
 // 銀行から資源を渡す(在庫の範囲で)。実際に渡した枚数を返す。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Resource} res
+ * @param {number} n
+ */
 export function grantResource(state, pid, res, n) {
   const give = Math.min(n, state.bank.resources[res]);
   state.bank.resources[res] -= give;
@@ -78,10 +119,20 @@ export function grantResource(state, pid, res, n) {
 
 // 手元に残っているコマの数。盤上のコマを数えて引くだけなので、
 // 開拓地を都市に置き換えると開拓地のコマが自動で1つ戻る(公式ルールどおり)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {'road' | 'settlement' | 'city'} type
+ */
 export function piecesLeft(state, pid, type) {
   return PIECE_LIMITS[type] - countPieces(state, pid, type);
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {'road' | 'settlement' | 'city'} type
+ */
 export function countPieces(state, pid, type) {
   if (type === 'road') {
     return Object.values(state.roads).filter((r) => r.player === pid).length;
@@ -90,6 +141,13 @@ export function countPieces(state, pid, type) {
 }
 
 // 開拓地: 空き頂点 + 距離ルール + (通常時)自分の道に接続
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vertexId
+ * @param {{ needRoad?: boolean }} opts
+ * @returns {Verdict}
+ */
 export function canPlaceSettlement(state, pid, vertexId, { needRoad = true } = {}) {
   if (!LAYOUT.vertices[vertexId]) return '不正な頂点です';
   // レイアウトには盤外の頂点も含まれるので、盤に接しているかを見る
@@ -116,6 +174,13 @@ export function canPlaceSettlement(state, pid, vertexId, { needRoad = true } = {
 // requireVertex: 初期配置用(その頂点に接する辺のみ)
 // extraRoads: 街道建設カードの2本目判定用の仮想追加道 { edgeId: true }
 // extraShips: 同じカードで先に置く船(航海者たち。同じ辺を二重に使わせない)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {EdgeId} edgeId
+ * @param {{ requireVertex?: VertexId | null, extraRoads?: Record<EdgeId, boolean> | null, extraShips?: Record<EdgeId, boolean> | null }} opts
+ * @returns {Verdict}
+ */
 export function canPlaceRoad(
   state, pid, edgeId, { requireVertex = null, extraRoads = null, extraShips = null } = {},
 ) {
@@ -134,7 +199,7 @@ export function canPlaceRoad(
     if (!edge.v.includes(requireVertex)) return '開拓地に隣接する辺を選んでください';
     return null;
   }
-  const ownRoad = (eid) => state.roads[eid]?.player === pid || extraRoads?.[eid];
+  const ownRoad = (/** @type {EdgeId} */ eid) => state.roads[eid]?.player === pid || extraRoads?.[eid];
   for (const v of edge.v) {
     const b = state.buildings[v];
     const k = state.knights?.[v];
@@ -147,6 +212,11 @@ export function canPlaceRoad(
 }
 
 // 都市: 自分の開拓地の上にのみ
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vertexId
+ */
 export function canPlaceCity(state, pid, vertexId) {
   const b = state.buildings[vertexId];
   if (!b || b.player !== pid || b.type !== 'settlement') {

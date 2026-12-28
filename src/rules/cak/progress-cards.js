@@ -1,20 +1,43 @@
+// @ts-check
 // 進歩カード(設計書 §9.5)— Phase 3: 公式構成の全54枚(3系統×18枚)
 // カード効果はプラグイン実装: { deck, count, name, icon, desc, needsParams,
 //   preRoll?, vp?, validate(state,pid,params), play(state,pid,params) }
 // CPU の使用判断は ai/progress-ai.js 側のプラグインが担当する。
 
+/**
+ * @import {
+ *   CardKey, Commodity, EdgeId, GameState, PerPlayer, Pid, Player, ProgressCardDef,
+ *   Resource, Terrain, Track,
+ * } from '../../types.d.ts'
+ */
+
+import { entriesOf } from '../../typed.js';
 import { LAYOUT, TERRAIN_RESOURCE, boardVertexIds } from '../board.js';
 import { rngInt } from '../../rng.js';
-import { RESOURCES, RES_JP, addLog } from '../../state.js';
+import { RESOURCES, RES_JP, addLog, isResource } from '../../state.js';
 import { grantResource, handHidden, totalCards, canBuildWall, canPlaceRoad } from '../build.js';
 import { updateLongestRoad, computePoints } from '../victory.js';
 import { applyRoadBuilding, validateRoadBuilding } from '../road-building.js';
 import { countKnights, canPromoteKnight, displaceKnight, KNIGHT_LIMIT_PER_LEVEL } from './knights.js';
 import { TRACKS, MAX_IMPROVEMENT } from './improvements.js';
 
+/** @type {Commodity[]} */
 export const COMMODITIES = ['cloth', 'coin', 'paper'];
+/**
+ * 商品の名前か
+ * @param {unknown} k
+ * @returns {k is Commodity}
+ */
+export const isCommodity = (k) => COMMODITIES.includes(/** @type {Commodity} */ (k));
+/** @type {Record<Commodity, string>} */
 export const COM_JP = { cloth: '布', coin: 'コイン', paper: '紙' };
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Commodity} com
+ * @param {number} [n]
+ */
 export function grantCommodity(state, pid, com, n = 1) {
   const give = Math.min(n, state.bank.commodities[com]);
   state.bank.commodities[com] -= give;
@@ -22,24 +45,36 @@ export function grantCommodity(state, pid, com, n = 1) {
   return give;
 }
 
+/**
+ * @param {Player} player
+ * @param {CardKey} key
+ */
 function cardKeyCount(player, key) {
-  return RESOURCES.includes(key) ? player.resources[key] : player.commodities[key];
+  return isResource(key) ? player.resources[key] : player.commodities[key];
 }
 
 // from の手札からランダムに n 枚を to に移す(資源+商品)。移った内訳を返す。
+/**
+ * @param {GameState} state
+ * @param {Pid} fromPid
+ * @param {Pid} toPid
+ * @param {number} n
+ */
 function stealRandomCards(state, fromPid, toPid, n) {
   const from = state.players[fromPid];
   const to = state.players[toPid];
+  /** @type {CardKey[]} */
   const taken = [];
   for (let i = 0; i < n; i++) {
+    /** @type {CardKey[]} */
     const pool = [];
-    for (const r of RESOURCES) for (let k = 0; k < from.resources[r]; k++) pool.push(['r', r]);
-    for (const c of COMMODITIES) for (let k = 0; k < from.commodities[c]; k++) pool.push(['c', c]);
+    for (const r of RESOURCES) for (let k = 0; k < from.resources[r]; k++) pool.push(r);
+    for (const c of COMMODITIES) for (let k = 0; k < from.commodities[c]; k++) pool.push(c);
     if (!pool.length) break;
     let idx;
     [state.rng, idx] = rngInt(state.rng, pool.length);
-    const [kind, key] = pool[idx];
-    if (kind === 'r') { from.resources[key]--; to.resources[key]++; }
+    const key = pool[idx];
+    if (isResource(key)) { from.resources[key]--; to.resources[key]++; }
     else { from.commodities[key]--; to.commodities[key]++; }
     taken.push(key);
   }
@@ -47,8 +82,13 @@ function stealRandomCards(state, fromPid, toPid, n) {
 }
 
 // 地形に隣接する自分の建物から資源を2枚ずつ得る(灌漑・鉱山)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Terrain} terrain
+ */
 function harvestTerrain(state, pid, terrain) {
-  const res = TERRAIN_RESOURCE[terrain];
+  const res = /** @type {Resource} */ (TERRAIN_RESOURCE[terrain]);
   let hexes = 0;
   for (const hid of state.board.hexIds) {
     if (state.board.hexes[hid].terrain !== terrain) continue;
@@ -62,6 +102,10 @@ function harvestTerrain(state, pid, terrain) {
 }
 
 // 「開いた道」= 少なくとも一端が持ち主の道・建物に繋がっていない道
+/**
+ * @param {GameState} state
+ * @param {EdgeId} eid
+ */
 function isOpenRoad(state, eid) {
   const road = state.roads[eid];
   if (!road) return false;
@@ -76,6 +120,10 @@ function isOpenRoad(state, eid) {
 }
 
 // その辺の道を外した state(判定用の使い捨て。元の state は変えない)
+/**
+ * @param {GameState} state
+ * @param {EdgeId} eid
+ */
 function roadsWithout(state, eid) {
   const roads = { ...state.roads };
   delete roads[eid];
@@ -83,11 +131,16 @@ function roadsWithout(state, eid) {
 }
 
 // 外交官で撤去できる道(自分のぶんも含む。開いた道すべて)
+/** @param {GameState} state */
 export function diplomatRemovable(state) {
   return Object.keys(state.roads).filter((eid) => isOpenRoad(state, eid));
 }
 
 // 外交官で移設できる自分の道
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function diplomatMovable(state, pid) {
   return Object.keys(state.roads).filter(
     (eid) => state.roads[eid].player === pid && isOpenRoad(state, eid),
@@ -95,6 +148,11 @@ export function diplomatMovable(state, pid) {
 }
 
 // その道を移設できる先。外した状態で普通に道を置ける辺。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {EdgeId} fromEdge
+ */
 export function diplomatDestinations(state, pid, fromEdge) {
   const sim = roadsWithout(state, fromEdge);
   return Object.keys(LAYOUT.edges).filter(
@@ -103,11 +161,20 @@ export function diplomatDestinations(state, pid, fromEdge) {
 }
 
 // 脱走兵で差し出せる騎士(その相手の騎士すべて)
+/**
+ * @param {GameState} state
+ * @param {Pid} target
+ */
 export function deserterKnights(state, target) {
   return Object.keys(state.knights).filter((vid) => state.knights[vid].player === target);
 }
 
 // 脱走してきた騎士を置けるレベル(コマ在庫の許す範囲で下げる。0なら置けない)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {number} level
+ */
 export function deserterLevel(state, pid, level) {
   let lv = level;
   while (lv >= 1 && countKnights(state, pid, lv) >= KNIGHT_LIMIT_PER_LEVEL) lv--;
@@ -115,6 +182,10 @@ export function deserterLevel(state, pid, level) {
 }
 
 // 脱走してきた騎士を置ける頂点(自分の道に隣接する空き頂点)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function deserterSpots(state, pid) {
   return boardVertexIds(state.board).filter(
     (v) =>
@@ -126,6 +197,10 @@ export function deserterSpots(state, pid) {
 // 商業港で商品を渡す人(商品を1枚以上持っている相手)。
 // オンラインでは相手の内訳が伏せられているので、手元では「手札があれば対象かも」
 // までしか分からない。緩めに通しておいてサーバーの判定に任せる。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function harborGivers(state, pid) {
   return state.players
     .filter((o) => o.id !== pid && (
@@ -135,21 +210,37 @@ export function harborGivers(state, pid) {
 }
 
 // 王家の婚礼で贈り物をする人(自分より勝利点が高く、手札がある相手)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function weddingGivers(state, pid) {
   return playersAbove(state, pid).filter((o) => totalCards(o) > 0).map((o) => o.id);
 }
 
 // 豪商で狙える相手(自分より勝利点が高く、手札がある相手)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function masterMerchantTargets(state, pid) {
   return playersAbove(state, pid).filter((o) => totalCards(o) > 0).map((o) => o.id);
 }
 
 // 豪商で奪う枚数(相手の手札が1枚しかなければ1枚)
+/**
+ * @param {GameState} state
+ * @param {Pid} target
+ */
 export function masterMerchantTake(state, target) {
   return Math.min(2, totalCards(state.players[target]));
 }
 
 // スパイで狙える相手(進歩カードを持っている相手)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function spyTargets(state, pid) {
   return state.players
     .filter((o) => o.id !== pid && o.progressCards.length > 0)
@@ -157,11 +248,20 @@ export function spyTargets(state, pid) {
 }
 
 // 王家の婚礼で渡す枚数(手札が1枚しかなければ1枚)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function weddingGiftSize(state, pid) {
   return Math.min(2, totalCards(state.players[pid]));
 }
 
 // 自分より勝利点が高い(または以上の)プレイヤー一覧
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {{ orEqual?: boolean }} opts
+ */
 function playersAbove(state, pid, { orEqual = false } = {}) {
   const mine = computePoints(state, pid);
   return state.players.filter((o) => {
@@ -171,6 +271,7 @@ function playersAbove(state, pid, { orEqual = false } = {}) {
   });
 }
 
+/** @type {Record<string, ProgressCardDef>} */
 export const PROGRESS_CARDS = {
   // ================= 交易(黄)18枚 =================
 
@@ -191,7 +292,10 @@ export const PROGRESS_CARDS = {
     },
     play(state, pid, params) {
       state.merchant = { hexId: params.hexId, player: pid };
-      const res = TERRAIN_RESOURCE[state.board.hexes[params.hexId].terrain];
+      // 資源の出るヘックスかは validate が見ている
+      const res = /** @type {Resource} */ (
+        TERRAIN_RESOURCE[state.board.hexes[params.hexId].terrain]
+      );
       addLog(state, `🧑‍💼 ${state.players[pid].name}が商人を配置(${RES_JP[res]}2:1+1点)`);
     },
   },
@@ -203,12 +307,12 @@ export const PROGRESS_CARDS = {
     needsParams: 'cardKey',
     validate(state, pid, params) {
       const k = params?.key;
-      if (!RESOURCES.includes(k) && !COMMODITIES.includes(k)) return '資源か商品を選んでください';
+      if (!isResource(k) && !isCommodity(k)) return '資源か商品を選んでください';
       return null;
     },
     play(state, pid, params) {
       state.turnFlags.fleet = params.key;
-      const jp = RES_JP[params.key] ?? COM_JP[params.key];
+      const jp = isResource(params.key) ? RES_JP[params.key] : COM_JP[params.key];
       addLog(state, `⛴️ ${state.players[pid].name}はこのターン${jp}を2:1で交易可能`);
     },
   },
@@ -219,7 +323,7 @@ export const PROGRESS_CARDS = {
     desc: '資源を1種指定し、各プレイヤーから最大2枚ずつもらう',
     needsParams: 'resource',
     validate(state, pid, params) {
-      if (!RESOURCES.includes(params?.resource)) return '資源を選んでください';
+      if (!isResource(params?.resource)) return '資源を選んでください';
       return null;
     },
     play(state, pid, params) {
@@ -242,7 +346,7 @@ export const PROGRESS_CARDS = {
     desc: '商品を1種指定し、各プレイヤーから1枚ずつもらう',
     needsParams: 'commodity',
     validate(state, pid, params) {
-      if (!COMMODITIES.includes(params?.commodity)) return '商品を選んでください';
+      if (!isCommodity(params?.commodity)) return '商品を選んでください';
       return null;
     },
     play(state, pid, params) {
@@ -297,7 +401,7 @@ export const PROGRESS_CARDS = {
     needsParams: 'resource',
     validate(state, pid, params) {
       const r = params?.resource;
-      if (!RESOURCES.includes(r)) return '渡す資源を選んでください';
+      if (!isResource(r)) return '渡す資源を選んでください';
       if (state.players[pid].resources[r] < 1) return 'その資源を持っていません';
       if (harborGivers(state, pid).length === 0) return '商品を持つ相手がいません';
       return null;
@@ -332,6 +436,7 @@ export const PROGRESS_CARDS = {
     },
     play(state, pid, params) {
       state.board.robber = params.hexId;
+      /** @type {Set<Pid>} */
       const victims = new Set();
       for (const vid of LAYOUT.hexVertices[params.hexId]) {
         const b = state.buildings[vid];
@@ -451,6 +556,7 @@ export const PROGRESS_CARDS = {
       return null;
     },
     play(state, pid) {
+      /** @type {PerPlayer} */
       const required = {};
       for (const o of playersAbove(state, pid, { orEqual: true })) {
         const n = totalCards(o);
@@ -539,7 +645,7 @@ export const PROGRESS_CARDS = {
     needsParams: 'dice',
     preRoll: true,
     validate(state, pid, params) {
-      const ok = (n) => Number.isInteger(n) && n >= 1 && n <= 6;
+      const ok = (/** @type {number} */ n) => Number.isInteger(n) && n >= 1 && n <= 6;
       if (!ok(params?.red) || !ok(params?.yellow)) return '出目を2つ選んでください';
       return null;
     },
@@ -688,7 +794,9 @@ export const PROGRESS_CARDS = {
 };
 
 // 公式構成: 各系統18枚(count の合計)
+/** @returns {Record<Track, string[]>} */
 export function buildProgressDecks() {
+  /** @type {Record<Track, string[]>} */
   const decks = { trade: [], politics: [], science: [] };
   for (const [id, def] of Object.entries(PROGRESS_CARDS)) {
     for (let i = 0; i < def.count; i++) decks[def.deck].push(id);
@@ -698,15 +806,20 @@ export function buildProgressDecks() {
 
 export const PROGRESS_HAND_LIMIT = 4;
 
+/** @type {Record<Track, string>} */
 export const TRACK_JP_SHORT = { trade: '交易', politics: '政治', science: '科学' };
 
 // 指定の山から1枚引いて手札に加える。引けたら true。
 // 勝利点カードは引いた瞬間に公開されて得点になる(手札には入らない)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Track} track
+ */
 export function drawProgressCard(state, pid, track) {
   const p = state.players[pid];
-  const deck = state.bank.progressDecks[track];
-  if (!deck?.length) return false;
-  const cardId = deck.pop();
+  const cardId = state.bank.progressDecks?.[track]?.pop();
+  if (cardId == null) return false;
   if (PROGRESS_CARDS[cardId].vp) {
     p.progressVP += 1;
     addLog(state, `${p.name}が進歩カード「${PROGRESS_CARDS[cardId].name}」を公開! +1点`);
@@ -720,6 +833,11 @@ export function drawProgressCard(state, pid, track) {
 }
 
 // イベントダイスの色 + 赤ダイス目 ≦ 系統Lv+1 で進歩カード獲得(設計書 §9.4)
+/**
+ * @param {GameState} state
+ * @param {Track} track
+ * @param {number} redDie
+ */
 export function distributeProgressCards(state, track, redDie) {
   for (const p of state.players) {
     const lv = p.improvements[track];

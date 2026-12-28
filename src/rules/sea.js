@@ -1,3 +1,4 @@
+// @ts-check
 // 航海者たち(公式拡張)。基本ルールに海と船を足す。
 //
 // - 盤は半径4(61マス)。本島19マス + 2マスの小島5つ + 海32マス
@@ -8,6 +9,13 @@
 // - 金鉱は好きな資源を産む(開拓地1枚・都市2枚)
 // - 本島以外の島に初めて開拓地を建てると +2 点
 
+/**
+ * @import {
+ *   Board, Cost, EdgeId, GameState, Hex, HexId, PerPlayer, Pid, PortType, Terrain, Verdict,
+ *   VertexId,
+ * } from '../types.d.ts'
+ */
+
 import {
   LAYOUT, BOARD_RADIUS, MAX_BOARD_RADIUS,
   hexKey, hexIdsWithin, boardGeometry, edgeIdOf,
@@ -15,6 +23,7 @@ import {
 import { shuffled } from '../rng.js';
 
 export const SEA_VICTORY_POINTS = 13;
+/** @type {Cost} */
 export const SHIP_COST = { wood: 1, sheep: 1 };
 export const SHIP_LIMIT = 15;
 export const NEW_ISLAND_VP = 2;
@@ -22,6 +31,7 @@ export const NEW_ISLAND_VP = 2;
 // 小島: リング4(盤のいちばん外側)に2マスずつ5つ。
 // リング3が丸ごと海なので、本島とは自動的に切り離される。
 // 島どうしのあいだにも海を3マスずつ空けてある。
+/** @type {[number, number][][]} */
 const ISLAND_COORDS = [
   [[4, 0], [4, -1]],
   [[3, -4], [2, -4]],
@@ -41,6 +51,7 @@ export function seaIslandHexes() {
 }
 
 // 本島19マスは基本の盤と同じ地形分布。小島10マスには金鉱2つを混ぜる。
+/** @type {Terrain[]} */
 const MAIN_TERRAINS = [
   ...Array(4).fill('forest'),
   ...Array(4).fill('pasture'),
@@ -49,6 +60,7 @@ const MAIN_TERRAINS = [
   ...Array(3).fill('mountain'),
   'desert',
 ];
+/** @type {Terrain[]} */
 const ISLAND_TERRAINS = [
   'gold', 'gold',
   'forest', 'forest', 'pasture', 'pasture', 'field', 'field', 'hill', 'mountain',
@@ -60,23 +72,40 @@ const ISLAND_TOKENS = [4, 5, 5, 6, 8, 9, 9, 10, 10, 11];
 const MAIN_TOKENS = [2, 2, 3, 3, 3, 4, 4, 5, 6, 6, 8, 8, 9, 10, 11, 11, 12, 12];
 
 // 港: 本島の海岸線に等間隔で置く。本島は基本の盤と同じ形なので構成も同じ9つ。
+/** @type {PortType[]} */
 const SEA_PORT_POOL = ['3:1', '3:1', '3:1', '3:1', 'wood', 'brick', 'sheep', 'wheat', 'ore'];
 
+/**
+ * @param {Board} board
+ * @param {HexId} hid
+ */
 export function isSeaHex(board, hid) {
   return board.hexes[hid]?.terrain === 'sea';
 }
 
+/**
+ * @param {Board} board
+ * @param {HexId} hid
+ */
 export function isLandHex(board, hid) {
   const t = board.hexes[hid]?.terrain;
   return t != null && t !== 'sea';
 }
 
 // 船を置ける辺 = 海のヘックスに面している辺
+/**
+ * @param {Board} board
+ * @param {EdgeId} eid
+ */
 export function isShipEdge(board, eid) {
   return (LAYOUT.edges[eid]?.hexes ?? []).some((h) => isSeaHex(board, h));
 }
 
 // 道を置ける辺 = 陸のヘックスに面している辺(海岸線は道も船も置ける)
+/**
+ * @param {Board} board
+ * @param {EdgeId} eid
+ */
 export function isRoadEdge(board, eid) {
   const hexes = LAYOUT.edges[eid]?.hexes ?? [];
   if (!hexes.some((h) => board.hexes[h])) return false;
@@ -85,6 +114,10 @@ export function isRoadEdge(board, eid) {
 }
 
 // 本島の海岸線(陸のヘックスがちょうど1つ接する辺)。港の配置候補。
+/**
+ * @param {Board} board
+ * @param {HexId[] | null} [hexIds]
+ */
 export function shoreEdgesOf(board, hexIds = null) {
   const ids = hexIds ?? boardGeometry(board.hexIds).edgeIds;
   return ids
@@ -97,8 +130,13 @@ export function shoreEdgesOf(board, hexIds = null) {
 }
 
 // 陸ヘックスを連結成分に分けて島番号をふる(0 が本島)
+/**
+ * @param {Record<HexId, Hex>} hexes
+ * @param {HexId[]} hexIds
+ */
 function computeIslands(hexes, hexIds) {
   const land = hexIds.filter((hid) => hexes[hid] && hexes[hid].terrain !== 'sea');
+  /** @type {Record<HexId, number>} */
   const islandOf = {};
   let next = 0;
   for (const start of land) {
@@ -107,7 +145,7 @@ function computeIslands(hexes, hexIds) {
     const stack = [start];
     islandOf[start] = id;
     while (stack.length) {
-      const hid = stack.pop();
+      const hid = /** @type {HexId} */ (stack.pop());
       for (const nb of LAYOUT.hexNeighbors[hid]) {
         if (islandOf[nb] != null) continue;
         if (!hexes[nb] || hexes[nb].terrain === 'sea') continue;
@@ -120,6 +158,10 @@ function computeIslands(hexes, hexIds) {
 }
 
 // 頂点が属する島(接する陸ヘックスの島番号。陸に接していなければ null)
+/**
+ * @param {Board} board
+ * @param {VertexId} vid
+ */
 export function islandAtVertex(board, vid) {
   for (const hid of LAYOUT.vertexHexes[vid]) {
     const id = board.islandOf?.[hid];
@@ -129,12 +171,20 @@ export function islandAtVertex(board, vid) {
 }
 
 // 海賊がいるヘックスに面した辺(船の建設・移動を止める)
+/**
+ * @param {Board} board
+ * @param {EdgeId} eid
+ */
 export function pirateBlocks(board, eid) {
   if (board.pirate == null) return false;
   return (LAYOUT.edges[eid]?.hexes ?? []).includes(board.pirate);
 }
 
 // 盤面生成: [rng, board]
+/**
+ * @param {number} rng
+ * @returns {[number, Board]}
+ */
 export function generateSeaBoard(rng) {
   const hexIds = hexIdsWithin(MAX_BOARD_RADIUS);
   const mainIsland = seaMainIslandHexes();
@@ -142,6 +192,7 @@ export function generateSeaBoard(rng) {
   const mainSet = new Set(mainIsland);
   const islandSet = new Set(islands);
 
+  /** @type {Record<HexId, Hex> | null} */
   let hexes = null;
   for (let attempt = 0; attempt < 2000; attempt++) {
     let mainT, mainTok, islT, islTok;
@@ -150,6 +201,7 @@ export function generateSeaBoard(rng) {
     [rng, islT] = shuffled(rng, ISLAND_TERRAINS);
     [rng, islTok] = shuffled(rng, ISLAND_TOKENS);
 
+    /** @type {Record<HexId, Hex>} */
     const h = {};
     let mi = 0, mt = 0, ii = 0, it = 0;
     for (const hid of hexIds) {
@@ -179,7 +231,8 @@ export function generateSeaBoard(rng) {
   if (!hexes) throw new Error('盤面生成に失敗しました(航海者たち)');
 
   const islandOf = computeIslands(hexes, hexIds);
-  const board = { hexIds, hexes, islandOf };
+  // 港・盗賊・海賊は、この盤の海岸線を見ながら下で足す
+  const board = /** @type {Board} */ ({ hexIds, hexes, islandOf });
 
   // 港は本島の海岸線に等間隔で
   const shore = shoreEdgesOf(board).filter(
@@ -194,18 +247,26 @@ export function generateSeaBoard(rng) {
   }));
 
   // 盗賊は本島の砂漠、海賊は本島から離れた海(北の外洋)から始める
-  board.robber = mainIsland.find((hid) => hexes[hid].terrain === 'desert');
+  const land = hexes;
+  board.robber = /** @type {HexId} */ (mainIsland.find((hid) => land[hid].terrain === 'desert'));
   // 海賊は本島から離れた外洋(盤の北の縁)から始める
-  board.pirate = hexIds.find((hid) => hexes[hid].terrain === 'sea' && hexes[hid].r === -4)
-    ?? hexIds.find((hid) => hexes[hid].terrain === 'sea');
+  board.pirate = hexIds.find((hid) => land[hid].terrain === 'sea' && land[hid].r === -4)
+    ?? hexIds.find((hid) => land[hid].terrain === 'sea');
   return [rng, board];
 }
 
+/** @param {GameState} state */
 export function isSeaMode(state) {
   return state.mode === 'sea';
 }
 
 // 自分の船が接している辺(道と同じ扱いの接続判定に使う)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ * @param {{ skipEdge?: EdgeId | null, extra?: Record<EdgeId, boolean> | null }} opts
+ */
 export function hasOwnShipAt(state, pid, vid, { skipEdge = null, extra = null } = {}) {
   return LAYOUT.vertexEdges[vid].some(
     (eid) => eid !== skipEdge && (state.ships?.[eid]?.player === pid || extra?.[eid]),
@@ -215,6 +276,13 @@ export function hasOwnShipAt(state, pid, vid, { skipEdge = null, extra = null } 
 // 船を置けるか。海の辺 + 「自分の建物か自分の船」に接続 + 海賊がいない。
 // 道とは建物の上でしかつながらない(公式ルール)。
 // extraRoads: 同じカードで先に置く道(街道建設。同じ辺を二重に使わせない)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {EdgeId} edgeId
+ * @param {{ extraShips?: Record<EdgeId, boolean> | null, extraRoads?: Record<EdgeId, boolean> | null }} opts
+ * @returns {Verdict}
+ */
 export function canPlaceShip(state, pid, edgeId, { extraShips = null, extraRoads = null } = {}) {
   const board = state.board;
   const edge = LAYOUT.edges[edgeId];
@@ -241,7 +309,13 @@ export function canPlaceShip(state, pid, edgeId, { extraShips = null, extraRoads
 
 // 金鉱の産出: その出目で金鉱に接している建物の数(開拓地1・都市2)。
 // 盗賊がいる金鉱は止まる(普通の資源と同じ)。
+/**
+ * @param {GameState} state
+ * @param {number} total
+ * @returns {PerPlayer}
+ */
 export function goldGainForRoll(state, total) {
+  /** @type {PerPlayer} */
   const gains = {};
   for (const hid of state.board.hexIds) {
     const hex = state.board.hexes[hid];
@@ -257,7 +331,13 @@ export function goldGainForRoll(state, total) {
 }
 
 // 海賊を置いたときに略奪できる相手 = そのヘックスに面した辺に船を持つ人
+/**
+ * @param {GameState} state
+ * @param {HexId} hexId
+ * @param {Pid} pid
+ */
 export function pirateTargets(state, hexId, pid) {
+  /** @type {Set<Pid>} */
   const targets = new Set();
   for (const [eid, ship] of Object.entries(state.ships ?? {})) {
     if (ship.player === pid) continue;
@@ -269,7 +349,12 @@ export function pirateTargets(state, hexId, pid) {
 
 // 動かせる船 = 開いた航路の先端(片側の頂点に建物も他の自分の船もない)。
 // その手番に建てた船は動かせない。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function movableShips(state, pid) {
+  /** @type {EdgeId[]} */
   const out = [];
   for (const [eid, ship] of Object.entries(state.ships ?? {})) {
     if (ship.player !== pid) continue;

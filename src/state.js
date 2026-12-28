@@ -1,5 +1,12 @@
+// @ts-check
 // GameState 定義・初期化(設計書 §4)
 // 単一のシリアライズ可能なオブジェクト。Map は使わず plain object をIDで引く。
+
+/**
+ * @import {
+ *   DevCardType, DiceMode, Difficulty, FishToken, GameState, Mode, Player, Resource, Track,
+ * } from './types.d.ts'
+ */
 
 import { makeRng, shuffled } from './rng.js';
 import { generateBoard } from './rules/board.js';
@@ -8,9 +15,18 @@ import { dragonNestHex } from './rules/dragon.js';
 import { FISH_POOL } from './rules/fish.js';
 import { generateSeaBoard } from './rules/sea.js';
 
+/** @type {Resource[]} */
 export const RESOURCES = ['wood', 'brick', 'sheep', 'wheat', 'ore'];
+/**
+ * 資源の名前か(商品・でたらめな値と見分ける)
+ * @param {unknown} k
+ * @returns {k is Resource}
+ */
+export const isResource = (k) => RESOURCES.includes(/** @type {Resource} */ (k));
 
+/** @type {Record<Resource, string>} */
 export const RES_JP = { wood: '木材', brick: 'レンガ', sheep: '羊毛', wheat: '小麦', ore: '鉱石' };
+/** @type {Record<Resource, string>} */
 export const RES_JP_SHORT = { wood: '木', brick: '土', sheep: '羊', wheat: '麦', ore: '鉄' };
 
 export const DEV_JP = {
@@ -21,6 +37,10 @@ export const DEV_JP = {
   vp: '勝利点',
 };
 
+/** @type {Track[]} */
+const TRACK_IDS = ['trade', 'politics', 'science'];
+
+/** @type {DevCardType[]} */
 const DEV_POOL = [
   ...Array(14).fill('knight'),
   ...Array(5).fill('vp'),
@@ -38,6 +58,7 @@ export function zeroResources() {
 // 一覧を持っていると、モードを足したときに必ずどこかが取り残される
 // (実際、以前は同じ配列が6か所に散らばっていた)。
 // 並び順がそのまま画面の並び順になる。
+/** @type {{ id: Mode, label: string, note: string }[]} */
 export const MODES = [
   { id: 'base', label: '基本', note: '基本ルール' },
   { id: 'cak', label: '都市と騎士', note: '都市と騎士' },
@@ -46,12 +67,23 @@ export const MODES = [
   { id: 'sea', label: '⛵航海者', note: '航海者たち。盤が半径4に広がり海と船が入る' },
 ];
 export const MODE_IDS = MODES.map((m) => m.id);
+/**
+ * @param {any} m
+ * @returns {m is Mode}
+ */
 export const isMode = (m) => MODE_IDS.includes(m);
 // 画面の seg() が欲しい形([id, ラベル] の並び)
 export const modeOptions = () => MODES.map((m) => [m.id, m.label]);
 
 // humanIndex: 人間プレイヤーの位置(-1 なら全員CPU、セルフプレイ用)
 // mode: MODES の id のどれか
+/**
+ * @param {{
+ *   seed?: number, playerCount?: number, humanIndex?: number, names?: string[] | null,
+ *   mode?: Mode, difficulty?: Difficulty, diceMode?: DiceMode,
+ * }} [opts]
+ * @returns {GameState}
+ */
 export function createGame({
   seed = 1, playerCount = 4, humanIndex = 0, names = null, mode = 'base',
   difficulty = 'hard', // CPU難易度: 'easy' | 'normal' | 'hard'(評価ノイズ量)
@@ -64,6 +96,7 @@ export function createGame({
   // ドラゴンの島: ドラゴン(=盗賊コマ)は巣(最良の山)から始まる
   if (mode === 'dragon') board.robber = dragonNestHex(board);
 
+  /** @type {Player[]} */
   const players = [];
   for (let i = 0; i < playerCount; i++) {
     players.push({
@@ -92,19 +125,23 @@ export function createGame({
   let devDeck;
   [rng, devDeck] = shuffled(rng, DEV_POOL);
 
+  /** @type {FishToken[] | null} */
   let fishPool = null;
   if (mode === 'fish') [rng, fishPool] = shuffled(rng, FISH_POOL);
 
+  /** @type {GameState['bank']['progressDecks']} */
   let progressDecks = null;
   if (mode === 'cak') {
     const decks = buildProgressDecks();
-    progressDecks = {};
-    for (const t of ['trade', 'politics', 'science']) {
-      [rng, progressDecks[t]] = shuffled(rng, decks[t]);
+    const mixed = /** @type {Record<Track, string[]>} */ ({});
+    for (const t of TRACK_IDS) {
+      [rng, mixed[t]] = shuffled(rng, decks[t]);
     }
+    progressDecks = mixed;
   }
 
   // 初期配置: 1巡目 0..n-1、2巡目 n-1..0(スネーク)
+  /** @type {GameState['setup']['queue']} */
   const queue = [];
   for (let i = 0; i < playerCount; i++) queue.push({ player: i, round: 1 });
   for (let i = playerCount - 1; i >= 0; i--) queue.push({ player: i, round: 2 });
@@ -156,6 +193,10 @@ export function createGame({
   };
 }
 
+/**
+ * @param {GameState} state
+ * @param {string} msg
+ */
 export function addLog(state, msg) {
   state.log.push(msg);
   if (state.log.length > 200) state.log.splice(0, state.log.length - 200);

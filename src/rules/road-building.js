@@ -1,3 +1,4 @@
+// @ts-check
 // 街道建設(基本の発展カード / 都市と騎士の進歩カード)
 //
 // 公式では「道を2本、無料で建設する」。1本で切り上げる選択肢はないので、
@@ -6,21 +7,36 @@
 //
 // 発展カードと進歩カードで中身は同じなので、判定も適用もここに1本化する。
 
+/** @import { EdgeId, GameState, Pid, Piece, RoadBuildingParams, Verdict } from '../types.d.ts' */
+
 import { boardEdgeIds } from './board.js';
 import { canPlaceRoad } from './build.js';
 import { canPlaceShip, isRoadEdge } from './sea.js';
 import { updateLongestRoad } from './victory.js';
 import { addLog } from '../state.js';
 
+/** @typedef {{ edgeId: EdgeId, piece: Piece }} Placement */
+
 export const ROAD_BUILDING_PIECES = 2;
 
 // 辺に置く駒の種類。明示があればそれ、なければ陸に面していれば道・そうでなければ船。
+/**
+ * @param {GameState} state
+ * @param {EdgeId} edgeId
+ * @param {Piece | null} [piece]
+ * @returns {Piece}
+ */
 export function pieceForEdge(state, edgeId, piece = null) {
   if (piece === 'road' || piece === 'ship') return piece;
   return state.mode === 'sea' && !isRoadEdge(state.board, edgeId) ? 'ship' : 'road';
 }
 
 // params.edges と params.pieces を [{ edgeId, piece }] に正規化する
+/**
+ * @param {GameState} state
+ * @param {Partial<RoadBuildingParams> | undefined} params
+ * @returns {Placement[]}
+ */
 export function roadBuildingPlacements(state, params) {
   const edges = params?.edges ?? [];
   const pieces = params?.pieces ?? [];
@@ -30,8 +46,11 @@ export function roadBuildingPlacements(state, params) {
   }));
 }
 
+/** @param {Placement[]} placed */
 function extrasOf(placed) {
+  /** @type {Record<EdgeId, boolean>} */
   const extraRoads = {};
+  /** @type {Record<EdgeId, boolean>} */
   const extraShips = {};
   for (const p of placed) {
     if (p.piece === 'ship') extraShips[p.edgeId] = true;
@@ -41,8 +60,15 @@ function extrasOf(placed) {
 }
 
 // すでに placed を置いた前提で、次に置ける候補 [{ edgeId, piece }]
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Placement[]} [placed]
+ * @returns {Placement[]}
+ */
 export function roadBuildingSpots(state, pid, placed = []) {
   const opts = extrasOf(placed);
+  /** @type {Placement[]} */
   const out = [];
   for (const eid of boardEdgeIds(state.board)) {
     if (canPlaceRoad(state, pid, eid, opts) === null) out.push({ edgeId: eid, piece: 'road' });
@@ -56,6 +82,10 @@ export function roadBuildingSpots(state, pid, placed = []) {
 // 実際に置かなければならない数(公式は2。盤とコマの都合で置けない分だけ減る)。
 // 1本目の選び方で2本目が消えることはあり得るので、
 // 「2本置ける置き方が1つでもあるか」で見る。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function roadBuildingCount(state, pid) {
   const first = roadBuildingSpots(state, pid);
   if (first.length === 0) return 0;
@@ -66,6 +96,12 @@ export function roadBuildingCount(state, pid) {
 }
 
 // カードのパラメータ検証。エラー文字列 or null。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Partial<RoadBuildingParams> | undefined} params
+ * @returns {Verdict}
+ */
 export function validateRoadBuilding(state, pid, params) {
   const placed = roadBuildingPlacements(state, params);
   const need = roadBuildingCount(state, pid);
@@ -75,6 +111,7 @@ export function validateRoadBuilding(state, pid, params) {
       ? `${shipsAllowed(state) ? '道か船を' : '道を'}2本とも選んでください`
       : `${shipsAllowed(state) ? '道か船を' : '道を'}1本選んでください(2本目を置ける場所がありません)`;
   }
+  /** @type {Placement[]} */
   const done = [];
   for (const p of placed) {
     const opts = extrasOf(done);
@@ -87,11 +124,17 @@ export function validateRoadBuilding(state, pid, params) {
   return null;
 }
 
+/** @param {GameState} state */
 function shipsAllowed(state) {
   return state.mode === 'sea';
 }
 
 // 適用。検証済みのパラメータを前提にする。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Partial<RoadBuildingParams> | undefined} params
+ */
 export function applyRoadBuilding(state, pid, params) {
   const placed = roadBuildingPlacements(state, params);
   let roads = 0;

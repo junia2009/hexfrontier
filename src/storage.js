@@ -1,3 +1,4 @@
+// @ts-check
 // localStorage の読み書き。キーの接頭辞を1か所にまとめる。
 //
 // 以前は 'catan.*' / 'catan-bgm' というキーだった。改名でプレイヤーの
@@ -7,6 +8,7 @@
 const PREFIX = 'hexfrontier';
 
 // name -> 旧キー(接頭辞の付け方が揃っていなかったので個別に持つ)
+/** @type {Record<string, string>} */
 const LEGACY_KEYS = {
   server: 'catan.server',
   clientId: 'catan.clientId',
@@ -14,10 +16,12 @@ const LEGACY_KEYS = {
   bgm: 'catan-bgm',
 };
 
+/** @param {string} name */
 function keyOf(name) {
   return `${PREFIX}.${name}`;
 }
 
+/** @param {string} name */
 export function lsGet(name) {
   const key = keyOf(name);
   const v = localStorage.getItem(key);
@@ -29,10 +33,15 @@ export function lsGet(name) {
   return old;
 }
 
+/**
+ * @param {string} name
+ * @param {string | number} value
+ */
 export function lsSet(name, value) {
-  localStorage.setItem(keyOf(name), value);
+  localStorage.setItem(keyOf(name), String(value));
 }
 
+/** @param {string} name */
 export function lsRemove(name) {
   localStorage.removeItem(keyOf(name));
   const legacy = LEGACY_KEYS[name];

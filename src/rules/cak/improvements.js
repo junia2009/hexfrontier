@@ -1,17 +1,32 @@
+// @ts-check
 // 都市改良とメトロポリス(設計書 §9.4)
+
+/** @import { Commodity, GameState, Pid, Track } from '../../types.d.ts' */
 
 import { addLog } from '../../state.js';
 
+/** @type {Track[]} */
 export const TRACKS = ['trade', 'politics', 'science'];
+/** @type {Record<Track, string>} */
 export const TRACK_JP = { trade: '交易', politics: '政治', science: '科学' };
+/** @type {Record<Track, Commodity>} */
 export const TRACK_COMMODITY = { trade: 'cloth', politics: 'coin', science: 'paper' };
 export const MAX_IMPROVEMENT = 5;
 
 // 次のレベルのコスト(Lv n へは商品 n 枚)。クレーン使用ターンは1枚引き。
+/**
+ * @param {number} level
+ * @param {GameState | null} [state]
+ */
 export function improvementCost(level, state = null) {
   return Math.max(0, level - (state?.turnFlags?.crane ? 1 : 0));
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Track} track
+ */
 export function canBuyImprovement(state, pid, track) {
   if (!TRACKS.includes(track)) return '不正な系統です';
   const p = state.players[pid];
@@ -28,6 +43,10 @@ export function canBuyImprovement(state, pid, track) {
 }
 
 // メトロポリスでない自分の都市
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function eligibleMetroCities(state, pid) {
   const metros = new Set(Object.values(state.metropolis).filter(Boolean));
   return Object.entries(state.buildings)
@@ -36,6 +55,11 @@ function eligibleMetroCities(state, pid) {
 }
 
 // 改良購入の適用。メトロポリスの獲得/移動もここで処理する。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Track} track
+ */
 export function applyImprovement(state, pid, track) {
   const p = state.players[pid];
   const lv = p.improvements[track] + 1;
@@ -58,7 +82,7 @@ export function applyImprovement(state, pid, track) {
   if (shouldClaim) {
     const cities = eligibleMetroCities(state, pid);
     if (cities.length) {
-      if (holderVid != null) {
+      if (holderPid != null) {
         addLog(state, `${state.players[holderPid].name}はメトロポリス(${TRACK_JP[track]})を失いました`);
       }
       state.metropolis[track] = cities[0];
@@ -67,6 +91,10 @@ export function applyImprovement(state, pid, track) {
   }
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function metropolisCount(state, pid) {
   return Object.values(state.metropolis).filter(
     (vid) => vid != null && state.buildings[vid]?.player === pid,

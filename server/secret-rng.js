@@ -1,3 +1,4 @@
+// @ts-check
 // 隠し情報(サイコロ・山札・配り)のための乱数。
 //
 // **部屋の種(seed)から隠し情報を作ってはいけない。** 種は盤面や島を作るために
@@ -14,6 +15,12 @@ export function secretU32() {
 
 // Fisher-Yates。元配列は変更しない。
 // 1枚ごとに引くので、32ビットの状態を総当たりして並びを当てることもできない
+/**
+ * @template T
+ * @param {T[]} arr
+ * @param {() => number} [u32]
+ * @returns {T[]}
+ */
 export function secretShuffle(arr, u32 = secretU32) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {

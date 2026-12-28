@@ -1,3 +1,4 @@
+// @ts-check
 // アクション定義と dispatch(設計書 §5)
 //
 // dispatch(state, action):
@@ -5,6 +6,14 @@
 //   2. structuredClone した新 state に applyAction
 //   3. postHooks(最長交易路・最大騎士力・勝利判定)
 // CPU も人間も UI も同じアクションを発行する。
+
+/**
+ * @import {
+ *   Action, ActionOf, ActionType, Awaiting, AwaitingOf, AwaitingType, CardKey, Cards, Cost,
+ *   DevCardParams, DevCardType, EdgeId, FishParams, GameState, HexId, PerPlayer, Pid,
+ *   Piece, Player, ProgressParams, Track, Verdict, VertexId,
+ * } from './types.d.ts'
+ */
 
 import { LAYOUT, TERRAIN_RESOURCE, vertexHexesOf } from './rules/board.js';
 import {
@@ -54,7 +63,8 @@ import {
   updateLargestArmy,
   updateLongestRoad,
 } from './rules/victory.js';
-import { RESOURCES, RES_JP, DEV_JP, addLog } from './state.js';
+import { entriesOf } from './typed.js';
+import { RESOURCES, RES_JP, DEV_JP, addLog, isResource } from './state.js';
 import {
   KNIGHT_COSTS,
   applyKnightMove,
@@ -79,37 +89,53 @@ import {
   PROGRESS_HAND_LIMIT,
   distributeProgressCards,
   drawProgressCard,
+  isCommodity,
   deserterLevel,
   deserterSpots,
   weddingGiftSize,
 } from './rules/cak/progress-cards.js';
 
+/** @type {CardKey[]} */
 const ALL_CARD_KEYS = [...RESOURCES, ...COMMODITIES];
 
+/** @param {Cards} obj */
 function sumRes(obj) {
   return ALL_CARD_KEYS.reduce((s, r) => s + (obj?.[r] ?? 0), 0);
 }
 
+/**
+ * @param {Player} player
+ * @param {CardKey} key
+ */
 function cardCount(player, key) {
-  return RESOURCES.includes(key) ? player.resources[key] : player.commodities[key];
+  return isResource(key) ? player.resources[key] : player.commodities[key];
 }
 
 // 0枚の種類は書かない ── UI は全種類の枚数(多くは0)をそのまま送ってくるので、
 // そのまま並べると「レンガ×0 羊毛×0 …」だらけのログになる。
+/** @param {Cards} obj */
 function fmtCards(obj) {
-  return Object.entries(obj)
+  return entriesOf(obj)
     .filter(([, n]) => n > 0)
-    .map(([r, n]) => `${RES_JP[r] ?? COM_JP[r]}×${n}`)
+    .map(([r, n]) => `${isResource(r) ? RES_JP[r] : COM_JP[r]}×${n}`)
     .join(' ');
 }
 
 // a が give を渡し b から receive を受け取る
+/**
+ * @param {GameState} state
+ * @param {Pid} aPid
+ * @param {Pid} bPid
+ * @param {Cards} give
+ * @param {Cards} receive
+ */
 function applyPlayerTrade(state, aPid, bPid, give, receive) {
   const a = state.players[aPid];
   const b = state.players[bPid];
+  /** @type {(from: Player, to: Player, obj: Cards) => void} */
   const transfer = (from, to, obj) => {
-    for (const [r, n] of Object.entries(obj)) {
-      if (RESOURCES.includes(r)) {
+    for (const [r, n] of entriesOf(obj)) {
+      if (isResource(r)) {
         from.resources[r] -= n;
         to.resources[r] += n;
       } else {
@@ -123,24 +149,57 @@ function applyPlayerTrade(state, aPid, bPid, give, receive) {
   addLog(state, `🤝 ${a.name} ⇄ ${b.name}: ${fmtCards(give)} ⇄ ${fmtCards(receive)}`);
 }
 
+// 進歩カードの山(都市と騎士にしか無い)
+/** @param {GameState} state */
+function progressDecksOf(state) {
+  return /** @type {Record<Track, string[]>} */ (state.bank.progressDecks);
+}
+
 // 初期配置で開拓地と一緒に置く駒。航海者たちでは道か船かを選べる(公式ルール)。
 // action.piece の指定がなければ辺の地形から決める ── 陸に面していなければ船。
 // これで既存モード(すべて陸)と、駒を指定しない古いリプレイは今までどおり道になる。
+/**
+ * @param {GameState} state
+ * @param {ActionOf<'PLACE_INITIAL'>} action
+ * @returns {Piece}
+ */
 function setupPieceOf(state, action) {
   if (action.piece === 'road' || action.piece === 'ship') return action.piece;
   return state.mode === 'sea' && !isRoadEdge(state.board, action.edgeId) ? 'ship' : 'road';
 }
 
+// いま待っている割り込みを、種類を確かめて取り出す。
+// validateAction を通った手なら必ず合っているので、違えばこちらの書き間違い
+/**
+ * @template {AwaitingType} T
+ * @param {GameState} state
+ * @param {...T} types
+ * @returns {AwaitingOf<T>}
+ */
+function waitOf(state, ...types) {
+  const aw = state.awaiting;
+  if (!aw || !types.includes(/** @type {T} */ (aw.type))) {
+    throw new Error(`${types.join('・')} の割り込み中ではありません`);
+  }
+  return /** @type {AwaitingOf<T>} */ (aw);
+}
+
 // 蛮族襲来で保留していた選択を1人ぶん済ませる。全員終わったら出目の処理へ進む。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function finishBarbarianChoice(state, pid) {
-  state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
-  if (state.awaiting.players.length > 0) return;
-  const { pendingTotal, roller } = state.awaiting.context;
+  const aw = waitOf(state, 'barbarianDefense', 'defenderDeck');
+  aw.players = aw.players.filter((x) => x !== pid);
+  if (aw.players.length > 0) return;
+  const { pendingTotal, roller } = aw.context;
   state.awaiting = null;
   processRollTotal(state, roller, pendingTotal);
 }
 
 // 割り込み(awaiting)中に許可されるアクション種別
+/** @type {Record<AwaitingType, ActionType>} */
 const AWAITING_ACTIONS = {
   setupPlacement: 'PLACE_INITIAL',
   discard: 'DISCARD',
@@ -162,17 +221,23 @@ const AWAITING_ACTIONS = {
 };
 
 // 割り込みへの返事でしか使えない種別
+/** @type {Set<ActionType>} */
 const RESPONSE_ACTIONS = new Set(Object.values(AWAITING_ACTIONS));
 
 // 交易の一斉提案は1手番にこの回数まで(内容を変えて出し直せる)
 export const MAX_OFFERS_PER_TURN = 3;
 
 // 交易内容の形(種類と枚数)だけを見る。誰の手札も参照しない。
+/**
+ * @param {GameState} state
+ * @param {Cards} give
+ * @param {Cards} receive
+ */
 function validateTradeShape(state, give, receive) {
   const keys = state.mode === 'cak' ? ALL_CARD_KEYS : RESOURCES;
-  const validObj = (obj) =>
+  const validObj = (/** @type {Cards} */ obj) =>
     obj != null &&
-    Object.entries(obj).every(
+    entriesOf(obj).every(
       ([k, n]) => keys.includes(k) && Number.isInteger(n) && n > 0,
     );
   if (!validObj(give) || !validObj(receive)) return '交易内容が不正です';
@@ -184,24 +249,43 @@ function validateTradeShape(state, give, receive) {
 
 // 伏せられた手札(オンラインで他人を見ているとき)は内訳が分からないので、
 // 手元では判定を通す。実際の可否はサーバーが権威として判定する。
+/** @type {(player: Player, cards: Cards) => boolean} */
 const hasCards = (player, cards) =>
   handHidden(player) ||
-  Object.entries(cards).every(([r, n]) => cardCount(player, r) >= n);
+  entriesOf(cards).every(([r, n]) => cardCount(player, r) >= n);
 
 // 提案の可否は「自分が渡せるか」だけで決める。
 // 相手が持っているかまで見ると、ボタンの活性や理由から相手の手札が透けてしまう
 // (実際のボードゲームでも、相手が持っていない物を要求する提案自体は自由にできる)。
+/**
+ * @param {GameState} state
+ * @param {Player} giver
+ * @param {Cards} give
+ * @param {Cards} receive
+ */
 function validateOfferContents(state, giver, give, receive) {
   return validateTradeShape(state, give, receive)
     ?? (hasCards(giver, give) ? null : '手札が足りません');
 }
 
 // 成立させるときだけ両者の手札を見る(giver が give を、receiver が receive を出せるか)
+/**
+ * @param {GameState} state
+ * @param {Player} giver
+ * @param {Player} receiver
+ * @param {Cards} give
+ * @param {Cards} receive
+ */
 function validateTradeContents(state, giver, receiver, give, receive) {
   return validateOfferContents(state, giver, give, receive)
     ?? (hasCards(receiver, receive) ? null : '相手の手札が足りません');
 }
 
+/**
+ * @param {GameState} state
+ * @param {Action} action
+ * @returns {Verdict}
+ */
 export function validateAction(state, action) {
   if (state.phase === 'ended') return 'ゲームは終了しています';
   const pid = action.player;
@@ -246,7 +330,7 @@ export function validateAction(state, action) {
     }
 
     case 'DISCARD': {
-      const need = aw.context.required[pid];
+      const need = waitOf(state, 'discard').context.required[pid];
       if (need == null) return '捨て札は不要です';
       if (sumRes(action.resources) !== need) return `ちょうど${need}枚捨ててください`;
       for (const r of ALL_CARD_KEYS) {
@@ -333,13 +417,13 @@ export function validateAction(state, action) {
     case 'TRADE_BANK': {
       if (!state.turnFlags.rolled) return '先にダイスを振ってください';
       const { give, receive } = action;
-      const valid = (k) =>
-        RESOURCES.includes(k) || (state.mode === 'cak' && COMMODITIES.includes(k));
+      const valid = (/** @type {CardKey} */ k) =>
+        isResource(k) || (state.mode === 'cak' && isCommodity(k));
       if (!valid(give) || !valid(receive)) return '不正な資源です';
       if (give === receive) return '同じものとは交換できません';
       const rate = tradeRate(state, pid, give);
       if (cardCount(p, give) < rate) return `${rate}枚必要です`;
-      const stock = RESOURCES.includes(receive)
+      const stock = isResource(receive)
         ? state.bank.resources[receive]
         : state.bank.commodities[receive];
       if (stock < 1) return '銀行に在庫がありません';
@@ -378,13 +462,13 @@ export function validateAction(state, action) {
     }
 
     case 'PICK_GOLD': {
-      if (!RESOURCES.includes(action.resource)) return '資源を選んでください';
+      if (!isResource(action.resource)) return '資源を選んでください';
       if (state.bank.resources[action.resource] < 1) return '銀行に在庫がありません';
       return null;
     }
 
     case 'PICK_AQUEDUCT': {
-      if (!RESOURCES.includes(action.resource)) return '資源を選んでください';
+      if (!isResource(action.resource)) return '資源を選んでください';
       if (state.bank.resources[action.resource] < 1) return '銀行に在庫がありません';
       return null;
     }
@@ -459,7 +543,7 @@ export function validateAction(state, action) {
       } else if (!state.turnFlags.rolled) {
         return '先にダイスを振ってください';
       }
-      return def.validate(state, pid, action.params);
+      return def.validate(state, pid, /** @type {ProgressParams} */ (action.params));
     }
 
     case 'RAZE_CITY': {
@@ -481,7 +565,7 @@ export function validateAction(state, action) {
 
     // 追い出された騎士の行き先は持ち主が選ぶ
     case 'PLACE_DISPLACED_KNIGHT': {
-      if (!aw.context.spots.includes(action.vertexId)) return 'そこへは移動できません';
+      if (!waitOf(state, 'knightDisplace').context.spots.includes(action.vertexId)) return 'そこへは移動できません';
       if (state.buildings[action.vertexId] || state.knights[action.vertexId]) {
         return 'その頂点は空いていません';
       }
@@ -505,7 +589,7 @@ export function validateAction(state, action) {
 
     // 商業港: 渡す商品は自分で選ぶ
     case 'GIVE_HARBOR': {
-      if (!COMMODITIES.includes(action.commodity)) return '渡す商品を選んでください';
+      if (!isCommodity(action.commodity)) return '渡す商品を選んでください';
       if (p.commodities[action.commodity] < 1) return 'その商品を持っていません';
       return null;
     }
@@ -524,8 +608,8 @@ export function validateAction(state, action) {
 
     // 豪商: 覗いた手札から奪う札を自分で選ぶ
     case 'PICK_MERCHANT': {
-      const t = state.players[aw.context.target];
-      const need = aw.context.count;
+      const { target, count: need } = waitOf(state, 'merchantPick').context;
+      const t = state.players[target];
       if (sumRes(action.cards) !== need) return `ちょうど${need}枚選んでください`;
       for (const r of ALL_CARD_KEYS) {
         const n = action.cards[r] ?? 0;
@@ -538,7 +622,7 @@ export function validateAction(state, action) {
 
     // スパイ: 覗いた進歩カードから奪う1枚を自分で選ぶ
     case 'PICK_SPY': {
-      const t = state.players[aw.context.target];
+      const t = state.players[waitOf(state, 'spyPick').context.target];
       if (!t.progressCards[action.index]) return '奪うカードを選んでください';
       return null;
     }
@@ -568,18 +652,19 @@ export function validateAction(state, action) {
         case 'yearOfPlenty': {
           const picks = action.params?.resources ?? [];
           if (picks.length !== 2) return '資源を2つ選んでください';
+          /** @type {Cost} */
           const need = {};
           for (const r of picks) {
-            if (!RESOURCES.includes(r)) return '不正な資源です';
+            if (!isResource(r)) return '不正な資源です';
             need[r] = (need[r] ?? 0) + 1;
           }
-          for (const [r, n] of Object.entries(need)) {
+          for (const [r, n] of entriesOf(need)) {
             if (state.bank.resources[r] < n) return `銀行に${RES_JP[r]}がありません`;
           }
           return null;
         }
         case 'monopoly':
-          if (!RESOURCES.includes(action.params?.resource)) return '資源を選んでください';
+          if (!isResource(action.params?.resource)) return '資源を選んでください';
           return null;
         default:
           return '不明なカードです';
@@ -599,19 +684,19 @@ export function validateAction(state, action) {
           if (state.board.robber === state.board.lake) return '盗賊はすでに湖にいます';
           return null;
         case 'steal': {
-          const t = state.players[action.params?.target];
+          const t = state.players[/** @type {Pid} */ (action.params?.target)];
           if (!t || t.id === pid) return '奪う相手を選んでください';
           if (totalCards(t) === 0) return 'その相手は手札を持っていません';
           return null;
         }
         case 'resource': {
           const r = action.params?.resource;
-          if (!RESOURCES.includes(r)) return '資源を選んでください';
+          if (!isResource(r)) return '資源を選んでください';
           if (state.bank.resources[r] < 1) return '銀行に在庫がありません';
           return null;
         }
         case 'road':
-          return canPlaceRoad(state, pid, action.params?.edgeId);
+          return canPlaceRoad(state, pid, /** @type {EdgeId} */ (action.params?.edgeId));
         case 'dev':
           if (state.bank.devDeck.length === 0) return '発展カードの山札がありません';
           return null;
@@ -634,11 +719,16 @@ export function validateAction(state, action) {
       return null;
 
     default:
-      return `不明なアクション: ${action.type}`;
+      return `不明なアクション: ${/** @type {any} */ (action).type}`;
   }
 }
 
 // 航海者たち: 初めて開拓地を建てた島を記録する(本島以外は1つにつき+2点)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vertexId
+ */
 function noteIsland(state, pid, vertexId) {
   if (state.mode !== 'sea') return;
   const island = islandAtVertex(state.board, vertexId);
@@ -652,6 +742,10 @@ function noteIsland(state, pid, vertexId) {
   }
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function endTurn(state, pid) {
   checkVictoryFor(state, pid);
   if (state.phase === 'ended') return;
@@ -665,6 +759,11 @@ function endTurn(state, pid) {
 // 進歩カードの手札上限(公式): 4枚。ただし自分の手番のあいだだけ5枚まで持てて、
 // ターンを終える前に4枚へ戻す。超過している枚数を返す。
 // endingTurn: ターンを終えようとしている判定(この猶予を使わない)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {{ endingTurn?: boolean }} opts
+ */
 function progressOverflow(state, pid, { endingTurn = false } = {}) {
   if (state.mode !== 'cak') return 0;
   const onOwnTurn = !endingTurn && state.phase === 'main' && state.currentPlayer === pid;
@@ -674,6 +773,7 @@ function progressOverflow(state, pid, { endingTurn = false } = {}) {
 
 // 上限を超えている人がいたら、その場で捨ててもらう割り込みを張る。
 // 他の割り込み(捨て札・盗賊など)が先に立っているときは、そちらが済んでから。
+/** @param {GameState} state */
 function enforceProgressLimit(state) {
   if (state.mode !== 'cak' || state.awaiting || state.phase !== 'main') return;
   const over = state.players.filter((x) => progressOverflow(state, x.id) > 0).map((x) => x.id);
@@ -682,6 +782,10 @@ function enforceProgressLimit(state) {
   }
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function checkVictoryFor(state, pid) {
   if (state.phase !== 'main' || state.winner != null) return;
   const pts = computePoints(state, pid, { includeHidden: true });
@@ -693,9 +797,14 @@ function checkVictoryFor(state, pid) {
 }
 
 // 漁師たち: 湖と漁場から魚トークンを配る(出目7には魚の数字がないので呼ばれない)
+/**
+ * @param {GameState} state
+ * @param {number} total
+ */
 function distributeFish(state, total) {
-  for (const [gid, n] of Object.entries(fishGainForRoll(state, total))) {
-    const drawn = drawFish(state, Number(gid), n);
+  for (const [key, n] of Object.entries(fishGainForRoll(state, total))) {
+    const gid = Number(key);
+    const drawn = drawFish(state, gid, n);
     if (drawn.length === 0) continue;
     const name = state.players[gid].name;
     const fishes = drawn.filter((t) => t !== 'shoe');
@@ -710,6 +819,11 @@ function distributeFish(state, total) {
 // 出目合計の処理(7 → 捨て札/盗賊、それ以外 → 資源分配)。
 // cak ではイベントダイス(蛮族)解決後に呼ばれる。
 // 航海者たち: 金鉱は「好きな資源」なので、選ばせる割り込みを立てる
+/**
+ * @param {GameState} state
+ * @param {number} total
+ * @returns {Awaiting | null}
+ */
 function pendingGold(state, total) {
   const gains = goldGainForRoll(state, total);
   const players = Object.keys(gains).map(Number).sort((a, b) => a - b);
@@ -718,9 +832,15 @@ function pendingGold(state, total) {
   return { type: 'goldChoice', players, context: { left: gains } };
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {number} total
+ */
 function processRollTotal(state, pid, total) {
   if (state.mode === 'fish' && total !== 7) distributeFish(state, total);
   if (total === 7) {
+    /** @type {PerPlayer} */
     const required = {};
     for (const pl of state.players) {
       const n = totalCards(pl);
@@ -759,13 +879,17 @@ function processRollTotal(state, pid, total) {
   }
 }
 
+/**
+ * @param {GameState} state
+ * @param {Action} action
+ */
 function applyAction(state, action) {
   const pid = action.player;
   const p = state.players[pid];
 
   switch (action.type) {
     case 'PLACE_INITIAL': {
-      const round = state.awaiting.context.round;
+      const round = waitOf(state, 'setupPlacement').context.round;
       // 都市と騎士: 開拓地×1 + 都市×1(2巡目が都市。設計書 §9.1)
       const type = state.mode === 'cak' && round === 2 ? 'city' : 'settlement';
       state.buildings[action.vertexId] = { player: pid, type };
@@ -870,10 +994,11 @@ function applyAction(state, action) {
         state.bank.commodities[c] += n;
       }
       addLog(state, `${p.name}が${sumRes(action.resources)}枚捨てました`);
-      state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
-      if (state.awaiting.players.length === 0) {
+      const aw = waitOf(state, 'discard');
+      aw.players = aw.players.filter((x) => x !== pid);
+      if (aw.players.length === 0) {
         // 破壊工作員による捨て札は盗賊移動に進まない
-        state.awaiting = state.awaiting.context.cause === 'saboteur'
+        state.awaiting = aw.context.cause === 'saboteur'
           ? null
           : {
               type: 'moveRobber',
@@ -891,7 +1016,7 @@ function applyAction(state, action) {
     }
 
     case 'PLACE_DISPLACED_KNIGHT': {
-      const { level } = state.awaiting.context;
+      const { level } = waitOf(state, 'knightDisplace').context;
       state.knights[action.vertexId] = {
         player: pid, level, active: false, activatedTurn: -1,
       };
@@ -901,7 +1026,7 @@ function applyAction(state, action) {
     }
 
     case 'PICK_DESERTER': {
-      const to = state.awaiting.context.to;
+      const to = waitOf(state, 'deserterPick').context.to;
       const k = state.knights[action.vertexId];
       delete state.knights[action.vertexId];
       addLog(state, `🏳️ ${p.name}の騎士(Lv${k.level})が脱走!`);
@@ -918,7 +1043,7 @@ function applyAction(state, action) {
     }
 
     case 'PLACE_DESERTER': {
-      const { level } = state.awaiting.context;
+      const { level } = waitOf(state, 'deserterPlace').context;
       state.knights[action.vertexId] = {
         player: pid, level, active: false, activatedTurn: -1,
       };
@@ -928,7 +1053,8 @@ function applyAction(state, action) {
     }
 
     case 'GIVE_HARBOR': {
-      const { to: toPid, resource } = state.awaiting.context;
+      const aw = waitOf(state, 'harborGive');
+      const { to: toPid, resource } = aw.context;
       const to = state.players[toPid];
       const c = action.commodity;
       // 相手の資源が尽きていたら交換は起きない(公式: 資源1枚と引き換え)
@@ -939,32 +1065,33 @@ function applyAction(state, action) {
       } else {
         addLog(state, `⚓ ${to.name}の${RES_JP[resource]}が尽きたため、${p.name}との交換は成立せず`);
       }
-      state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
-      if (state.awaiting.players.length === 0) state.awaiting = null;
+      aw.players = aw.players.filter((x) => x !== pid);
+      if (aw.players.length === 0) state.awaiting = null;
       break;
     }
 
     case 'GIVE_WEDDING': {
-      const to = state.players[state.awaiting.context.to];
+      const aw = waitOf(state, 'weddingGift');
+      const to = state.players[aw.context.to];
       for (const r of ALL_CARD_KEYS) {
         const n = action.cards[r] ?? 0;
         if (!n) continue;
-        if (RESOURCES.includes(r)) { p.resources[r] -= n; to.resources[r] += n; }
+        if (isResource(r)) { p.resources[r] -= n; to.resources[r] += n; }
         else { p.commodities[r] -= n; to.commodities[r] += n; }
       }
       addLog(state, `💒 ${p.name}が${to.name}に${fmtCards(action.cards)}を贈りました`);
-      state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
-      if (state.awaiting.players.length === 0) state.awaiting = null;
+      aw.players = aw.players.filter((x) => x !== pid);
+      if (aw.players.length === 0) state.awaiting = null;
       break;
     }
 
     // 豪商: 覗いた手札から選んだ札を奪う
     case 'PICK_MERCHANT': {
-      const from = state.players[state.awaiting.context.target];
+      const from = state.players[waitOf(state, 'merchantPick').context.target];
       for (const r of ALL_CARD_KEYS) {
         const n = action.cards[r] ?? 0;
         if (!n) continue;
-        if (RESOURCES.includes(r)) { from.resources[r] -= n; p.resources[r] += n; }
+        if (isResource(r)) { from.resources[r] -= n; p.resources[r] += n; }
         else { from.commodities[r] -= n; p.commodities[r] += n; }
       }
       addLog(state, `👑 ${p.name}が${from.name}から${fmtCards(action.cards)}を奪いました`);
@@ -974,7 +1101,7 @@ function applyAction(state, action) {
 
     // スパイ: 覗いた進歩カードから選んだ1枚を奪う
     case 'PICK_SPY': {
-      const from = state.players[state.awaiting.context.target];
+      const from = state.players[waitOf(state, 'spyPick').context.target];
       const card = from.progressCards.splice(action.index, 1)[0];
       p.progressCards.push({ ...card, boughtTurn: state.turn });
       addLog(
@@ -1029,14 +1156,15 @@ function applyAction(state, action) {
     case 'PICK_GOLD': {
       grantResource(state, pid, action.resource, 1);
       addLog(state, `💰 ${p.name}が金鉱から${RES_JP[action.resource]}を1枚獲得`);
-      const left = state.awaiting.context.left;
+      const aw = waitOf(state, 'goldChoice');
+      const { left } = aw.context;
       left[pid] -= 1;
       if (left[pid] <= 0) {
-        state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
+        aw.players = aw.players.filter((x) => x !== pid);
       }
       // 銀行が空になったら打ち切る
-      if (!RESOURCES.some((r) => state.bank.resources[r] > 0)) state.awaiting.players = [];
-      if (state.awaiting.players.length === 0) state.awaiting = null;
+      if (!RESOURCES.some((r) => state.bank.resources[r] > 0)) aw.players = [];
+      if (aw.players.length === 0) state.awaiting = null;
       break;
     }
 
@@ -1063,7 +1191,7 @@ function applyAction(state, action) {
 
     case 'BUY_DEV_CARD': {
       payCost(state, pid, COSTS.devCard);
-      const type = state.bank.devDeck.pop();
+      const type = /** @type {DevCardType} */ (state.bank.devDeck.pop());
       p.devCards.push({ type, boughtTurn: state.turn });
       addLog(state, `${p.name}が発展カードを購入しました(残り${state.bank.devDeck.length}枚)`);
       break;
@@ -1077,6 +1205,8 @@ function applyAction(state, action) {
       state.turnFlags.playedDev = true;
       addLog(state, `${p.name}が「${DEV_JP[action.card]}」を使用`);
 
+      // 中身は validateAction が確かめている
+      const params = /** @type {DevCardParams} */ (action.params);
       switch (action.card) {
         case 'knight':
           p.knightsPlayed += 1;
@@ -1084,13 +1214,13 @@ function applyAction(state, action) {
           state.awaiting = { type: 'moveRobber', players: [pid], context: { cause: 'knight' } };
           break;
         case 'roadBuilding':
-          applyRoadBuilding(state, pid, action.params);
+          applyRoadBuilding(state, pid, params);
           break;
         case 'yearOfPlenty':
-          for (const r of action.params.resources) grantResource(state, pid, r, 1);
+          for (const r of params.resources) grantResource(state, pid, r, 1);
           break;
         case 'monopoly': {
-          const res = action.params.resource;
+          const res = params.resource;
           let taken = 0;
           for (const other of state.players) {
             if (other.id === pid) continue;
@@ -1107,8 +1237,8 @@ function applyAction(state, action) {
 
     case 'TRADE_BANK': {
       const rate = tradeRate(state, pid, action.give);
-      const move = (key, delta) => {
-        if (RESOURCES.includes(key)) {
+      const move = (/** @type {CardKey} */ key, /** @type {number} */ delta) => {
+        if (isResource(key)) {
           p.resources[key] += delta;
           state.bank.resources[key] -= delta;
         } else {
@@ -1143,27 +1273,27 @@ function applyAction(state, action) {
     case 'PICK_AQUEDUCT': {
       grantResource(state, pid, action.resource, 1);
       addLog(state, `💧 ${p.name}が水道橋で${RES_JP[action.resource]}を1枚獲得`);
-      state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
-      if (state.awaiting.players.length === 0) state.awaiting = null;
+      const aw = waitOf(state, 'aqueduct');
+      aw.players = aw.players.filter((x) => x !== pid);
+      if (aw.players.length === 0) state.awaiting = null;
       break;
     }
 
     case 'RESPOND_TRADE': {
-      const ctx = state.awaiting.context;
+      const aw = waitOf(state, 'tradeOffer');
+      const ctx = aw.context;
       ctx.replies = { ...ctx.replies, [pid]: !!action.accept };
-      state.awaiting.players = state.awaiting.players.filter((x) => x !== pid);
+      aw.players = aw.players.filter((x) => x !== pid);
       addLog(
         state,
         action.accept
           ? `🙋 ${p.name}が${state.players[ctx.from].name}の提案に応じました`
           : `🚫 ${p.name}は${state.players[ctx.from].name}の提案を断りました`,
       );
-      if (state.awaiting.players.length > 0) break; // まだ返事待ちの人がいる
+      if (aw.players.length > 0) break; // まだ返事待ちの人がいる
 
       const { from, give, receive } = ctx;
-      const accepted = Object.keys(ctx.replies)
-        .filter((k) => ctx.replies[k])
-        .map(Number);
+      const accepted = Object.keys(ctx.replies).map(Number).filter((k) => ctx.replies[k]);
       state.awaiting = null;
       if (accepted.length === 0) {
         // 全員に断られたら、次の提案までさらに間を空ける(2巡ぶん)
@@ -1183,7 +1313,7 @@ function applyAction(state, action) {
     }
 
     case 'CHOOSE_TRADE': {
-      const { give, receive } = state.awaiting.context;
+      const { give, receive } = waitOf(state, 'tradeChoose').context;
       state.awaiting = null;
       if (action.partner == null) {
         addLog(state, `🚫 ${p.name}は交易を取りやめました`);
@@ -1259,12 +1389,13 @@ function applyAction(state, action) {
     case 'PLAY_PROGRESS_CARD': {
       const card = p.progressCards.splice(action.index, 1)[0];
       const def = PROGRESS_CARDS[card.id];
+      const params = /** @type {ProgressParams} */ (action.params);
       addLog(state, `${p.name}が進歩カード「${def.name}」を使用`);
-      def.play(state, pid, action.params);
-      state.bank.progressDecks[card.deck].unshift(card.id); // 使用済みは山札の底へ
+      def.play(state, pid, params);
+      progressDecksOf(state)[card.deck].unshift(card.id); // 使用済みは山札の底へ
       // 相手に選択を返すカードは、ここで割り込みを立てる(効果は応答時に適用する)
       if (def.awaitAfterPlay) {
-        const aw = def.awaitAfterPlay(state, pid, action.params);
+        const aw = def.awaitAfterPlay(state, pid, params);
         if (aw?.players.length) state.awaiting = aw;
       }
       break;
@@ -1274,28 +1405,29 @@ function applyAction(state, action) {
       const use = FISH_USES[action.use];
       payFish(p, use.cost);
       addLog(state, `🐟 ${p.name}が魚${use.cost}匹で「${use.jp}」`);
+      const params = /** @type {FishParams} */ (action.params);
       switch (action.use) {
         case 'robber':
-          state.board.robber = state.board.lake;
+          state.board.robber = /** @type {HexId} */ (state.board.lake);
           addLog(state, '盗賊が湖に戻りました');
           break;
         case 'steal': {
-          const t = state.players[action.params.target];
+          const t = state.players[params.target];
           stealRandomCard(state, pid, t.id);
           addLog(state, `${p.name}が${t.name}から1枚奪いました`);
           break;
         }
         case 'resource':
-          grantResource(state, pid, action.params.resource, 1);
-          addLog(state, `${p.name}が${RES_JP[action.params.resource]}を1枚獲得`);
+          grantResource(state, pid, params.resource, 1);
+          addLog(state, `${p.name}が${RES_JP[params.resource]}を1枚獲得`);
           break;
         case 'road':
-          state.roads[action.params.edgeId] = { player: pid };
+          state.roads[params.edgeId] = { player: pid };
           addLog(state, `${p.name}が道を建設しました`);
           updateLongestRoad(state);
           break;
         case 'dev': {
-          const type = state.bank.devDeck.pop();
+          const type = /** @type {DevCardType} */ (state.bank.devDeck.pop());
           p.devCards.push({ type, boughtTurn: state.turn });
           addLog(state, `${p.name}が発展カードを引きました(残り${state.bank.devDeck.length}枚)`);
           break;
@@ -1328,13 +1460,14 @@ function applyAction(state, action) {
 
     case 'DISCARD_PROGRESS': {
       const [card] = p.progressCards.splice(action.index, 1);
-      state.bank.progressDecks[card.deck].unshift(card.id); // 捨て札は山札の底へ
+      progressDecksOf(state)[card.deck].unshift(card.id); // 捨て札は山札の底へ
       addLog(state, `${p.name}が進歩カード「${PROGRESS_CARDS[card.id].name}」を捨てました`);
-      const endingTurn = !!state.awaiting.context.thenEndTurn;
-      state.awaiting.players = state.awaiting.players.filter(
+      const aw = waitOf(state, 'progressLimit');
+      const endingTurn = !!aw.context.thenEndTurn;
+      aw.players = aw.players.filter(
         (x) => progressOverflow(state, x, { endingTurn }) > 0,
       );
-      if (state.awaiting.players.length === 0) {
+      if (aw.players.length === 0) {
         state.awaiting = null;
         if (endingTurn) endTurn(state, pid);
       }
@@ -1343,12 +1476,15 @@ function applyAction(state, action) {
   }
 }
 
+/**
+ * @param {GameState} prev
+ * @param {Action} action
+ * @returns {GameState}
+ */
 export function dispatch(prev, action) {
   const err = validateAction(prev, action);
   if (err) {
-    const e = new Error(err);
-    e.action = action;
-    throw e;
+    throw Object.assign(new Error(err), { action });
   }
   const state = structuredClone(prev);
   applyAction(state, action);

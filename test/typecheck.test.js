@@ -1,0 +1,23 @@
+// 型の検査(npm run typecheck)から、うっかり外れないようにする。
+//
+// 検査の対象は「先頭に // @ts-check があるファイル」なので、この1行が消えると
+// **エラー0件のまま、何も見ていない**状態になる。型そのものの検査は
+// typescript が要るのでここでは回さない(テストは node_modules 無しで動かす)。
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+
+const url = (f) => new URL(`../${f}`, import.meta.url);
+const dir = (d) => readdirSync(url(`${d}/`)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`);
+
+const TYPED = [
+  'src/actions.js', 'src/state.js', 'src/rng.js', 'src/storage.js', 'src/typed.js',
+  ...dir('src/rules'), ...dir('src/rules/cak'), ...dir('src/net'), ...dir('server'),
+];
+
+test('型: ルールと通信のファイルは、全部検査の対象になっている', () => {
+  const missing = TYPED.filter((f) => !readFileSync(url(f), 'utf8').startsWith('// @ts-check\n'));
+  assert.deepEqual(missing, []);
+  assert.ok(TYPED.length >= 25, `拾えたファイルが少なすぎる(${TYPED.length}件)`);
+});

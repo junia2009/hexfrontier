@@ -1,6 +1,13 @@
+// @ts-check
 // オンライン対戦のクライアント(WebSocket)
 // サーバー(Cloudflare Workers + Durable Objects)とのやりとりを 1 箇所にまとめる。
 // ゲームのルール判定は一切ここでは行わない ── 権威はサーバーにある。
+
+/**
+ * @import {
+ *   Action, ClientMessage, Decor, NetHandlers, NetStatus, RoomKind, RoomSettings, ServerMessage,
+ * } from '../types.d.ts'
+ */
 
 import { lsGet, lsSet } from '../storage.js';
 
@@ -31,12 +38,17 @@ export function savedName() {
   return lsGet('name') ?? '';
 }
 
+/** @param {string} name */
 export function saveName(name) {
   lsSet('name', name);
 }
 
 // 新しい部屋を作って合言葉をもらう
 // kind: 'game'(対戦)/ 'walk'(散策)
+/**
+ * @param {RoomKind} [kind]
+ * @returns {Promise<string>}
+ */
 export async function createRoom(kind = 'game') {
   const res = await fetch(`${serverBase()}/new?kind=${kind}`, { method: 'POST' });
   const data = await res.json();
@@ -48,22 +60,46 @@ const PING_MS = 25000;
 const RETRY_MS = [500, 1000, 2000, 4000, 8000];
 
 export class NetClient {
-  // handlers: { onStatus, onLobby, onState, onWalkers, onError }
+  /** @param {NetHandlers} [handlers] */
   constructor(handlers = {}) {
     this.h = handlers;
+    /** @type {WebSocket | null} */
     this.ws = null;
+    /** @type {string | null} */
     this.code = null;
+    /** @type {RoomKind} */
     this.kind = 'game';
     this.name = '';
+    /** @type {number | null} */
     this.seat = null;
     this.closedByUs = false;
     this.retry = 0;
-    this.pingTimer = null;
+    /** @type {ReturnType<typeof setInterval> | undefined} */
+    this.pingTimer = undefined;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    this.retryTimer = undefined;
+    /** @type {NetStatus | null} */
+    this.status = null;
+    // 島でのすがた・かぶりもの・飾り。繋ぎ直しても同じ姿で戻れるように覚えておく
+    /** @type {number | null} */
+    this.look = null;
+    /** @type {string | null} */
+    this.hat = null;
+    /** @type {Decor[] | null} */
+    this.decor = null;
   }
 
   // kind: 'game'(対戦)/ 'walk'(散策)。まだ無い部屋を作るときにだけ効く
   // look: 散策部屋での「すがた」。名前と同じく、繋いだときに一度だけ送る
   // hat: かぶりもの(店の品)。look と同じ扱い
+  /**
+   * @param {string} code
+   * @param {string} name
+   * @param {RoomKind} [kind]
+   * @param {number | null} [look]
+   * @param {string | null} [hat]
+   * @param {Decor[] | null} [decor]
+   */
   connect(code, name, kind = 'game', look = null, hat = null, decor = null) {
     this.code = code;
     this.name = name;
@@ -118,6 +154,9 @@ export class NetClient {
     });
   }
 
+  /**
+   * @param {ServerMessage} msg
+   */
   _onMessage(msg) {
     switch (msg.t) {
       case 'joined':
@@ -158,11 +197,17 @@ export class NetClient {
     }, wait);
   }
 
+  /**
+   * @param {NetStatus} s
+   */
   _status(s) {
     this.status = s;
     this.h.onStatus?.(s);
   }
 
+  /**
+   * @param {ClientMessage} obj
+   */
   send(obj) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(obj));
@@ -171,6 +216,9 @@ export class NetClient {
     return false;
   }
 
+  /**
+   * @param {Partial<RoomSettings>} settings
+   */
   setSettings(settings) {
     return this.send({ t: 'settings', settings });
   }
@@ -179,6 +227,9 @@ export class NetClient {
     return this.send({ t: 'start' });
   }
 
+  /**
+   * @param {Action} action
+   */
   action(action) {
     return this.send({ t: 'action', action });
   }
@@ -186,6 +237,10 @@ export class NetClient {
   // 散策部屋: 自分の位置。届かなくても次が来るので、送れなければ黙って捨てる
   // (取りこぼしを再送すると、古い位置で上書きしてしまう)。
   // すがたを変える。再接続したときも同じ姿で戻れるよう覚えておく
+  /**
+   * @param {number} look
+   * @param {string | null} [hat]
+   */
   setLook(look, hat = this.hat ?? null) {
     this.look = look;
     this.hat = hat ?? null;
@@ -193,16 +248,26 @@ export class NetClient {
   }
 
   // 島に置いた飾り。すがたと同じで、変わったときだけ送る
+  /**
+   * @param {Decor[] | null} decor
+   */
   setDecor(decor) {
     this.decor = decor ?? [];
     return this.send({ t: 'decor', decor: this.decor });
   }
 
   // 釣り大会。do は 'enter' / 'leave' / 'start' / 'land'
+  /**
+   * @param {string} action
+   * @param {Record<string, any>} [extra]
+   */
   contest(action, extra = {}) {
     return this.send({ t: 'contest', do: action, ...extra });
   }
 
+  /**
+   * @param {number[]} p
+   */
   pos(p) {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
     try {

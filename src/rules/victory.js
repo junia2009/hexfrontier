@@ -1,4 +1,7 @@
+// @ts-check
 // 勝利点計算・最長交易路・最大騎士力(設計書 §5)
+
+/** @import { EdgeId, GameState, Pid, Piece, VertexId } from '../types.d.ts' */
 
 import { LAYOUT } from './board.js';
 import { addLog } from '../state.js';
@@ -10,6 +13,10 @@ export const VICTORY_POINTS_TO_WIN_DRAGON = 12;
 
 // pid を渡すと、その人に必要な点数を返す。
 // 漁師たちの「古い靴」を持っている間だけ 1 点重くなる(公式)。
+/**
+ * @param {GameState} state
+ * @param {Pid | null} [pid]
+ */
 export function pointsToWin(state, pid = null) {
   let goal = VICTORY_POINTS_TO_WIN;
   if (state.mode === 'cak') goal = VICTORY_POINTS_TO_WIN_CAK;
@@ -21,6 +28,10 @@ export function pointsToWin(state, pid = null) {
 
 // pid の最長交易路(辺の本数)。敵の建物がある頂点は通り抜けられない。
 // 航海者たちでは道と船を合算するが、両者は「自分の建物の上でだけ」つながる(公式)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function longestRoadLength(state, pid) {
   const roadSet = new Set(
     Object.keys(state.roads).filter((eid) => state.roads[eid].player === pid),
@@ -30,18 +41,21 @@ export function longestRoadLength(state, pid) {
   );
   if (roadSet.size + shipSet.size === 0) return 0;
 
-  const blocked = (v) => {
+  const blocked = (/** @type {VertexId} */ v) => {
     const b = state.buildings[v];
     return b != null && b.player !== pid;
   };
-  const isMine = (v) => state.buildings[v]?.player === pid;
+  const isMine = (/** @type {VertexId} */ v) => state.buildings[v]?.player === pid;
 
+  /** @type {Set<VertexId>} */
   const startVerts = new Set();
   for (const eid of roadSet) for (const v of LAYOUT.edges[eid].v) startVerts.add(v);
   for (const eid of shipSet) for (const v of LAYOUT.edges[eid].v) startVerts.add(v);
 
+  /** @type {Set<EdgeId>} */
   const used = new Set();
   // kind: 直前にたどった辺の種類('road' | 'ship')。null は起点。
+  /** @type {(v: VertexId, kind: Piece | null) => number} */
   const dfs = (v, kind) => {
     let max = 0;
     for (const eid of LAYOUT.vertexEdges[v]) {
@@ -66,6 +80,7 @@ export function longestRoadLength(state, pid) {
 }
 
 // 保持者は「他者に厳密に超えられる」まで維持。5本未満になったら失う。
+/** @param {GameState} state */
 export function updateLongestRoad(state) {
   const lengths = state.players.map((p) => longestRoadLength(state, p.id));
   const prev = state.longestRoad.player;
@@ -87,6 +102,7 @@ export function updateLongestRoad(state) {
   }
 }
 
+/** @param {GameState} state */
 export function updateLargestArmy(state) {
   const counts = state.players.map((p) => p.knightsPlayed);
   const prev = state.largestArmy.player;
@@ -108,6 +124,11 @@ export function updateLargestArmy(state) {
 }
 
 // 勝利点。includeHidden: 手札の勝利点カードを含める(勝利判定・本人表示用)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {{ includeHidden?: boolean }} opts
+ */
 export function computePoints(state, pid, { includeHidden = false } = {}) {
   let pts = 0;
   for (const b of Object.values(state.buildings)) {

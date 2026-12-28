@@ -31,6 +31,7 @@ jobs:
 
       # 部屋のロジックを含む全テストを通してからデプロイする
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
 
       # アカウントIDは貼り間違い(空白混入・ゾーンIDと取り違え)が起きやすいので、

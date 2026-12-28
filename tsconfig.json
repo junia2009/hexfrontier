@@ -1,0 +1,17 @@
+{
+  // 型の検査だけに使う(出力はしない)。検査するのは先頭に `// @ts-check` のあるファイル。
+  // 注釈の無いファイルを import していても、そちらは検査しない(checkJs: false)
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": [],
+    "allowJs": true,
+    "checkJs": false,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/types.d.ts", "src/*.js", "src/rules/**/*.js", "src/net/*.js", "server/*.js"]
+}

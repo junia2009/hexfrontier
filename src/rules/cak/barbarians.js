@@ -1,25 +1,38 @@
+// @ts-check
 // 蛮族襲来(設計書 §9.3)
 // イベントダイスの船で襲来トラックが前進し、7マス目で襲来を解決する。
+
+/** @import { GameState, Pid, VertexId } from '../../types.d.ts' */
 
 import { addLog } from '../../state.js';
 
 export const BARBARIAN_TRACK_LENGTH = 7;
 
+/** @param {GameState} state */
 export function barbarianStrength(state) {
   return Object.values(state.buildings).filter((b) => b.type === 'city').length;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function knightContribution(state, pid) {
   return Object.values(state.knights)
     .filter((k) => k.player === pid && k.active)
     .reduce((s, k) => s + k.level, 0);
 }
 
+/** @param {GameState} state */
 export function totalDefense(state) {
   return state.players.reduce((s, p) => s + knightContribution(state, p.id), 0);
 }
 
 // メトロポリスでない自分の都市(降格対象になり得るもの)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function razableCities(state, pid) {
   const metros = new Set(Object.values(state.metropolis).filter(Boolean));
   return Object.entries(state.buildings)
@@ -27,6 +40,10 @@ export function razableCities(state, pid) {
     .map(([vid]) => vid);
 }
 
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ */
 export function razeCity(state, vid) {
   const b = state.buildings[vid];
   b.type = 'settlement';
@@ -37,13 +54,16 @@ export function razeCity(state, vid) {
 // 襲来の解決。本人の選択が要る場合は呼び出し側が awaiting を張れるよう、
 // { raze, deck } を返す ── raze は降格する都市を選ぶ人、deck は防衛が同点で
 // 進歩カードを引く山を選ぶ人(どちらか一方しか出ない)。
+/** @param {GameState} state */
 export function resolveBarbarianAttack(state) {
   const strength = barbarianStrength(state);
   const contributions = state.players.map((p) => knightContribution(state, p.id));
   const defense = contributions.reduce((a, b) => a + b, 0);
   addLog(state, `⚔️ 蛮族襲来! 蛮族${strength} vs 防衛${defense}`);
 
+  /** @type {Pid[]} */
   const needRaze = [];
+  /** @type {Pid[]} */
   const needDeck = [];
 
   if (defense >= strength) {

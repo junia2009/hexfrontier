@@ -8,6 +8,7 @@
 ```sh
 npm run serve                 # 静的サーバー(http://localhost:8000)
 npm test                      # node --test test/(単体+セルフプレイ。ブラウザ不要)
+npm run typecheck             # 型の検査(要 npm install。下の「型」の節)
 npm run selfplay              # セルフプレイゲート(scripts/selfplay.js 100)
 node scripts/selfplay.js 1000 # ゲーム数を指定して回す(モード引数も可)
 node scripts/dice-audit.mjs   # 乱数の統計監査(χ²バッテリー)
@@ -25,6 +26,20 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
 テストから読むと**手元だけ通って CI で落ちる**。計算はレンダリングから切り離して置く
 (`src/minigame/ground.js` `motion.js` が例)。`test/no-bare-imports.test.js` が
 テストから辿れる import を静的に検査して、これを防いでいる。
+
+## 型
+
+ルールと通信(`src/rules/` `src/net/` `server/` と `actions.js` `state.js` `rng.js`)には
+型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
+形の定義だけを `src/types.d.ts` に置く(実行されるコードは無い)。
+
+- 検査するのは、先頭に `// @ts-check` のあるファイルだけ。新しく型を付けるときは
+  この1行を足し、`npm run typecheck` を0件にしてから `test/typecheck.test.js` の一覧に足す
+- **state・手・通信の形を変えたら、まず `src/types.d.ts` を直す。** 直し漏れた場所を
+  検査が教えてくれる
+- 資源・商品の判定は `isResource` / `isCommodity`、割り込みの中身は `waitOf(state, '種類')`、
+  キーの型を落とさない `Object.entries` は `entriesOf`(`src/typed.js`)
+- 検査は `server.yml` で回る。`npm test` は node_modules 無しで動かす決まりなので混ぜない
 
 ## 変更時の検証フロー
 

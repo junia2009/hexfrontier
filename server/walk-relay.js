@@ -1,3 +1,4 @@
+// @ts-check
 // 散策部屋の位置リレー(トランスポート非依存)。
 //
 // 対戦(room-core.js)と違い、ここに権威は無い。各自が自分の体を動かし、
@@ -14,6 +15,8 @@
 //     溜めておいて一定間隔(TICK_MS)で「全員ぶん1通」にして配る。
 //   - 中身は数値の配列にする。名前や席は変わらないので毎回送らない。
 
+/** @import { WalkPos, Walker } from '../src/types.d.ts' */
+
 import { ST_MAX, EMOTE_MAX } from '../src/minigame/remote-st.js';
 
 // 配る間隔。短くすると滑らかになるが、そのぶん通信が増える。
@@ -29,9 +32,13 @@ export const POS_LENGTH = 5;
 // クライアントは信用しない ── 壊れた値が全員に配られると全員の画面が壊れる。
 const LIMIT = { x: 12, z: 12, y: 4 };
 
+/**
+ * @param {unknown} p
+ * @returns {WalkPos | null}
+ */
 function clean(p) {
   if (!Array.isArray(p) || p.length < POS_LENGTH) return null;
-  const n = (v, lim) => {
+  const n = (/** @type {unknown} */ v, /** @type {number} */ lim) => {
     const x = Number(v);
     if (!Number.isFinite(x)) return null;
     return Math.round(Math.max(-lim, Math.min(lim, x)) * 100) / 100;
@@ -48,12 +55,18 @@ function clean(p) {
 
 export class WalkRelay {
   constructor() {
-    this.people = new Map(); // clientId -> { seat, p, at }
+    /** clientId ごと @type {Map<string, { seat: number, p: WalkPos, at: number }>} */
+    this.people = new Map();
   }
 
   get size() { return this.people.size; }
 
   // 位置を受け取る。壊れた値なら何もしない(その人は前の位置のまま)。
+  /**
+   * @param {string | undefined} clientId
+   * @param {number} seat
+   * @param {unknown} p
+   */
   set(clientId, seat, p, now = Date.now()) {
     const pos = clean(p);
     if (!clientId || pos == null || !(seat >= 0)) return false;
@@ -61,6 +74,7 @@ export class WalkRelay {
     return true;
   }
 
+  /** @param {string} clientId */
   drop(clientId) {
     return this.people.delete(clientId);
   }
@@ -83,6 +97,7 @@ export class WalkRelay {
   //  受け取った側が自分の席を飛ばすほうが安い)。
   snapshot(now = Date.now(), stale = STALE_MS) {
     this.sweep(now, stale);
+    /** @type {Walker[]} */
     const people = [];
     for (const e of this.people.values()) people.push([e.seat, ...e.p]);
     // 席の順に並べる(毎回同じ順で届いたほうが、受け取る側が楽)

@@ -1,3 +1,4 @@
+// @ts-check
 // Worker 本体: 合言葉から部屋(Durable Object)へ振り分けるだけの薄い層。
 // 対戦の状態と進行は Durable Object 側(room-do.js)が持つ。
 
@@ -13,6 +14,7 @@ const ALLOWED_ORIGINS = [
   'http://127.0.0.1:8000',
 ];
 
+/** @param {Request} request */
 function corsHeaders(request) {
   const origin = request.headers.get('Origin') ?? '';
   const allow = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -24,11 +26,20 @@ function corsHeaders(request) {
   };
 }
 
+/**
+ * @param {Request} request
+ * @param {unknown} body
+ */
 function json(request, body, status = 200) {
   return Response.json(body, { status, headers: corsHeaders(request) });
 }
 
 export default {
+  /**
+   * ROOMS は wrangler.toml の Durable Object(型を持ち込まず、使うぶんだけ書く)
+   * @param {Request} request
+   * @param {{ ROOMS: { idFromName(name: string): unknown, get(id: unknown): { fetch: typeof fetch } } }} env
+   */
   async fetch(request, env) {
     const url = new URL(request.url);
 

@@ -1,14 +1,24 @@
+// @ts-check
 // 盗賊(設計書 §5, §6)
+
+/** @import { CardKey, Commodity, GameState, HexId, Pid } from '../types.d.ts' */
 
 import { LAYOUT } from './board.js';
 import { rngInt } from '../rng.js';
-import { RESOURCES, addLog } from '../state.js';
+import { RESOURCES, addLog, isResource } from '../state.js';
 import { totalCards } from './build.js';
 
+/** @type {Commodity[]} */
 const COMMODITIES = ['cloth', 'coin', 'paper'];
 
 // そのヘックスに移動したとき、奪える相手プレイヤーの一覧
+/**
+ * @param {GameState} state
+ * @param {HexId} hexId
+ * @param {Pid} pid
+ */
 export function stealableTargets(state, hexId, pid) {
+  /** @type {Set<Pid>} */
   const targets = new Set();
   for (const vid of LAYOUT.hexVertices[hexId] ?? []) {
     const b = state.buildings[vid];
@@ -21,19 +31,25 @@ export function stealableTargets(state, hexId, pid) {
 
 // targetPlayer の手札からランダムに1枚を pid へ移す。商品も対象(cak)。
 // 相手が手札0枚なら何もしない。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Pid} targetPlayer
+ */
 export function stealRandomCard(state, pid, targetPlayer) {
   const p = state.players[pid];
   const t = state.players[targetPlayer];
+  /** @type {CardKey[]} */
   const pool = [];
-  for (const r of RESOURCES) for (let i = 0; i < t.resources[r]; i++) pool.push(['r', r]);
+  for (const r of RESOURCES) for (let i = 0; i < t.resources[r]; i++) pool.push(r);
   if (state.mode === 'cak') {
-    for (const c of COMMODITIES) for (let i = 0; i < t.commodities[c]; i++) pool.push(['c', c]);
+    for (const c of COMMODITIES) for (let i = 0; i < t.commodities[c]; i++) pool.push(c);
   }
   if (pool.length === 0) return null;
   let idx;
   [state.rng, idx] = rngInt(state.rng, pool.length);
-  const [kind, key] = pool[idx];
-  if (kind === 'r') {
+  const key = pool[idx];
+  if (isResource(key)) {
     t.resources[key] -= 1;
     p.resources[key] += 1;
   } else {
@@ -44,6 +60,12 @@ export function stealRandomCard(state, pid, targetPlayer) {
 }
 
 // 盗賊移動 + 略奪の適用(validate 済み前提)。商品も略奪対象(cak)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {HexId} hexId
+ * @param {Pid | null} targetPlayer
+ */
 export function applyRobberMove(state, pid, hexId, targetPlayer) {
   state.board.robber = hexId;
   const p = state.players[pid];

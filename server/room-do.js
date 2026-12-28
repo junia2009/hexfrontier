@@ -1,6 +1,13 @@
+// @ts-check
 // Durable Object: 合言葉ごとに1つ。部屋の権威的な状態を持ち、WebSocket で配信する。
 // ゲームのロジックは RoomCore(トランスポート非依存)に閉じているので、
 // ここは「接続の管理」と「いつ誰に何を送るか」だけを担当する。
+
+/**
+ * @import {
+ *   Action, ClientMessage, Meet, Mode, RoomCtx, ServerMessage,
+ * } from '../src/types.d.ts'
+ */
 
 import { RoomCore, IDLE_DISCONNECT_MS } from './room-core.js';
 import { WalkRelay, TICK_MS } from './walk-relay.js';
@@ -17,6 +24,7 @@ import { createGame } from '../src/state.js';
 // 島ごとの進行。表(src/minigame/meets.js)の id で引く。
 // 表に足したのにここへ書き忘れると、受付は立つのに何も始まらない島ができる
 // ── test/meets.test.js がその食い違いを見張っている。
+/** @type {Record<string, { new (): Meet, fromJSON(o: any): Meet }>} */
 const ENGINES = {
   fishing: FishingContest, dragonhunt: DragonHunt, raid: RaidContest, daifugo: DaifugoTable,
   logroll: LogRollContest,
@@ -29,6 +37,7 @@ const AUTO_DELAY_SETUP_MS = 450;
 const IDLE_SWEEP_MS = 30 * 60 * 1000;
 
 // 切断理由に入れる時間の表記(「60分間」より「1時間」の方が伝わる)
+/** @param {number} ms */
 function humanDuration(ms) {
   const mins = Math.max(1, Math.round(ms / 60000));
   if (mins < 60) return `${mins}分間`;
@@ -37,18 +46,27 @@ function humanDuration(ms) {
 }
 
 export class RoomDO {
+  /**
+   * @param {RoomCtx} ctx
+   * @param {{ IDLE_DISCONNECT_MS?: string }} [env]
+   */
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    /** @type {RoomCore | null} */
     this.room = null;
+    /** @type {Map<WebSocket, string>} */
     this.sockets = new Map(); // WebSocket -> clientId
+    /** @type {ReturnType<typeof setTimeout> | null} */
     this.autoTimer = null;
     // 散策部屋の位置。メモリだけに持ち、storage には絶対に書かない
     // (次の瞬間には古くなる値なので、書くと遅くて高いだけ)
     this.walk = new WalkRelay();
+    /** @type {ReturnType<typeof setInterval> | null} */
     this.walkTimer = null;
     // 島の集まり。進行(締め切り・順位・竜の位置)はサーバーが持つ。
     // 受付の無い島では null。
+    /** @type {Meet | null} */
     this.contest = null;
     // 無操作で切断するまでの時間。テストで短くできるよう環境変数で上書き可能。
     this.idleLimitMs = Number(env?.IDLE_DISCONNECT_MS) || IDLE_DISCONNECT_MS;
@@ -67,6 +85,10 @@ export class RoomDO {
   }
 
   // 島に合う進行を作る。受付の無い島では null。
+  /**
+   * @param {Mode | undefined} mode
+   * @returns {Meet | null}
+   */
   makeMeet(mode) {
     const m = meetFor(mode);
     const Engine = m && ENGINES[m.id];
@@ -125,6 +147,9 @@ export class RoomDO {
     this.contest.setTaken(this.room.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0));
   }
 
+  /**
+   * @param {Request} request
+   */
   async fetch(request) {
     await this.ready;
     const url = new URL(request.url);
@@ -155,12 +180,14 @@ export class RoomDO {
       this.ctx.storage.setAlarm(Date.now() + IDLE_SWEEP_MS);
     }
 
+    // @ts-expect-error Workers にだけある口
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();
     this.wire(server);
     // 見張りの予約は hello(着席)後に行う。この時点ではまだ誰も席にいないため、
     // ここで予約すると「無人の部屋」と見なされて遠い時刻になってしまう。
+    // @ts-expect-error webSocket も Workers だけの口
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -173,6 +200,9 @@ export class RoomDO {
     return this.ctx.storage.setAlarm(at);
   }
 
+  /**
+   * @param {WebSocket} ws
+   */
   wire(ws) {
     ws.addEventListener('message', (ev) => {
       let msg;
@@ -190,15 +220,21 @@ export class RoomDO {
     ws.addEventListener('error', bye);
   }
 
+  /**
+   * @param {WebSocket} ws
+   * @param {ClientMessage} msg
+   */
   async onMessage(ws, msg) {
-    const room = this.room;
+    const { room } = this;
+    // 放置で畳んだ部屋に、切れ残った接続から届いた
+    if (!room) return this.send(ws, { t: 'error', msg: 'この部屋は閉じました', fatal: true });
     const clientId = this.sockets.get(ws);
 
     if (msg.t === 'hello') {
       const res = room.join({
         clientId: msg.clientId, name: msg.name, look: msg.look, hat: msg.hat, decor: msg.decor,
       });
-      if (res.error) return this.send(ws, { t: 'error', msg: res.error, fatal: true });
+      if (res.error != null) return this.send(ws, { t: 'error', msg: res.error, fatal: true });
       // 同じ人の古い接続は切る(タブの開き直しなど)
       for (const [sock, id] of this.sockets) {
         if (id === msg.clientId && sock !== ws) {
@@ -315,12 +351,12 @@ export class RoomDO {
         if (seat >= 0 && room.phase === 'playing') this.sendState(ws, seat, null);
         return;
       }
-      this.broadcastState(res.action);
+      this.broadcastState(res.action ?? null);
       this.pumpAuto();
       return this.save();
     }
 
-    return this.send(ws, { t: 'error', msg: `不明なメッセージ: ${msg.t}` });
+    return this.send(ws, { t: 'error', msg: `不明なメッセージ: ${/** @type {any} */ (msg).t}` });
   }
 
   // 散策部屋の配信。溜まった位置を一定間隔で「全員ぶん1通」にして配る。
@@ -344,7 +380,7 @@ export class RoomDO {
       // 受け取った側が受付のパネルを秒 10 回描き直すことになる
       // (実機の指では押せなくなる。src/render/dom.js を参照)。
       const busy = this.contest && this.contest.phase !== 'idle';
-      const moving = busy && this.contest.kind === 'dragonhunt' && this.contest.phase === 'running';
+      const moving = this.contest?.kind === 'dragonhunt' && this.contest.phase === 'running';
       if (busy && (moving || n % 10 === 0)) this.broadcastContest();
 
       // **止めるかどうかは人の数で見る。** CPU の体を数えると、誰も居ない
@@ -368,7 +404,7 @@ export class RoomDO {
     // 作り直すと人数の二乗ぶんの手間になる。
     if (this.contest?.perSeat) {
       for (const [ws, clientId] of this.sockets) {
-        const seat = this.room.seatOf(clientId);
+        const seat = this.room?.seatOf(clientId) ?? -1;
         if (seat < 0) continue;
         this.send(ws, { t: 'contest', contest: this.contest.viewFor(seat) });
       }
@@ -393,20 +429,25 @@ export class RoomDO {
     this.walkTimer = null;
   }
 
+  /**
+   * @param {WebSocket} ws
+   */
   onClose(ws) {
+    const { room } = this;
     const clientId = this.sockets.get(ws);
     if (!clientId) return;
     this.sockets.delete(ws);
+    if (!room) return;
     // 同じ人が別の接続で生きているなら切断扱いにしない
     if ([...this.sockets.values()].includes(clientId)) return;
     this.walk.drop(clientId);
     if (!this.walk.size && (this.contest?.phase ?? 'idle') === 'idle') this.stopWalkTick();
-    const seat = this.room.seatOf(clientId);
+    const seat = room.seatOf(clientId);
     if (seat >= 0 && this.contest?.dropSeat(seat)) {
       this.broadcastContest();
       this.saveContest();
     }
-    this.room.disconnect(clientId);
+    room.disconnect(clientId);
     this.broadcastLobby();
     this.pumpAuto(); // 切断した席はサーバーが肩代わりして進める
     this.save();
@@ -437,8 +478,11 @@ export class RoomDO {
 
   // 全員に理由を伝えてから切断する。fatal を立てることで
   // クライアントが自動再接続せず、部屋が復活しないようにする。
+  /**
+   * @param {string} reason
+   */
   closeAll(reason) {
-    clearTimeout(this.autoTimer);
+    if (this.autoTimer) clearTimeout(this.autoTimer);
     this.autoTimer = null;
     for (const ws of [...this.sockets.keys()]) {
       this.send(ws, { t: 'error', msg: reason, fatal: true });
@@ -447,7 +491,7 @@ export class RoomDO {
         ws.close(1000, reason);
       } catch { /* 済 */ }
     }
-    for (const s of this.room.seats) if (s) s.online = false;
+    for (const s of this.room?.seats ?? []) if (s) s.online = false;
     this.save();
   }
 
@@ -456,8 +500,8 @@ export class RoomDO {
   // CPU席・切断中の席がある限り、一定間隔で1手ずつ進めて配信する
   pumpAuto() {
     if (this.autoTimer) return;
-    const room = this.room;
-    if (room.phase !== 'playing' || room.autoPlayer() == null) return;
+    const { room } = this;
+    if (!room?.state || room.phase !== 'playing' || room.autoPlayer() == null) return;
     // 誰も見ていない部屋で CPU だけが指し続けても無駄に常駐するだけ。
     // 再接続したら pumpAuto が呼ばれて再開する。
     if (room.isDeserted()) return;
@@ -466,7 +510,7 @@ export class RoomDO {
       this.autoTimer = null;
       const res = room.stepAuto();
       if (res?.ok) {
-        this.broadcastState(res.action);
+        this.broadcastState(res.action ?? null);
         this.save();
       }
       this.pumpAuto();
@@ -475,6 +519,10 @@ export class RoomDO {
 
   // ---- 送信 ----
 
+  /**
+   * @param {WebSocket} ws
+   * @param {ServerMessage} obj
+   */
   send(ws, obj) {
     try {
       ws.send(JSON.stringify(obj));
@@ -484,13 +532,20 @@ export class RoomDO {
   }
 
   broadcastLobby() {
+    if (!this.room) return;
     const info = this.room.lobbyInfo();
     this.contest?.setHost?.(info.hostSeat);
     this.syncTaken();
     for (const ws of this.sockets.keys()) this.send(ws, { t: 'lobby', ...info });
   }
 
+  /**
+   * @param {WebSocket} ws
+   * @param {number} seat
+   * @param {Action | null} action
+   */
   sendState(ws, seat, action) {
+    if (!this.room) return;
     this.send(ws, {
       t: 'state',
       v: this.room.version,
@@ -501,15 +556,20 @@ export class RoomDO {
   }
 
   // 席ごとに伏せ方が違うので、接続ごとに作って送る
+  /**
+   * @param {Action | null} action
+   */
   broadcastState(action) {
     for (const [ws, clientId] of this.sockets) {
-      const seat = this.room.seatOf(clientId);
+      const seat = this.room?.seatOf(clientId) ?? -1;
       if (seat < 0) continue;
       this.sendState(ws, seat, action);
     }
   }
 
   save() {
+    // 畳んだあとに書くと、消した部屋が空で生き返る
+    if (!this.room) return;
     return this.ctx.storage.put('room', this.room.toJSON());
   }
 }

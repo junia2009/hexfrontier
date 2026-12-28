@@ -1,8 +1,15 @@
+// @ts-check
 // 銀行/港交易(設計書 §5)
+
+/** @import { CardKey, GameState, Pid } from '../types.d.ts' */
 
 import { LAYOUT, TERRAIN_RESOURCE } from './board.js';
 
 // pid がアクセスできる港の種類一覧
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function playerPorts(state, pid) {
   const types = new Set();
   for (const port of state.board.ports) {
@@ -14,10 +21,16 @@ export function playerPorts(state, pid) {
   return types;
 }
 
+/** @type {CardKey[]} */
 const COMMODITY_KEYS = ['cloth', 'coin', 'paper'];
 
 // give の交換レート。資源: 4:1 / 3:1港 / 2:1専用港。
 // 商品(cak): 交易改良 Lv3(商館)で全商品が 2:1、それ以外は 4:1(公式ルール)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {CardKey} give
+ */
 export function tradeRate(state, pid, give) {
   // 商船隊(進歩カード): このターンの間、選んだ札を2:1
   if (state.turnFlags?.fleet === give && state.currentPlayer === pid) return 2;

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test 'test/*.test.js'",
+    "typecheck": "tsc -p .",
     "selfplay": "node scripts/selfplay.js",
     "mutate": "node scripts/mutate.mjs",
     "gen:precache": "node scripts/gen-precache.mjs",
@@ -16,6 +17,7 @@
     "three": "^0.185.1"
   },
   "devDependencies": {
+    "typescript": "^7.1.2",
     "wrangler": "^4.114.0"
   }
 }

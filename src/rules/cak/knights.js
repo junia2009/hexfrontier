@@ -1,9 +1,13 @@
+// @ts-check
 // 騎士システム(設計書 §9.2)
 // 騎士は頂点占有物(1頂点1オブジェクト)。buildings と同じ座標系に載る。
+
+/** @import { Cost, Displaced, GameState, Pid, VertexId } from '../../types.d.ts' */
 
 import { LAYOUT } from '../board.js';
 import { addLog } from '../../state.js';
 
+/** @type {Record<'build' | 'activate' | 'promote', Cost>} */
 export const KNIGHT_COSTS = {
   build: { sheep: 1, ore: 1 },
   activate: { wheat: 1 },
@@ -13,14 +17,27 @@ export const KNIGHT_COSTS = {
 // レベルごとのコマ数上限(公式: 各レベル2体)
 export const KNIGHT_LIMIT_PER_LEVEL = 2;
 
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ */
 export function knightAt(state, vid) {
   return state.knights[vid] ?? null;
 }
 
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ */
 export function vertexOccupied(state, vid) {
   return !!state.buildings[vid] || !!state.knights[vid];
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {number | null} [level]
+ */
 export function countKnights(state, pid, level = null) {
   return Object.values(state.knights).filter(
     (k) => k.player === pid && (level == null || k.level === level),
@@ -28,6 +45,11 @@ export function countKnights(state, pid, level = null) {
 }
 
 // 建設: 空き頂点 + 自分の道に接続
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function canPlaceKnight(state, pid, vid) {
   if (!LAYOUT.vertices[vid]) return '不正な頂点です';
   if (vertexOccupied(state, vid)) return 'その頂点は占有されています';
@@ -37,6 +59,11 @@ export function canPlaceKnight(state, pid, vid) {
   return null;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function canPromoteKnight(state, pid, vid) {
   const k = state.knights[vid];
   if (!k || k.player !== pid) return '自分の騎士ではありません';
@@ -51,6 +78,11 @@ export function canPromoteKnight(state, pid, vid) {
 }
 
 // この騎士がこのターン行動できるか(活性 + 活性化したターンは不可)
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ * @param {Pid} pid
+ */
 export function knightCanAct(state, vid, pid) {
   const k = state.knights[vid];
   if (!k || k.player !== pid) return '自分の騎士ではありません';
@@ -60,12 +92,17 @@ export function knightCanAct(state, vid, pid) {
 }
 
 // 自分の道ネットワーク上で from から到達できる頂点(敵の占有物は通過不可)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} from
+ */
 export function reachableVertices(state, pid, from) {
   const visited = new Set([from]);
   const queue = [from];
   const result = [];
   while (queue.length) {
-    const v = queue.shift();
+    const v = /** @type {VertexId} */ (queue.shift());
     for (const eid of LAYOUT.vertexEdges[v]) {
       if (state.roads[eid]?.player !== pid) continue;
       const [a, b] = LAYOUT.edges[eid].v;
@@ -83,6 +120,12 @@ export function reachableVertices(state, pid, from) {
   return result;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} from
+ * @param {VertexId} to
+ */
 export function canMoveKnight(state, pid, from, to) {
   const actErr = knightCanAct(state, from, pid);
   if (actErr) return actErr;
@@ -100,6 +143,10 @@ export function canMoveKnight(state, pid, from, to) {
 // 追い出された騎士の再配置(自分の道網で到達できる空き頂点、なければ除去)
 // 追い出された騎士の行き先(自分の道網でつながる空き頂点)。
 // 公式では移動先を持ち主が選ぶので、候補の列挙だけをここで持つ。
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ */
 export function displaceSpots(state, vid) {
   const k = state.knights[vid];
   if (!k) return [];
@@ -110,6 +157,11 @@ export function displaceSpots(state, vid) {
 
 // 騎士を盤上から外す。行き先があれば「持ち主が選ぶ待ち」を呼び出し側に返す。
 // 戻り値: { owner, level, spots } | null(行き先が無く除去された場合)
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ * @returns {Displaced | null}
+ */
 export function displaceKnight(state, vid) {
   const k = state.knights[vid];
   const spots = displaceSpots(state, vid);
@@ -124,6 +176,12 @@ export function displaceKnight(state, vid) {
 
 // 移動の適用。移動した騎士は不活性化する。
 // 追い出しが起きた場合は、その情報(行き先の選択待ち)を返す。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} from
+ * @param {VertexId} to
+ */
 export function applyKnightMove(state, pid, from, to) {
   const k = state.knights[from];
   const displaced = state.knights[to] ? displaceKnight(state, to) : null;
@@ -133,6 +191,11 @@ export function applyKnightMove(state, pid, from, to) {
 }
 
 // 盗賊追い払いが可能か(騎士が盗賊ヘックスに隣接)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function canChaseRobber(state, pid, vid) {
   const actErr = knightCanAct(state, vid, pid);
   if (actErr) return actErr;
