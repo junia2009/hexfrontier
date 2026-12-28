@@ -2,11 +2,12 @@
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
-import { gearOf } from '../gear.js';
+import { gearOf, slotOf } from '../gear.js';
 import { lampGlow } from '../minigame/decor.js';
 import { skyTimeOf } from '../minigame/daynight.js';
+import { useGear, wearHat, wornHat } from '../progress.js';
 import { setBoardSkin, setPieceRoof } from '../render/board-render.js';
-import { owns } from '../shop.js';
+import { ITEM_BY_ID, owns } from '../shop.js';
 import { lsGet, lsSet } from '../storage.js';
 
 export function createSkin(app) {
@@ -88,11 +89,53 @@ export function createSkin(app) {
     app.renderBag();
   }
 
+  // ---- ボタン ----
+
+  // 知らない名前なら false
+  function onAct(act, arg) {
+    switch (act) {
+      // かぶりもの。**自分の島にも、散策部屋の相手の画面にも**すぐ反映する
+      case 'wear-hat': {
+        const id = arg === 'none' ? null : arg;
+        app.setProgress(wearHat(app.progress, id));
+        const worn = wornHat(app.progress);
+        app.walk?.setHat(worn);
+        app.net?.setLook(app.myLook, worn);
+        app.islandPanels.renderBag();
+        app.sfx.play('ui');
+        const item = ITEM_BY_ID[worn];
+        app.walkNote(worn ? `${item?.icon ?? ''} ${item?.name ?? ''}をかぶった` : 'かぶりものをぬいだ');
+        return true;
+      }
+      // 盤まわり。**素直に選ぶだけ**にした。
+      // 前は「使っているものをもう一度押すと既定に戻る」隠しトグルだったが、
+      // 既定(いつもの盤など)をタイルとして並べたので戻り道が画面に出ている
+      // ── 隠しトグルは残しておくと「選んだのに外れた」にしかならない。
+      case 'use-gear': {
+        const slot = slotOf(arg);
+        if (!slot) return true;
+        app.setProgress(useGear(app.progress, slot, arg));
+        applyGear();
+        app.islandPanels.renderBag();
+        app.menu.renderGear();
+        // コマの柄は盤を描き直さないと変わらない(2D は輪郭、3D はメッシュ)
+        if (app.ui) app.refresh();
+        app.sfx.play('ui');
+        const g = gearOf(app.progress, slot);
+        app.walkNote(`${g?.icon ?? ''} ${g?.name ?? ''}にした`);
+        return true;
+      }
+      case 'walk-sky-set': setSkyTime(arg); return true;
+      default: return false;
+    }
+  }
+
   return {
     applyGear,
     applySkyTime,
     applyNightGlow,
     setSkyTime,
+    onAct,
     get skyTime() { return skyTime; },
   };
 }

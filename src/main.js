@@ -1,35 +1,16 @@
 // 起動・ゲームループ・入力モード管理(設計書 §2, §8)
 // 人間の入力も CPU も、同じ dispatch(action) を通る。
 
-import { createGame, modeOptions } from './state.js';
+import { createGame } from './state.js';
 import { dispatch, validateAction } from './actions.js';
 import { chooseAction } from './ai/cpu-player.js';
 import {
-  addResult, clearProgress, currentTitle, loadProgress, placedDecor, questBoard, resultOf,
-  saveProgress, setTitle, useGear, wearHat, wornHat,
+  addResult, clearProgress, currentTitle, loadProgress, resultOf, saveProgress,
 } from './progress.js';
-import { SLOT_IDS, gearOf, slotOf } from './gear.js';
-import { ITEM_BY_ID, owns } from './shop.js';
-import { gearPanelHtml, recordsHtml } from './render/records.js';
 import { LAYOUT } from './rules/board.js';
-import { lsGet, lsSet, lsRemove } from './storage.js';
 import { drawBoard, hexCenterOf, toPixel } from './render/board-render.js';
 import { renderHUD, setHumanSeat, setPlayerTitle } from './render/hud-render.js';
-import { rulesHtml } from './render/rules-content.js';
-import { islandNoteHtml } from './render/meet-guide.js';
-import { SOLO_SEAT } from './minigame/meet/local.js';
-import { setHTML } from './render/dom.js';
-import { Bgm } from './audio/bgm.js';
-import { raceIntensity, raceScene } from './audio/score.js';
-import { computePoints as vpOf, pointsToWin } from './rules/victory.js';
-import { Sfx, sfxForAction, sfxForEnd, suspendAudio } from './audio/sfx.js';
-import { stepSound } from './audio/footsteps.js';
-import { DESK_REACH, POST_RADIUS, TABLE_REACH } from './minigame/ground.js';
-import { SPECIES, speciesById, cleanSpecies, DEFAULT_SPECIES } from './minigame/species.js';
 import { pickEdge, pickHex, pickVertex } from './input.js';
-import {
-  NetClient, createRoom, savedName, saveName, serverBase,
-} from './net/client.js';
 import { installCrashHandler } from './crash.js';
 import { initAnalytics, track } from './analytics.js';
 import { syncUi as syncUiCore } from './ui-sync.js';
@@ -43,13 +24,24 @@ import { createCardPlay } from './ui/card-play.js';
 import { createDaifugoPanel } from './ui/daifugo-panel.js';
 import { createDecorPanel } from './ui/decor-panel.js';
 import { createFishingPanel } from './ui/fishing-panel.js';
+import { createGameActions } from './ui/game-actions.js';
+import { createIslandInput } from './ui/island-input.js';
 import { createIslandMeet } from './ui/island-meet.js';
 import { createIslandPanels } from './ui/island-panels.js';
+import { createIslandWalk } from './ui/island-walk.js';
 import { createMeetPanel } from './ui/meet-panel.js';
+import { createMenuPanels } from './ui/menu-panels.js';
+import { createNetSession } from './ui/net-session.js';
 import { createOnlinePanel } from './ui/online-panel.js';
 import { createSkin } from './ui/skin.js';
+import { createSound } from './ui/sound.js';
 import { createWalkMap } from './ui/walk-map.js';
+import { createDemoPlayer } from './demo/player.js';
 import { createIslandAuto } from './demo/island-auto.js';
+import { createDebugHooks } from './debug-hooks.js';
+import {
+  guardPageZoom, registerServiceWorker, scrollOpenedSections, watchForUpdate,
+} from './shell.js';
 
 // 自分の席番号。ローカル戦は常に 0、オンライン対戦ではサーバーが割り当てた席になる。
 let HUMAN = 0;
@@ -67,40 +59,88 @@ let viewMode = '3d'; // '2d' | '3d'
 let renderer3d = null;
 let renderer3dFailed = false;
 
+// 設定(⚙️シートから編集。新しいゲーム開始時に反映)
+const settings = {
+  view: '3d', mode: 'base', cpuCount: 3, seed: '', difficulty: 'normal', bgm: true, sfx: true,
+  diceMode: 'random', // 'random'(毎回独立。既定) | 'balanced'(36通りの山札)
+};
+
+// 画面フロー: title(タイトル) → select(ルール選択) / online(合言葉・ロビー) → game(ゲーム)
+//             title → walkset(島えらび) → 島を歩く(ひとり)
+let screen = 'title';
+
 // 切り出した画面(src/ui/ など)に見せる窓口。
 //
-// 状態の持ち主は main.js のまま。切り出した側は**読むだけ**で、書き換えたい
-// ときはここに置いた関数を通す(戦績と銀貨は setProgress)。
+// 盤と対戦の状態の持ち主は main.js。切り出した側は**読むだけ**で、書き換えたい
+// ときはここに置いた関数を通す(盤は setGame / setState、戦績と銀貨は setProgress)。
 // 切り出した側が main.js を import すると輪になるので、作るときにこれを渡す。
 // 値ではなく getter なのは、使う時点の state や walk を読ませるため。
 const app = {
+  // ---- main.js が持っているもの ----
   get state() { return state; },
+  get ui() { return ui; },
   get HUMAN() { return HUMAN; },
   get screen() { return screen; },
+  get settings() { return settings; },
   get progress() { return progress; },
   get viewMode() { return viewMode; },
   get renderer3d() { return renderer3d; },
-  get demoRunning() { return demoRunning; },
-  get online() { return online; },
-  get sfx() { return sfx; },
+  get renderer3dFailed() { return renderer3dFailed; },
+  isMobile, setScreen, setSeat, refresh, freshUi, boardPos,
+  newGame, showTitleBoard, doAction, confirmPending, cancelMode, onNetState,
+  scheduleCpu, stopCpu, ensureRenderer3d, applyViewMode,
+  // 盤を差し替える。setGame は入力の状態も新しくする(別の対戦・別の島へ)
+  setState: (s) => { state = s; },
+  setGame,
+  // 戦績・銀貨・持ち物を差し替えて保存する
+  setProgress: (p) => { progress = p; saveProgress(progress); },
+  resetProgress: () => { clearProgress(); progress = loadProgress(); },
+
+  // ---- 切り出し先どうしが呼ぶ口(互いに import させない)----
+  get sound() { return sound; },
+  get menu() { return menu; },
+  get session() { return session; },
+  get demo() { return demo; },
+  get island() { return island; },
+  get boardFx() { return boardFx; },
+  get meetPanel() { return meetPanel; },
+  get dfg() { return dfg; },
+  get islandAuto() { return islandAuto; },
+  get onlinePanel() { return onlinePanel; },
+  get fishing() { return fishing; },
+  get archery() { return archery; },
+  get walkMap() { return walkMap; },
+  get decor() { return decor; },
+  get islandMeet() { return islandMeet; },
+  get islandPanels() { return islandPanels; },
+  get skin() { return skin; },
+  get cards() { return cards; },
+
+  // よく使うものは短い名前でも出す
+  get sfx() { return sound.sfx; },
+  syncMusic: () => sound.syncMusic(),
+  get demoRunning() { return demo.running; },
+  get net() { return session.net; },
+  get online() { return session.online; },
+  isOnline: () => session.isOnline(),
+  isHost: () => session.isHost(),
   // 島の上
-  get walk() { return walk; },
+  get walk() { return island.walk; },
+  get walkIsland() { return island.walkIsland; },
+  get myLook() { return island.myLook; },
+  walkNote: (text) => island.note(text),
+  setWalkExitLabel: (fishingNow) => island.setExitLabel(fishingNow),
+  setTableExitLabel: (seated) => island.setTableExitLabel(seated),
+  applyOwned: () => island.applyOwned(),
+  walkStickHide: () => islandInput.stickHide(),
+  get jumpEl() { return islandInput.jumpEl; },
+  // 集まり
   get contest() { return islandMeet.contest; },
   get localMeet() { return islandMeet.local; },
   get atDesk() { return islandMeet.atDesk; },
   get meetUnlocked() { return islandMeet.unlocked; },
   get meetCoins() { return islandMeet.coins; },
   get contestLive() { return islandMeet.live; },
-  get walkBookOpen() { return islandPanels.bookOpen; },
-  get mapOn() { return walkMap.isOn; },
-  get skyTime() { return skin.skyTime; },
-  get dfg() { return dfg; },
-  get jumpEl() { return jumpEl; },
-  isMobile, setWalkExitLabel, setTableExitLabel, walkNote, walkStickHide, syncMusic,
-  // 別の切り出し先を呼ぶ口(互いに import させない)
-  bowPress: () => archery.press(),
-  bowRelease: () => archery.release(),
-  endAim: () => decor.endAim(),
   mySeat: () => islandMeet.mySeat(),
   seatName: (seat) => islandMeet.seatName(seat),
   seatIcon: (seat) => islandMeet.seatIcon(seat),
@@ -108,40 +148,59 @@ const app = {
   meetSend: (what, extra) => islandMeet.send(what, extra),
   renderMeetPanel: () => meetPanel.render(),
   syncRaidContest: (c) => archery.syncContest(c),
-  updateCastButton: () => fishing.updateCastButton(),
+  // 島のパネル・道具・見た目
+  get walkBookOpen() { return islandPanels.bookOpen; },
   setWalkEmotes: (on) => islandPanels.setEmotes(on),
   setWalkLooks: (on) => islandPanels.setLooks(on),
   setWalkBag: (on) => islandPanels.setBag(on),
   renderBag: () => islandPanels.renderBag(),
   updateStoreButton: () => islandPanels.updateStoreButton(),
   noteQuestsDone: (list, coins, delay) => islandPanels.noteQuestsDone(list, coins, delay),
+  updateCastButton: () => fishing.updateCastButton(),
+  bowPress: () => archery.press(),
+  bowRelease: () => archery.release(),
+  endAim: () => decor.endAim(),
+  syncDecor: () => decor.sync(),
+  get mapOn() { return walkMap.isOn; },
+  get skyTime() { return skin.skyTime; },
   applyGear: () => skin.applyGear(),
   applySkyTime: () => skin.applySkyTime(),
   applyNightGlow: () => skin.applyNightGlow(),
-  syncDecor: () => decor.sync(),
-  // 画面ぜんたい
-  get ui() { return ui; },
-  get net() { return net; },
-  get myLook() { return myLook; },
-  get settings() { return settings; },
-  isOnline, isHost, refresh, doAction, applyOwned,
-  // 戦績・銀貨・持ち物を差し替えて保存する
-  setProgress: (p) => { progress = p; saveProgress(progress); },
 };
+const sound = createSound(app);
+const menu = createMenuPanels(app);
+const session = createNetSession(app);
+const demo = createDemoPlayer(app);
 const boardFx = createBoardFx(app);
+const cards = createCardPlay(app);
+const gameActions = createGameActions(app);
+const onlinePanel = createOnlinePanel(app);
+const admin = createAdminPanel(app);
+const skin = createSkin(app);
+// 島
+const island = createIslandWalk(app);
+const islandInput = createIslandInput(app);
+const islandAuto = createIslandAuto(app);
+const islandMeet = createIslandMeet(app);
+const islandPanels = createIslandPanels(app);
 const meetPanel = createMeetPanel(app);
 const dfg = createDaifugoPanel(app);
-const islandAuto = createIslandAuto(app);
-const onlinePanel = createOnlinePanel(app);
 const fishing = createFishingPanel(app);
 const archery = createArcheryPanel(app);
 const walkMap = createWalkMap(app);
 const decor = createDecorPanel(app);
-const admin = createAdminPanel(app);
-const islandMeet = createIslandMeet(app);
-const islandPanels = createIslandPanels(app);
-const skin = createSkin(app);
-const cards = createCardPlay(app);
+
+// 盤を差し替えて、入力の状態も新しくする
+function setGame(next) {
+  stopCpu();
+  state = next;
+  ui = freshUi();
+}
+
+// CPU の次の一手を取りやめる
+function stopCpu() {
+  clearTimeout(cpuTimer);
+}
 
 // 大域のエラー捕捉。**このファイルの起動処理(末尾)より前**に差す ──
 // 初期化のどこかで落ちると以降が一切動かないので、末尾で差しても何も出せない。
@@ -157,85 +216,21 @@ if (initAnalytics() && window.matchMedia?.('(display-mode: standalone)').matches
   track('pwa-launch');
 }
 
-// 端末が古い版を掴んだまま(特にPWA)にならないよう、配信中の版と照合する。
-// タイトル画面でしか出さないので、対戦中に邪魔をすることはない。
-async function checkForUpdate() {
-  const tagEl = document.getElementById('build-tag');
-  if (!tagEl) return;
-  const current = tagEl.textContent.trim();
-  if (current.includes('BUILD_ID')) return; // ローカル開発時は版が埋まっていない
-  try {
-    const res = await fetch(`./index.html?_=${Date.now()}`, { cache: 'no-store' });
-    const latest = (await res.text()).match(/id="build-tag">([^<]*)</)?.[1]?.trim();
-    if (latest && latest !== current) {
-      tagEl.textContent = '🔄 新しい版があります — タップで更新';
-      tagEl.dataset.act = 'reload-app';
-      tagEl.classList.add('update');
-    }
-  } catch {
-    // オフライン等は黙って諦める(次回起動で再確認される)
-  }
-}
-
 // タイトル画面の背景に飾る盤面(全員CPUで、進行はしない)。
 // state は常に非 null に保つ ── null にすると入力処理が丸ごと止まる。
-// 散策部屋の島。合言葉の部屋から届いた「種 + 島の種類」で作る。
-// 盤面そのものは配らない ── 同じ種なら誰の端末でも同じ島になる。
-let walkIsland = null;   // { seed, mode }
-
-function makeWalkIsland(seed, mode) {
-  clearTimeout(cpuTimer);
-  state = createGame({ seed, playerCount: 4, humanIndex: -1, mode });
-  ui = freshUi();
-  walkIsland = { seed, mode };
-}
-
 function showTitleBoard() {
-  clearTimeout(cpuTimer);
-  state = createGame({
+  setGame(createGame({
     seed: (Date.now() % 0x7fffffff) || 1,
     playerCount: 4,
     humanIndex: -1,
     mode: 'cak',
-  });
-  ui = freshUi();
+  }));
 }
 
 // 自分の席が変わったら描画側にも伝える(オンラインで席が 0 以外になる)
 function setSeat(seat) {
   HUMAN = seat;
   setHumanSeat(seat);
-}
-
-// 設定(⚙️シートから編集。新しいゲーム開始時に反映)
-const settings = {
-  view: '3d', mode: 'base', cpuCount: 3, seed: '', difficulty: 'normal', bgm: true, sfx: true,
-  diceMode: 'random', // 'random'(毎回独立。既定) | 'balanced'(36通りの山札)
-};
-
-// 画面フロー: title(タイトル) → select(ルール選択) / online(合言葉・ロビー) → game(ゲーム)
-//             title → walkset(島えらび) → 島を歩く(ひとり)
-let screen = 'title';
-
-// オンライン対戦の状態(null ならローカル戦)
-let net = null;
-const online = {
-  code: null,
-  kind: 'game', // 'game'(対戦)/ 'walk'(みんなで島を歩く)
-  lobby: null, // サーバーから届く席・ホスト・設定
-  status: 'idle', // 'connecting' | 'online' | 'reconnecting' | 'closed'
-  error: null,
-  busy: false,
-};
-
-function isOnline() {
-  return net != null;
-}
-
-// 自分がこの部屋のホストか
-function isHost() {
-  const seat = online.lobby?.hostSeat ?? -1;
-  return seat >= 0 && seat === net?.seat;
 }
 
 function setScreen(s) {
@@ -248,153 +243,6 @@ function setScreen(s) {
   if (ui) refresh();
 }
 
-// ルール選択画面の描画(settings と連動)
-function renderSelectPanel() {
-  const panel = document.getElementById('select-panel');
-  if (!panel || screen !== 'select') return;
-  // 選択肢が4つ以上ならタイル状(2列)に畳む
-  const seg = (act, options, current) =>
-    `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
-      .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
-      .join('')}</div>`;
-  panel.innerHTML = `
-    <h3>⬡ ゲーム設定</h3>
-    <div class="srow"><span>ルール</span>${seg('set-mode', modeOptions(), settings.mode)}</div>
-    <div class="srow"><span>CPU</span>${seg('set-cpu', [['2', '2体'], ['3', '3体']], String(settings.cpuCount))}</div>
-    <div class="srow"><span>強さ</span>${seg('set-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], settings.difficulty)}</div>
-    <div class="srow"><span>出目</span>${seg('set-dice', [['random', '純ランダム'], ['balanced', 'バランス']], settings.diceMode)}</div>
-    <div class="srow"><span>BGM</span>${seg('set-bgm', [['on', '🔊 オン'], ['off', '🔇 オフ']], settings.bgm ? 'on' : 'off')}</div>
-    <div class="srow"><span>効果音</span>${seg('set-sfx', [['on', '🔔 オン'], ['off', '🔕 オフ']], settings.sfx ? 'on' : 'off')}</div>
-    <div class="srow"><span>シード</span><input id="seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${settings.seed}"></div>
-    <div class="srow"><span>見た目</span>
-      <button class="gear-open" data-act="goto-gear">${gearLine(progress)}</button></div>
-    <div class="row end">
-      <button data-act="goto-rules:setup">❔ 選択肢の説明</button>
-      <button data-act="goto-title">← タイトル</button>
-      <button class="primary" data-act="start-game">ゲーム開始</button>
-    </div>`;
-}
-
-// 支度の画面に出す1行。**いま何を使っているかを、開かずに見せる。**
-// 「盤まわり ›」だけだと、中に何があるのか・いま何なのかが分からない
-function gearLine(p) {
-  return `${SLOT_IDS.map((s) => gearOf(p, s)?.icon ?? '').join(' ')} 盤まわり ›`;
-}
-
-// あそびかたの一覧。**台本は動的に読む** ── demo/script.js はルール
-// エンジンも一緒に引き連れてくるので、一覧のために最初の読み込みを
-// 重くしたくない。一度組み立てたら並びは変わらないので覚えておく。
-let demoIndexData = null;
-// **名前のまま持つ。** ここを `d.html(...)` のような呼び方にすると、
-// 「この画面は何で組み立てているか」を名前でたどっているテスト
-// (test/panel-scroll.test.js)が追えなくなる ── 実際そうして落とした
-let demoIndexHtml = null;
-// 節を全部開いているか。**既定はどれも開かない**(まず目次を見せる)
-let demosOpenAll = false;
-async function renderDemosPanel() {
-  const panel = document.getElementById('demos-panel');
-  if (!panel || screen !== 'demos') return;
-  if (!demoIndexData) {
-    const [mod, script, scenario] = await Promise.all([
-      import('./render/demo-index.js'),
-      import('./demo/script.js'),
-      import('./demo/scenario.js'),
-    ]);
-    demoIndexHtml = mod.demoIndexHtml;
-    demoIndexData = {
-      sections: script.DEMO_SECTIONS,
-      chapters: script.DEMO_CHAPTERS.map((c) => ({
-        id: c.id, section: c.section, title: c.title, lead: c.lead,
-        seconds: scenario.chapterSeconds(c),
-      })),
-    };
-    if (screen !== 'demos') return;   // 読んでいる間に画面が変わっていた
-  }
-  setHTML(panel, demoIndexHtml(demoIndexData.sections, demoIndexData.chapters,
-    { open: demosOpenAll ? 'all' : null }));
-}
-
-// 盤まわりの画面。中身は持ち物の棚と同じ組み立てを使う
-// (買う場所と使う場所で見え方が違うと、さっき買ったものを見失う)。
-//
-// **流すのは .panel-scroll の中だけ。** `.rules-panel` は `overflow: hidden`
-// なので、中身を直に置くと画面に入りきらないぶんへ届かなくなる ── 実機で
-// **戻るボタンごと画面の外に出て、詰んだ**(手元の 390×844 では最後まで
-// 見えていて気づけなかった)。見出しと戻る口はパネルに直接置いて、
-// いつでも見えるようにする(戦績の画面と同じ形)。
-function renderGearPanel() {
-  const panel = document.getElementById('gear-panel');
-  if (!panel || screen !== 'gear') return;
-
-  // 品を選ぶたびに丸ごと作り直すので、そのままだと巻き位置が先頭に戻る。
-  // 盤の柄はいちばん下にあるので、**選ぶたびにサイコロまで飛ばされる**
-  const keep = panel.querySelector('.panel-scroll')?.scrollTop ?? 0;
-
-  setHTML(panel, `
-    <h3>🎲 盤まわり</h3>
-    <div class="panel-scroll">
-      <div class="net-note">対戦の盤で使う見た目です。勝ち負けは変わりません。
-        品は島の店で買えます。</div>
-      ${gearPanelHtml(progress)}
-    </div>
-    <div class="row end rules-close">
-      <button class="primary" data-act="goto-select">← ゲーム設定へ</button>
-    </div>`);
-
-  const after = panel.querySelector('.panel-scroll');
-  if (after) after.scrollTop = keep;   // 行き過ぎはブラウザが丸めてくれる
-}
-
-// ひとりで島を歩くときの島えらび。
-//
-// **対戦の設定(settings)とは分ける。** 歩くのに CPU の数も難易度も要らないし、
-// 「歩くために選んだ島」で次の対戦が始まってしまうのも困る。
-// ここを設けるまでは、タイトルから歩くと**必ず都市と騎士の島**だった ──
-// タイトルの飾りの盤(showTitleBoard)をそのまま歩いていたため。
-const walkSetup = { mode: 'base', seed: '' };
-
-// 島えらびの画面(タイトルの 🚶 から)
-function renderWalkSetupPanel() {
-  const panel = document.getElementById('walkset-panel');
-  if (!panel || screen !== 'walkset') return;
-  const seg = (act, options, current) =>
-    `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
-      .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
-      .join('')}</div>`;
-  // すがたはここでも選べるようにする(歩き始めてからでも 🧍 で変えられるが、
-  // ひとりで歩くときは「自分の見た目を決めてから出る」ほうが自然)
-  setHTML(panel, `
-    <h3>🚶 島を歩く</h3>
-    <div class="srow"><span>島</span>${seg('walkset-mode', modeOptions(), walkSetup.mode)}</div>
-    ${islandNoteHtml(walkSetup.mode)}
-    <div class="srow"><span>すがた</span>${seg('walkset-look',
-      SPECIES.map((sp) => [String(sp.id), `${sp.icon} ${sp.label}`]), String(myLook))}</div>
-    <div class="srow"><span>シード</span><input id="walk-seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${walkSetup.seed}"></div>
-    <div class="net-note">同じシードなら同じ島が出ます。気に入った島は控えておけます。</div>
-    <div class="row end">
-      <button data-act="goto-rules:meets">❓ あそびかた</button>
-      <button data-act="goto-title">← タイトル</button>
-      <button class="primary" data-act="walkset-go">🏝 島に入る</button>
-    </div>`);
-}
-
-// ---- オンライン対戦の画面 ----
-
-// 自分のすがた(species.js の番号)。選んだら次からも同じ姿で入る
-let myLook = cleanSpecies(lsGet('look') ?? DEFAULT_SPECIES);
-function setMyLook(id) {
-  myLook = cleanSpecies(id);
-  lsSet('look', myLook);
-  syncLookButton();
-}
-
-// 歩く画面のボタンは「いまのすがた」を出す。固定の絵にすると、
-// 押すまで自分が何になっているか分からない
-function syncLookButton() {
-  const b = document.querySelector('[data-act="walk-look"]');
-  if (b) b.textContent = speciesById(myLook).icon;
-}
-
 // サーバーからの状態を反映する。ローカル戦と違い dispatch は一切しない。
 // 集計で「オンライン対戦を始めた」を数えた部屋(合言葉)
 let countedRoom = null;
@@ -405,8 +253,8 @@ function onNetState(msg) {
   const first = !state;
   state = msg.state;
   // 1つの部屋につき1回。再接続や、CPU 戦のあとに入った場合も取りこぼさない
-  if (online.code && countedRoom !== online.code) {
-    countedRoom = online.code;
+  if (session.online.code && countedRoom !== session.online.code) {
+    countedRoom = session.online.code;
     track('online-start', state.mode);
   }
   if (!ui || first) ui = freshUi();
@@ -416,549 +264,10 @@ function onNetState(msg) {
     if (viewMode === '3d' && !renderer3d) ensureRenderer3d().then(() => refresh());
   }
   // 演出はローカル戦と同じフックを、サーバーが適用したアクションから再生する
-  if (msg.action && prev) playFx(msg.action, prev, state);
+  if (msg.action && prev) sound.playFx(msg.action, prev, state);
   syncUi();
   refresh();
   onlinePanel.updateBadge();
-}
-
-function onNetLobby(msg) {
-  online.lobby = msg;
-  online.code = msg.code;
-  online.kind = msg.kind ?? 'game';
-  if (online.kind === 'walk') {
-    onWalkLobby(msg);
-    onlinePanel.render();
-    onlinePanel.updateBadge();
-    return;
-  }
-  if (msg.phase === 'lobby' && screen === 'game') setScreen('online');
-  onlinePanel.render();
-  onlinePanel.updateBadge();
-}
-
-// 散策部屋の名簿が届いた。
-// ホストが島を変えると種も変わるので、歩いている最中なら一度戻して作り直す
-// (放っておくと、めいめい違う島の上で相手の位置だけが動くことになる)。
-function onWalkLobby(msg) {
-  walk?.setWalkerNames(msg.seats);
-  islandMeet.render();   // 名簿が変わると、順位表の名前とすがたも変わる
-  // 誰かが飾りを置いた/しまった。名簿に乗ってくるので島へ流し込み直す
-  decor.sync();
-  if (!walk || !walkIsland) return;
-  const mode = msg.settings?.mode ?? 'base';
-  if (msg.seed === walkIsland.seed && mode === walkIsland.mode) return;
-  exitWalk();
-  online.error = '島が変わりました。入り直してください';
-  setScreen('online');
-}
-
-function startNet(code, name, kind = 'game') {
-  // 散策部屋なら、自分のすがたも一緒に名乗る
-  saveName(name);
-  online.code = code;
-  online.kind = kind;
-  online.error = null;
-  net = new NetClient({
-    onStatus: (s) => {
-      online.status = s;
-      onlinePanel.render();
-      onlinePanel.updateBadge();
-    },
-    onLobby: onNetLobby,
-    onState: onNetState,
-    // 散策部屋: 全員ぶんの位置が 10 回/秒で届く
-    onWalkers: (people) => walk?.putWalkers(people),
-    // 釣り大会。進行はサーバー持ちなので、届いた表をそのまま描く
-    onContest: (c) => islandMeet.apply(c),
-    onError: (msg, fatal) => {
-      online.error = msg;
-      if (fatal) {
-        // 復帰できない切断(放置による切断など)。理由を見せたまま
-        // 合言葉の画面に戻し、すぐ入り直せるようにする。
-        leaveNet(false);
-        showTitleBoard();
-        setScreen('online');
-      } else if (screen === 'game') {
-        ui.toast = msg;
-        ui.sentAwaiting = null; // 手が通らなかったので、割り込みのダイアログを出し直す
-        refresh();
-      }
-      onlinePanel.render();
-    },
-  });
-  // すがたは種類によらず必ず名乗る。合言葉で入るときは、繋いでみるまで
-  // 散策部屋かどうか分からない ── ここで出し惜しむと、入った人だけ
-  // 既定の姿になる(実際そうなった)。対戦部屋では使われないだけ。
-  net.connect(code, name, kind, myLook, wornHat(progress));
-  setScreen('online');
-  onlinePanel.render();
-}
-
-function leaveNet(toTitle = true) {
-  if (walk) exitWalk();
-  net?.close();
-  net = null;
-  online.lobby = null;
-  online.code = null;
-  online.kind = 'game';
-  walkIsland = null;
-  online.status = 'idle';
-  setSeat(0);
-  onlinePanel.updateBadge();
-  if (toTitle) {
-    online.error = null;
-    // state を null にすると入力処理が全て止まるので、飾り用の盤面に戻す
-    showTitleBoard();
-    setScreen('title');
-  }
-  onlinePanel.render();
-}
-
-// BGM(Web Audio 生成)。iOSの自動再生制限のため初回タップで開始する
-const bgm = new Bgm();
-settings.bgm = bgm.enabled;
-function syncBgmButtons() {
-  for (const b of document.querySelectorAll('[data-act="bgm-toggle"]')) {
-    // アイコン+ラベルの形(タイトルのドック)と、文字だけの形がある。
-    // 文字だけの方を textContent で書き換えると中の要素が消えるので分ける。
-    const icon = b.querySelector('.di');
-    if (icon) icon.textContent = bgm.enabled ? '🔊' : '🔇';
-    else b.textContent = bgm.enabled ? '🔊 BGM オン' : '🔇 BGM オフ';
-    b.classList.toggle('off', !bgm.enabled);
-    b.setAttribute('aria-label', bgm.enabled ? 'BGM オン' : 'BGM オフ');
-  }
-}
-// 効果音。BGM と AudioContext を共有する(audio/ctx.js)
-const sfx = new Sfx();
-settings.sfx = sfx.enabled;
-
-document.addEventListener(
-  'pointerdown',
-  () => bgm.start(),
-  { once: true, capture: true },
-);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) suspendAudio();
-  else if (bgm.enabled && bgm.running) bgm.ctx?.resume();
-});
-
-// アクション1つぶんの演出(音と画面)。
-//
-// 手を出す経路は「自分の操作」「CPU の自動進行」「オンラインでサーバーから届いた手」
-// の3つある。どれも同じ演出を出すので、必ずここを通す ──
-// 経路ごとに書き写していたせいで、CPU の手番だけ音が鳴らない状態になっていた。
-function playFx(action, prev, next, { skipBoardFx = false } = {}) {
-  if (!action || !prev || !next) return;
-  if (!skipBoardFx) {
-    boardFx.maybeTradeFx(action, prev.awaiting);
-    if (action.type === 'ROLL_DICE') {
-      boardFx.showGainFx(prev.players.map((p) => ({ ...p.resources })));
-      boardFx.rollFx();
-    }
-  }
-  const me = HUMAN; // オンラインでも setSeat() で自席になっている
-  for (const { name, delay } of sfxForAction(action, prev, next, me)) {
-    if (delay) setTimeout(() => sfx.play(name), delay * 1000);
-    else sfx.play(name);
-  }
-  if (prev.phase !== 'ended' && next.phase === 'ended') {
-    setTimeout(() => sfx.play(sfxForEnd(next, me)), 600);
-  }
-}
-
-// ---- あそびかたデモ(自動再生。実装は src/demo/)----
-// 台本は実物のルールエンジンを動かすので、CPU の自動進行だけ止めて場を明け渡す。
-let demoDriver = null; // DemoDriver(使い回す。イベント登録が増えないように1つだけ作る)
-let demoScript = null; // 遅延読み込みした script.js
-let demoChapter = null;
-let demoRunning = false;
-let demoReturn = 'title'; // 終了後に戻る画面
-
-// 次の短編。**節をまたがない**(script.js の nextChapter) ── 「騎士」を
-// 見終えて基本の話に戻されると、見ている人は自分がどこにいるか分からなくなる。
-// 節の終わりまで来たら null を返し、一覧へ戻す
-function nextDemoChapter() {
-  if (!demoScript || !demoChapter) return null;
-  return demoScript.nextChapter(demoChapter.id);
-}
-
-// 盤面要素の画面座標(3D はレイキャスト用の射影、2D は view から逆算)
-function boardPos(kind, id) {
-  if (viewMode === '3d' && renderer3d) return renderer3d.screenPos(kind, id);
-  if (!view) return null;
-  const rect = canvas.getBoundingClientRect();
-  let xy;
-  if (kind === 'vertex') xy = toPixel(view, LAYOUT.vertices[id].x, LAYOUT.vertices[id].y);
-  else if (kind === 'edge') xy = toPixel(view, LAYOUT.edges[id].x, LAYOUT.edges[id].y);
-  else {
-    const c = hexCenterOf(id);
-    xy = toPixel(view, c.x, c.y);
-  }
-  return [rect.left + xy[0], rect.top + xy[1]];
-}
-
-const demoHost = {
-  getState: () => state,
-  getUi: () => ui,
-  // 台本の下ごしらえ(資源配布・出目の仕込み)。複製してから書き換える。
-  patchState: (fn) => {
-    const s = structuredClone(state);
-    fn(s);
-    state = s;
-    refresh();
-  },
-  setUi: (patch) => {
-    if (patch) Object.assign(ui, patch);
-    refresh();
-  },
-  act: (action) => doAction(action),
-  boardPos,
-  resetView: () => renderer3d?.resetView(),
-  nextChapterTitle: () => nextDemoChapter()?.title ?? null,
-  exit: (where) => endDemo(where),
-
-  // ---- 島の短編(chapter.island)----
-  //
-  // 島は盤ではないので、state を差し替えて見せることができない。
-  // **台本は操作をデータで書き、当てるのはここ** ── 台本に関数を書くと
-  // node のテストから確かめられず、`data-act` の綴り間違いが
-  // 「押しても何も起きない動画」になって気づけない。
-  island: (op) => islandAuto.run(op),
-};
-
-async function startDemo(chapterId, from = 'title') {
-  if (isOnline()) leaveNet(false);
-  const [{ DemoDriver }, script, scenario] = await Promise.all([
-    import('./demo/driver.js'),
-    import('./demo/script.js'),
-    import('./demo/scenario.js'),
-  ]);
-  demoScript = script;
-  demoChapter = script.findChapter(chapterId);
-  track('demo', demoChapter.title);
-  demoReturn = from;
-  clearTimeout(cpuTimer);
-  demoRunning = true;
-  islandAuto.stop();      // 前の章の自動運転が残っていたら止める
-  setSeat(0);
-  // 前の章の島が残っていたら、ここでも畳む ── 一覧から直に別の章へ
-  // 飛んだときなど、endDemo を通らない道があるため(二重に畳んでも無害)
-  if (walk) disposeWalk();
-  if (demoChapter.island) {
-    // 島の章は盤を作らない。**実物の島にそのまま入る**
-    walkSetup.mode = demoChapter.mode ?? 'base';
-    await enterWalk();
-  } else {
-    state = scenario.buildDemoState(demoChapter.mode, {
-      finishSetup: !demoChapter.fromSetup, midTurn: demoChapter.midTurn,
-    });
-    ui = freshUi();
-    setScreen('game');
-    if (viewMode === '3d' && !renderer3dFailed) await ensureRenderer3d();
-    refresh();
-  }
-  demoDriver ??= new DemoDriver(demoHost);
-  demoDriver.run(demoChapter);
-}
-
-// where: 'back'(戻る) | 'play'(そのルールで対戦を始める) | 'next'(次の章)
-function endDemo(where) {
-  const next = where === 'next' ? nextDemoChapter() : null;
-  demoDriver?.stop();
-  demoRunning = false;
-  // **自動運転を止める。** 止めないと、閉じたあとも裏の輪が回り続けて
-  // 島を畳んだ walk を触りにいく(次の章の島を勝手に歩かせる)
-  islandAuto.stop();
-  // **島を畳む。** 島の章は実物の島に入るので、畳まないと walk が生きたまま
-  // 残り、次に盤の短編を開いても画面には島が映り続ける(字幕だけが進む)
-  // ── 「再生されているようで画面に映らない」と言われたのがこれ。
-  // 次が島の章でも、いったん畳んでから入り直す(島は章ごとに違う)。
-  if (walk) disposeWalk();
-  if (next) {
-    startDemo(next.id, demoReturn);
-    return;
-  }
-  if (where === 'play') {
-    settings.mode = demoChapter.mode;
-    setScreen('game');
-    newGame();
-    return;
-  }
-  showTitleBoard();
-  // 一覧から入ったら一覧へ戻す ── 続けて別の短編を選べるように
-  setScreen({ rules: 'rules', demos: 'demos' }[demoReturn] ?? 'title');
-}
-
-// 説明書画面(タイトル・設定画面・ロビーから遷移)
-let rulesTab = 'basic';
-// 章を全部開いているか。**既定は先頭の1章だけ**(まず目次を見せる)。
-// タブを変えても引き継ぐ ── 全部読みたい人が毎回押し直さずに済む
-let rulesOpenAll = false;
-// 開く前の画面。閉じたらここへ戻す(ロビーから開いても部屋に戻れるように)
-let rulesFrom = 'title';
-function renderRulesPanel() {
-  const panel = document.getElementById('rules-panel');
-  if (!panel || screen !== 'rules') return;
-  const backLabel = { select: '← 設定へ', online: '← 部屋へ' }[rulesFrom] ?? '← タイトルへ';
-  panel.innerHTML = `<h3>📖 あそびかた</h3>${rulesHtml(rulesTab, { openAll: rulesOpenAll })}
-    <div class="row end rules-close"><button class="primary" data-act="rules-back">${backLabel}</button></div>`;
-}
-
-// ---- ミニゲーム: 島を歩く ----
-
-let walk = null; // WalkMode | null
-
-// 盤がないと歩けないので、対戦中でなければ今の設定で島を1つ作る。
-// 二重起動よけ。この関数は 3D の準備とモジュールの読み込みで2回待つので、
-// そのあいだにもう一度押されると WalkMode が2つできる。先に作ったほうは
-// 描画の呼び出し先(onFrame)を後から来たほうに奪われ、一度も位置を
-// 書かれないまま原点 ── 島の真ん中 ── に埋まって残る(頭だけ地面から出る)。
-let walkStarting = false;
-
-async function enterWalk() {
-  if (walkStarting || walk) return;
-  walkStarting = true;
-  if (!demoRunning) track('walk', online.kind === 'walk' ? online.lobby?.settings?.mode : walkSetup.mode);
-  try {
-    await startWalk();
-  } finally {
-    walkStarting = false;
-  }
-}
-
-let shopHintShown = false;   // 店の場所を教えるのは、ひと遊びにつき1回だけ
-
-async function startWalk() {
-  const r = await ensureRenderer3d();
-  if (!r) {
-    ui.toast = '3D が使えないため歩けません';
-    refresh();
-    return;
-  }
-  // 散策部屋にいるなら、みんなと同じ島を「種 + 島の種類」から作る。
-  // ひとりなら、島えらびで選んだものを作る ── **飾りの盤を流用しない**。
-  // 流用していたころは、タイトルから歩くと必ず都市と騎士の島だった
-  // (showTitleBoard が mode:'cak' で盤を作っているため)。
-  const lobby = online.kind === 'walk' ? online.lobby : null;
-  const seat = lobby ? net?.seat ?? null : null;
-  if (lobby) {
-    makeWalkIsland(lobby.seed, lobby.settings?.mode ?? 'base');
-  } else {
-    const typed = String(walkSetup.seed ?? '').trim();
-    const seed = typed ? Number(typed) >>> 0 : (Date.now() % 0x7fffffff) || 1;
-    // 出た島の種を書き戻す。「さっきの島をもう一度」ができるように
-    walkSetup.seed = String(seed);
-    makeWalkIsland(seed, walkSetup.mode);
-  }
-  clearTimeout(cpuTimer); // 歩いている間に CPU が指し進めないように止める
-  r.setGame(state);
-  r.update(state, freshUi());
-  // ひとりで歩くときは、サーバーの代わりに手元で集まりを回す。
-  // **席は0**(SOLO_SEAT)。受付のパネルも順位表も、席番号さえあれば
-  // オンラインとまったく同じ道が通る。
-  islandMeet.openLocal(lobby ? null : { name: savedName() || 'あなた', look: myLook });
-  const mySeatNo = lobby ? seat : (islandMeet.local ? SOLO_SEAT : null);
-  const mod = await import('./minigame/walk-mode.js');
-  walk = new mod.WalkMode(r, state, undefined, mySeatNo, myLook, wornHat(progress));
-  if (mySeatNo != null) {
-    if (lobby) walk.onPos = (p) => net?.pos(p);
-    walk.setWalkerNames(lobby ? lobby.seats : islandMeet.local.roster());
-    // 受付に寄ったらパネルを出す
-    walk.onDesk = islandMeet.onDesk;
-  }
-  islandMeet.start();
-  applyOwned();   // 買ったものをこの島にも効かせる(投げ先・ランタン・時刻)
-  decor.sync();    // 置いてある飾りを島に出す(自分のぶん + 相手のぶん)
-  // 散策部屋なら、自分の置いたものを名簿に乗せる(島の種類ごとに違うので
-  // 繋いだときではなく、島に入ってから送る)
-  if (lobby) net?.setDecor(placedDecor(progress, state.mode));
-  // **店は島の上にある。** 画面にボタンが無いので、最初の1回だけ場所を言う
-  // (見取り図にも 🏪 の行が出る)。
-  if (!shopHintShown && walk?.shopAt) {
-    shopHintShown = true;
-    setTimeout(() => { if (screen === 'walk') walkNote('🏪 受付の隣に「島の店」があります'); }, 1800);
-  }
-  syncLookButton();
-  islandMeet.render();
-  // 竜の巣まで登った。ひとりで歩いていても付く ── 大会と違って
-  // 勝ち負けではなく「そこへ行った」ことなので、部屋に居るかは関係ない。
-  walk.onNest = (near) => { if (near) islandMeet.noteNestVisit(); };
-  // 落ちた合図は着水の瞬間に出す(戻ってきたときではもう遅い)
-  walk.onSplash = () => { sfx.play('splash'); walkNote('🌊 海に落ちた!'); };
-  // 足音。地面と動きで音が変わる(audio/footsteps.js)
-  walk.onStep = (terrain, motion, vary, gait) => {
-    // ゆっくり歩けば小さくなる。その匙加減も footsteps.js が持つ
-    // (層が3つあるので、呼ぶ側で1層だけ弄ると音の釣り合いが崩れる)
-    const sound = stepSound(terrain, motion, vary, gait);
-    sfx.play('step', { sound });
-    stepLog?.push({ terrain, motion, gait: +(gait ?? 1).toFixed(2), at: performance.now() });
-  };
-  walk.onSink = setDiveVeil;
-  // 丸太乗り。海へ落ちて岸へ戻されたら、その回は終わり
-  // 丸太乗りの脱落は**着水した時点**で申告する(walk-mode の onDrumFall)。
-  // onRespawn は沈みきってからなので、そこまで待つと水中で漕いで戻れてしまう。
-  walk.onDrumFall = islandMeet.noteLogFall;
-  walk.onRespawn = islandMeet.noteLogFall;
-  walk.onSpot = fishing.onSpot;
-  walk.onShop = islandPanels.onShopNear;
-  walk.onBoard = islandPanels.onBoardNear;
-  walk.onDecor = decor.onNear;
-  walk.onAim = decor.updateAim;     // 下見の見本を毎コマ動かす
-  walk.onPost = archery.onPost;
-  walk.onRaidEvent = archery.onRaidEvent;
-  walk.onRaidHurt = archery.onRaidHurt;
-  walk.onLoose = () => sfx.play('cast');
-  walk.onFishStep = fishing.onStep;
-  walk.onFishEvent = fishing.onEvent;
-  fishing.reset();
-  document.getElementById('walk-hud')?.classList.remove('moved');
-  setScreen('walk');
-  syncMusic();
-  applyViewMode();
-  updateWalkHud();
-  walkMap.sync();   // **画面を切り替えたあとで**。切り替え前は「島にいない」扱い
-}
-
-// 島の後始末だけ(画面は動かさない)。
-//
-// **後始末と画面遷移を分ける。** デモから島を閉じるときは、行き先が
-// 島えらびではなく「あそびかたの一覧」なので、exitWalk をそのまま
-// 呼べない ── 分けるまでは endDemo が後始末を呼んでおらず、
-// **島が生きたまま盤の短編が始まっていた**(画面には島が残り、
-// 字幕だけが進む。「再生されているようで画面に映らない」の正体)。
-function disposeWalk() {
-  islandMeet.stopLocal();
-  decor.endAim();
-  // 島の灯籠ぶんはここで落とす。**盤の灯り(卓の灯り)を入れ直すのは
-  // setScreen のほう** ── ここではまだ screen が 'walk' のままなので、
-  // applyNightGlow を呼んでも島の勘定になる
-  if (renderer3d) renderer3d.nightGlow = 0;
-  if (walk?.isAiming) archery.stop();
-  islandPanels.closeAll();
-  islandMeet.reset();
-  archery.reset();
-  dfg.reset();
-  islandMeet.render();
-  walk?.dispose();
-  walk = null;
-  setDiveVeil(0);
-  fishing.reset();
-}
-
-function exitWalk() {
-  disposeWalk();
-  // 散策部屋から入った島なら部屋へ、ひとりなら島えらびへ戻る
-  // (タイトルまで戻すと、島を変えてもう一度歩くのに2手かかる)
-  setScreen(online.kind === 'walk' && online.lobby ? 'online' : 'walkset');
-  if (online.kind === 'walk' && online.lobby) onlinePanel.render();
-}
-
-// 上のボタンは、釣っている間は「釣りをやめる」になる。
-// 押すと竿をしまうだけで島には残るので、「もどる」のままだと
-// 島から出てしまうように見えて押せない。
-// **短く。** 上の帯はボタン6つで幅いっぱいなので、ここが長いと
-// 画面の外へはみ出す(実機の iPhone で「× 釣りをや…」と切れていた)。
-function setWalkExitLabel(fishing) {
-  const el = document.querySelector('[data-act="walk-exit"]');
-  if (el) el.textContent = fishing ? '✕ やめる' : '✕ もどる';
-}
-
-// 円卓に着いている間は「席を立つ」。押すと卓から抜ける(島には残る)
-function setTableExitLabel(seated) {
-  const el = document.querySelector('[data-act="walk-exit"]');
-  if (el && seated) el.textContent = '✕ 席を立つ';   // これも短いまま保つこと
-}
-
-// 買ったものを島の遊びへ反映する。買った直後と、島に入るたびに呼ぶ
-// (別の端末で買った、あるいは前回の続きで持っている場合があるため)
-function applyOwned() {
-  walk?.setOwned({ deepRod: owns(progress, 'deepRod'), lantern: owns(progress, 'lantern') });
-  skin.applySkyTime();
-  skin.applyNightGlow();
-  fishing.updateCastButton();
-  islandPanels.syncBagButton();
-  walkMap.sync();
-}
-
-
-// 沈みきる手前で画面を水の色で覆い、岸へ戻ったらゆっくり明ける。
-// 沈んでいる間は演出に合わせて毎フレーム値を入れるので transition は切る。
-function setDiveVeil(v) {
-  const el = document.getElementById('walk-dive');
-  if (!el) return;
-  el.classList.toggle('sinking', v > 0);
-  el.style.opacity = String(v);
-}
-
-// 足音の記録(E2E 用)。ふだんは null で、何も溜めない
-let stepLog = null;
-let walkNoteTimer = null;
-// 操作の説明を出す帯。**場所名とは別の枠**(#walk-note)。
-//
-// もとは場所名(#walk-where)に上書きしていたが、あそこは
-//   - 狭い画面ではボタンに押されて幅が 0 になる(「…」しか見えない)
-//   - 400ms ごとに updateWalkHud が場所名で上書きする
-// ので、書いた説明はほとんど誰にも読まれていなかった。
-// 読む時間(2.8秒)は、ひと呼吸おいて目を上げても間に合う長さ。
-const NOTE_MS = 2800;
-function walkNote(text) {
-  const el = document.getElementById('walk-note');
-  if (!el) return;
-  el.textContent = text;
-  el.classList.add('on');
-  clearTimeout(walkNoteTimer);
-  walkNoteTimer = setTimeout(() => el.classList.remove('on'), NOTE_MS);
-}
-
-const TERRAIN_JP = {
-  forest: '🌲 森', pasture: '🐑 牧草地', field: '🌾 畑', hill: '🧱 丘',
-  mountain: '⛰ 山', desert: '🏜 砂漠', gold: '💰 金鉱', lake: '💧 湖', sea: '🌊 海',
-};
-
-function updateWalkHud() {
-  const el = document.getElementById('walk-where');
-  if (!el || !walk || !state) return;
-  const at = walk.standingOn(state);
-  el.textContent = at
-    ? `${TERRAIN_JP[at.terrain] ?? at.terrain}${at.token ? ` の ${at.token}` : ''}`
-    : '';
-}
-
-// 戦績と実績の画面。保存されているのは端末のローカルだけ。
-// 戦績画面の見た目の状態(state ではないので ui とは別に持つ)
-let recordsView = { tab: 'stats', selected: null, confirmingClear: false };
-
-// 前回どのタブを描いたか。タブが変わったときだけ巻き位置を頭に戻す。
-let recordsDrawnTab = null;
-
-function renderRecordsPanel() {
-  const panel = document.getElementById('records-panel');
-  if (!panel || screen !== 'records') return;
-
-  // innerHTML で丸ごと作り直すので、そのままだと中の巻き位置が失われる。
-  // 下のほうのバッジを押すたびに先頭へ戻ってしまい、押した本人が
-  // どこを見ていたか分からなくなる。同じタブに留まる間は持ち越す。
-  const before = panel.querySelector('.panel-scroll');
-  const keep = before && recordsDrawnTab === recordsView.tab ? before.scrollTop : 0;
-
-  panel.innerHTML = recordsHtml(progress, recordsView);
-  recordsDrawnTab = recordsView.tab;
-
-  const after = panel.querySelector('.panel-scroll');
-  if (!after) return;
-  after.scrollTop = keep; // 行き過ぎはブラウザが丸めてくれる
-
-  // 巻き位置を戻すだけでは足りない。バッジを選ぶと詳細のぶんだけ
-  // 一覧の枠が縮むので、それまで下端に見えていたバッジが隠れる。
-  // **押したバッジが隠れたときだけ**、必要な分そっと動かす。
-  const sel = after.querySelector('.badge-a.sel');
-  if (!sel) return;
-  const box = after.getBoundingClientRect();
-  const b = sel.getBoundingClientRect();
-  const MARGIN = 6;
-  if (b.bottom > box.bottom) after.scrollTop += b.bottom - box.bottom + MARGIN;
-  else if (b.top < box.top) after.scrollTop -= box.top - b.top + MARGIN;
 }
 
 // モバイル判定: レイアウトを body.mobile で切り替える。
@@ -1006,16 +315,14 @@ function newGame() {
   const seedInput = String(settings.seed ?? '').trim();
   const seed = seedInput ? Number(seedInput) >>> 0 : (Date.now() % 0x7fffffff) || 1;
   settings.seed = String(seed);
-  clearTimeout(cpuTimer);
-  state = createGame({
+  setGame(createGame({
     seed,
     playerCount: Number(settings.cpuCount) + 1,
     humanIndex: HUMAN,
     mode: settings.mode,
     difficulty: settings.difficulty,
     diceMode: settings.diceMode,
-  });
-  ui = freshUi();
+  }));
   boardFx.resetTurn(); // 新しい対戦なので、1手目の合図から出し直す
   track('game-start', settings.mode);
   refresh();
@@ -1038,9 +345,9 @@ let recordedState = null;
 function recordFinishedGame() {
   if (recordedState === state) return;
   recordedState = state;
-  if (!demoRunning) track(isOnline() ? 'game-end-online' : 'game-end-cpu', state.mode);
+  if (!demo.running) track(session.isOnline() ? 'game-end-online' : 'game-end-cpu', state.mode);
   // オンライン対戦は席の入れ替わりや観戦があるので、まずは CPU 戦だけ数える
-  if (isOnline()) return;
+  if (session.isOnline()) return;
   const result = resultOf(state, HUMAN);
   const { progress: next, unlocked } = addResult(progress, result, { marks: result.marks });
   progress = next;
@@ -1118,52 +425,8 @@ function applyViewMode() {
   document.getElementById('view-reset').style.display = is3d ? 'block' : 'none';
 }
 
-// ---- インタラクティブミュージック ----
-//
-// **いま何を鳴らすかの判断は、この2つに閉じる。** 場面の切り替えを
-// あちこちに書くと、増やしたときに必ずどこかが古くなる。
-
-// 上がりへの近さ。**公開されている点だけで作る** ── 隠し勝利点まで見ると、
-// 手札を見ていない人にも音で漏れてしまう(computePoints の既定は公開分のみ)。
-// 「自分が近い」ではなく「いちばん進んでいる人が近い」で見る。
-function racePoints() {
-  if (walk || screen !== 'game' || !state?.players) return null;
-  try {
-    return {
-      goal: pointsToWin(state),
-      best: Math.max(...state.players.map((_, i) => vpOf(state, i))),
-    };
-  } catch {
-    return null;
-  }
-}
-
-// いまの状況に合う場面。名前は score.js の SCENES と meets.js の id に揃える
-function musicScene() {
-  if (walk) {
-    // ミニゲームが走っている間だけ、その遊びの曲になる
-    if (islandMeet.contest?.phase === 'running' && islandMeet.contest.kind) return islandMeet.contest.kind;
-    return 'walk';
-  }
-  if (screen !== 'game') return 'title';
-  // 対戦は「平常 / 接近 / 王手」で曲想ごと入れ替わる
-  const race = racePoints();
-  return race ? raceScene(race.best, race.goal) : 'game';
-}
-
-// 段のなかでの細かい濃さ(主役は上の段の切り替え)
-function musicIntensity() {
-  const race = racePoints();
-  return race ? raceIntensity(race.best, race.goal) : 0;
-}
-
-function syncMusic() {
-  bgm.setScene(musicScene());
-  bgm.setIntensity(musicIntensity());
-}
-
 function refresh() {
-  syncMusic();
+  sound.syncMusic();
   syncUi();
   setPlayerTitle(currentTitle(progress));
   if (screen !== 'game') {
@@ -1173,13 +436,8 @@ function refresh() {
     ui.pending = null;
     ui.highlights = {};
   }
-  renderSelectPanel();
-  renderWalkSetupPanel();
-  renderRulesPanel();
+  menu.renderAll();
   onlinePanel.render();
-  renderRecordsPanel();
-  renderGearPanel();
-  renderDemosPanel();
   // タイトル画面の読み込み状態表示
   const note = document.getElementById('load-note');
   if (note) {
@@ -1233,14 +491,14 @@ function doAction(action) {
   ui.toast = null;
 
   // オンライン対戦ではサーバーが権威。手を送り、返ってきた状態で描画する。
-  if (isOnline()) {
+  if (session.isOnline()) {
     const err = validateAction(state, action); // 手元でも弾いて無駄な往復を減らす
     if (err) {
       ui.toast = err;
       refresh();
       return false;
     }
-    if (!net.action(action)) {
+    if (!session.net.action(action)) {
       ui.toast = '接続が切れています。再接続を待っています…';
       refresh();
       return false;
@@ -1262,7 +520,7 @@ function doAction(action) {
     refresh();
     return false;
   }
-  playFx(action, prevState, state);
+  sound.playFx(action, prevState, state);
   resetInputState();
   refresh();
   scheduleCpu();
@@ -1296,10 +554,10 @@ function actingCpu() {
 }
 
 function scheduleCpu() {
-  clearTimeout(cpuTimer);
-  if (isOnline()) return; // オンラインでは CPU もサーバーが動かす
+  stopCpu();
+  if (session.isOnline()) return; // オンラインでは CPU もサーバーが動かす
   if (screen !== 'game') return; // タイトル背景の盤面ではCPUを動かさない
-  if (demoRunning) return; // あそびかたデモ中は台本だけが盤面を動かす
+  if (demo.running) return; // あそびかたデモ中は台本だけが盤面を動かす
   const pid = actingCpu();
   if (pid == null) return;
   const delay = state.awaiting ? 300 : state.phase === 'setup' ? 450 : 550;
@@ -1309,7 +567,7 @@ function scheduleCpu() {
     const prevState = state;
     try {
       state = dispatch(state, action);
-      playFx(action, prevState, state);
+      sound.playFx(action, prevState, state);
     } catch (e) {
       // CPU の手が通らない場合は安全側でターン終了を試みる
       console.error('CPU action failed:', e.message, action);
@@ -1325,6 +583,21 @@ function scheduleCpu() {
 }
 
 // ---- 盤面クリック ----
+
+// 盤面要素の画面座標(3D はレイキャスト用の射影、2D は view から逆算)
+function boardPos(kind, id) {
+  if (viewMode === '3d' && renderer3d) return renderer3d.screenPos(kind, id);
+  if (!view) return null;
+  const rect = canvas.getBoundingClientRect();
+  let xy;
+  if (kind === 'vertex') xy = toPixel(view, LAYOUT.vertices[id].x, LAYOUT.vertices[id].y);
+  else if (kind === 'edge') xy = toPixel(view, LAYOUT.edges[id].x, LAYOUT.edges[id].y);
+  else {
+    const c = hexCenterOf(id);
+    xy = toPixel(view, c.x, c.y);
+  }
+  return [rect.left + xy[0], rect.top + xy[1]];
+}
 
 // 盤面クリックの共通処理。pick(kind, candidates) → id | null
 // (2D は最近傍探索、3D はレイキャストで実装が差し替わる)
@@ -1377,808 +650,6 @@ function cancelMode() {
   refresh();
 }
 
-// ---- 島を歩く: 操作 ----
-//
-// 左半分をなぞると移動スティック、右半分をなぞると視点。
-// 盤面のタップ判定とはぶつからない(歩行中は data-screen が 'walk' なので
-// 対戦用のハンドラは state を見て何もしない)。
-
-const walkTouch = { move: null, look: null };
-const stickEl = () => document.getElementById('walk-stick');
-
-function walkStickShow(x, y) {
-  const el = stickEl();
-  if (!el) return;
-  el.style.left = `${x}px`;
-  el.style.top = `${y}px`;
-  el.classList.add('on');
-  el.firstElementChild.style.transform = 'translate(0,0)';
-}
-
-function walkStickMove(dx, dy) {
-  document.getElementById('walk-hud')?.classList.add('moved');
-  const el = stickEl();
-  const max = 44;
-  const d = Math.hypot(dx, dy);
-  const k = d > max ? max / d : 1;
-  if (el) el.firstElementChild.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
-  // 画面の下方向が -y(前に進む)
-  walk?.setStick((dx * k) / max, (-dy * k) / max);
-}
-
-function walkStickHide() {
-  stickEl()?.classList.remove('on');
-  walk?.setStick(0, 0);
-}
-
-// 島の入力を受けてよいか。
-//
-// **デモの再生中は受けない。** 遮蔽の板(.demo-shield)は画面を覆うが、
-// 島のなぞりは window に繋がっていて板を素通りする ── 実測で、再生中に
-// 画面をなぞると人が 1.84 動いた。「見せてほしいのに操作する感じになる」
-// と言われたのがこれ。板はボタンを覆うので、押すほうは元々止まっている。
-//
-// **台本の操作は素通しでよい。** demoHost は要素へ直に dispatch するか
-// walk の API を呼ぶので、ここを通らない。
-const islandInputOff = () => demoRunning;
-
-function walkPointerDown(e) {
-  if (!walk || islandPanels.bookOpen || islandInputOff()) return;
-  // ボタンの上で始まったなぞりは、移動にも視点にも使わない
-  // (ジャンプや「もどる」を押しただけで視点が回ってしまう)
-  if (e.target.closest('button')) return;
-  islandPanels.closeLists();
-  const left = e.clientX < window.innerWidth / 2;
-  // **弓を構えている間は、左半分で狙う。** 撃つボタンは右下にあるので、
-  // 狙いも右半分だと、狙っている指と撃つ指が同じ側で取り合いになる
-  // (親指1本で「向けて、引いて、離す」ができない)。
-  // 構えている間は歩けないので、移動に使っていた左半分がそのまま空く。
-  if (walk.isAiming) {
-    if (left && walkTouch.look == null) {
-      walkTouch.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    }
-    return;
-  }
-  // 釣っている間は動けない。視点だけは回せる
-  if (left && walk.isFishing) return;
-  if (left && walkTouch.move == null) {
-    walkTouch.move = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    walkStickShow(e.clientX, e.clientY);
-  } else if (!left && walkTouch.look == null) {
-    walkTouch.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
-  }
-}
-
-function walkPointerMove(e) {
-  if (islandInputOff()) return;
-  if (!walk) return;
-  const m = walkTouch.move;
-  if (m && m.id === e.pointerId) {
-    walkStickMove(e.clientX - m.x, e.clientY - m.y);
-    return;
-  }
-  const l = walkTouch.look;
-  if (l && l.id === e.pointerId) {
-    walk.orbit(e.clientX - l.x, e.clientY - l.y);
-    l.x = e.clientX;
-    l.y = e.clientY;
-  }
-}
-
-function walkPointerUp(e) {
-  if (walkTouch.move?.id === e.pointerId) {
-    walkTouch.move = null;
-    walkStickHide();
-  }
-  if (walkTouch.look?.id === e.pointerId) walkTouch.look = null;
-}
-
-window.addEventListener('pointerdown', walkPointerDown);
-window.addEventListener('pointermove', walkPointerMove);
-window.addEventListener('pointerup', walkPointerUp);
-window.addEventListener('pointercancel', walkPointerUp);
-
-// ジャンプは押した瞬間に跳ぶ(click を待つと一拍遅れて跳んだ感じが出ない)
-const jumpEl = () => document.getElementById('walk-jump');
-jumpEl()?.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  if (!walk || islandPanels.bookOpen) return;
-  walk.jump();
-  jumpEl()?.classList.add('on');
-});
-// 指を離す場所はボタンの外かもしれないので、押した見た目は window で戻す
-for (const ev of ['pointerup', 'pointercancel']) {
-  window.addEventListener(ev, () => jumpEl()?.classList.remove('on'));
-}
-
-// 釣りのボタン。押している間だけ巻くので、押し始めと離しの両方を拾う
-// 弓のボタン。**押している間だけ引き絞る**ので、click ではなく
-// pointerdown / pointerup で受ける(釣りと同じ)。
-const bowBtn = () => document.getElementById('walk-bow');
-bowBtn()?.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  bowBtn()?.classList.add('press');
-  archery.press();
-});
-for (const ev of ['pointerup', 'pointercancel']) {
-  window.addEventListener(ev, () => archery.release());
-}
-
-const fishBtn = () => document.getElementById('walk-fish');
-fishBtn()?.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  fishBtn()?.classList.add('press');
-  fishing.press();
-});
-for (const ev of ['pointerup', 'pointercancel']) {
-  window.addEventListener(ev, () => {
-    fishBtn()?.classList.remove('press');
-    fishing.release();
-  });
-}
-
-window.addEventListener('keydown', (e) => {
-  if (!walk || islandInputOff()) return;
-  // Escape は手前のものから閉じる: 図鑑 → 竿 → 島
-  if (e.code === 'Escape') {
-    if (islandPanels.bookOpen) islandPanels.setBook(false);
-    else if (walk.isAiming) archery.stop();
-    else if (!fishing.quit()) exitWalk();
-    return;
-  }
-  if (islandPanels.bookOpen) return;
-  // スペースでページが送られないように(歩いている間だけ)
-  if (e.code === 'Space') e.preventDefault();
-  // 釣り場ではスペース/F が釣りの操作になる(押しっぱなしで巻く)
-  if ((e.code === 'Space' || e.code === 'KeyF') && (walk.isFishing || walk.spot)) {
-    if (!e.repeat) fishing.press();
-    return;
-  }
-  walk.setKey(e.code, true);
-});
-window.addEventListener('keyup', (e) => {
-  if (e.code === 'Space' || e.code === 'KeyF') fishing.release();
-  walk?.setKey(e.code, false);
-});
-// 立っている場所の表示は毎フレームだと重いので、間引いて更新する
-setInterval(() => { if (walk) updateWalkHud(); }, 400);
-// 引き絞りだけは細かく出す(離す頃合いが読めないと駆け引きにならない)
-setInterval(() => archery.renderDraw(), 40);
-
-// ---- HUD クリック(data-act 委譲) ----
-
-document.addEventListener('click', (e) => {
-  const target = e.target.closest('[data-act]');
-  if (!target || target.disabled || !state) return;
-  const [act, arg] = target.dataset.act.split(':');
-  ui.toast = null;
-
-  switch (act) {
-    case 'new-game':
-      // オンラインでは勝手に盤面を作り直せない(サーバーが権威)
-      if (isOnline()) leaveNet(true);
-      else newGame();
-      return;
-
-    // ---- 画面フロー ----
-    case 'goto-select': setScreen('select'); return;
-    case 'goto-gear': setScreen('gear'); return;
-    case 'goto-demos': setScreen('demos'); return;
-    case 'goto-title':
-      if (isOnline()) leaveNet(true);
-      else setScreen('title');
-      return;
-    case 'goto-rules':
-      if (screen !== 'rules') rulesFrom = screen;
-      if (arg) rulesTab = arg;
-      setScreen('rules');
-      return;
-    case 'goto-walk':      // タイトルの 🚶 → まず島を選ぶ
-      setScreen('walkset');
-      return;
-    // 島えらびの操作。walk- で始めると HUD のボタン(walk-look など)と
-    // ぶつかるので、walkset- で分ける
-    case 'walkset-mode':   // 歩く島を選んだ
-      walkSetup.mode = arg;
-      refresh();
-      return;
-    case 'walkset-look':   // 島えらびですがたを選んだ
-      setMyLook(arg);
-      refresh();
-      return;
-    case 'walkset-go':     // 選んだ島へ入る
-      enterWalk();
-      return;
-    case 'dfg-card':
-    case 'dfg-play':
-    case 'dfg-pass':
-    case 'dfg-pick':
-    case 'dfg-rules':
-    case 'dfg-rules-close':
-    case 'dfg-rule':
-      dfg.onAct(act, arg);
-      return;
-    case 'meet-cpu':
-    case 'meet-enter':
-    case 'meet-leave':
-    case 'meet-start':
-      islandMeet.onAct(act, arg);
-      return;
-    case 'net-look':     // すがたを選んだ
-      setMyLook(arg);
-      net?.setLook(myLook, wornHat(progress));
-      onlinePanel.render();
-      return;
-    case 'walk-enter':   // 散策部屋から島へ
-      enterWalk();
-      return;
-    case 'walk-shop':
-    case 'walk-shop-close':
-    case 'walk-quests':
-    case 'walk-quests-close':
-    case 'walk-bag':
-    case 'walk-bag-close':
-    case 'walk-book':
-    case 'walk-book-close':
-    case 'walk-guide':
-    case 'walk-guide-close':
-    case 'walk-emote':
-    case 'walk-look':
-    case 'walk-emote-do':
-    case 'shop-shelf':
-    case 'shop-more':
-    case 'shop-buy':
-    case 'bag-shelf':
-    case 'bag-more':
-      islandPanels.onAct(act, arg);
-      return;
-    case 'walk-look-do':   // 歩きながらすがたを替えた
-      setMyLook(arg);
-      walk?.setLook(myLook);
-      net?.setLook(myLook, wornHat(progress));  // 散策部屋なら、他の人の画面も替わる
-      islandPanels.setLooks(false);
-      sfx.play('ui');
-      return;
-    case 'walk-exit':
-      // 飾りの下見をしていたら、まずそれをやめる(押し間違いで島から出さない)
-      if (decor.isAiming) { decor.endAim(); return; }
-      // 図鑑・あそびかた・エモート・すがた選びを開いていたら、まずそれを閉じる
-      if (islandPanels.closeTop()) return;
-      // 円卓に着いていたら、まず席を立つ(その回からは抜ける)
-      if (walk?.isSeated) { islandMeet.send('retire'); walk.standUp(); return; }
-      // 弓を構えていたら、まず弓をおろす(押し間違いで島から出さない)
-      if (walk?.isAiming) { archery.stop(); return; }
-      // 釣っている途中なら、まず竿をしまう(押し間違いで島から出さない)
-      if (!fishing.quit()) exitWalk();
-      return;
-    // かぶりもの。**自分の島にも、散策部屋の相手の画面にも**すぐ反映する
-    case 'wear-hat': {
-      const id = arg === 'none' ? null : arg;
-      progress = wearHat(progress, id);
-      saveProgress(progress);
-      const worn = wornHat(progress);
-      walk?.setHat(worn);
-      net?.setLook(myLook, worn);
-      islandPanels.renderBag();
-      sfx.play('ui');
-      const item = ITEM_BY_ID[worn];
-      walkNote(worn ? `${item?.icon ?? ''} ${item?.name ?? ''}をかぶった` : 'かぶりものをぬいだ');
-      return;
-    }
-    // 盤まわり。**素直に選ぶだけ**にした。
-    // 前は「使っているものをもう一度押すと既定に戻る」隠しトグルだったが、
-    // 既定(いつもの盤など)をタイルとして並べたので戻り道が画面に出ている
-    // ── 隠しトグルは残しておくと「選んだのに外れた」にしかならない。
-    case 'use-gear': {
-      const slot = slotOf(arg);
-      if (!slot) return;
-      progress = useGear(progress, slot, arg);
-      saveProgress(progress);
-      skin.applyGear();
-      islandPanels.renderBag();
-      renderGearPanel();
-      // コマの柄は盤を描き直さないと変わらない(2D は輪郭、3D はメッシュ)
-      if (ui) refresh();
-      sfx.play('ui');
-      const g = gearOf(progress, slot);
-      walkNote(`${g?.icon ?? ''} ${g?.name ?? ''}にした`);
-      return;
-    }
-    case 'decor-place':
-    case 'decor-near':
-    case 'decor-side':
-    case 'decor-turn':
-    case 'decor-look':
-    case 'decor-cancel':
-    case 'decor-put':
-    case 'decor-take':
-      decor.onAct(act, arg);
-      return;
-    case 'walk-sky-set': skin.setSkyTime(arg); return;
-    case 'walk-map-toggle': walkMap.toggle(); return;
-    case 'walk-cast': fishing.toggleCast(); return;
-    case 'goto-records':
-      ui.dialog = null; // 勝敗ダイアログから来ることがある
-      // 実績を解除した直後なら、その実績を開いた状態で見せる
-      recordsView = {
-        tab: arg === 'ach' || ui.unlocked?.length ? 'ach' : 'stats',
-        selected: ui.unlocked?.[0] ?? null,
-        confirmingClear: false,
-      };
-      setScreen('records');
-      return;
-    case 'rec-tab':
-      recordsView = { ...recordsView, tab: arg, confirmingClear: false };
-      refresh();
-      return;
-    case 'ach-pick':
-      // もう一度押したら閉じる
-      recordsView = {
-        ...recordsView,
-        selected: recordsView.selected === arg ? null : arg,
-      };
-      refresh();
-      return;
-    case 'title-set':
-      progress = setTitle(progress, arg === 'none' ? null : arg);
-      saveProgress(progress);
-      refresh();
-      return;
-    // 消したら戻せないので、2段階にする(ダイアログは対戦画面でしか出せない)
-    case 'records-clear':
-      recordsView = { ...recordsView, confirmingClear: true };
-      refresh();
-      return;
-    case 'records-clear-cancel':
-      recordsView = { ...recordsView, confirmingClear: false };
-      refresh();
-      return;
-    case 'records-clear-do':
-      clearProgress();
-      progress = loadProgress();
-      skin.applyGear();   // 買った柄も消えるので、既定の見た目に戻す
-      recordsView = { tab: 'stats', selected: null, confirmingClear: false };
-      refresh();
-      return;
-    // ---- 管理者の隠し口(admin.js)----
-    case 'admin-tap':
-    case 'admin-close':
-    case 'admin-coins':
-    case 'admin-all':
-    case 'admin-drop':
-      admin.onAct(act);
-      return;
-    case 'demo': startDemo(arg, { rules: 'rules', demos: 'demos' }[screen] ?? 'title'); return;
-    case 'reload-app': location.reload(); return;
-
-    // ---- オンライン対戦 ----
-    case 'goto-online':
-      online.error = null;
-      setScreen('online');
-      onlinePanel.render();
-      return;
-    case 'net-create':
-    case 'net-create-walk': {
-      const kind = act === 'net-create-walk' ? 'walk' : 'game';
-      const name = document.getElementById('net-name')?.value.trim() || 'プレイヤー';
-      online.busy = true;
-      online.error = null;
-      onlinePanel.render();
-      createRoom(kind)
-        .then((code) => {
-          online.busy = false;
-          track(kind === 'walk' ? 'room-create-walk' : 'room-create-game');
-          startNet(code, name, kind);
-        })
-        .catch((e) => {
-          online.busy = false;
-          // fetch の失敗はブラウザ既定の英語メッセージなので言い換える
-          const why = /fetch|network|load failed/i.test(e.message)
-            ? 'サーバーに接続できませんでした'
-            : e.message;
-          online.error = `${why}(接続先: ${serverBase()})`;
-          onlinePanel.render();
-        });
-      return;
-    }
-    case 'net-join': {
-      const name = document.getElementById('net-name')?.value.trim() || 'プレイヤー';
-      const code = (document.getElementById('net-code')?.value ?? '')
-        .toUpperCase().replace(/[^A-Z]/g, '');
-      if (code.length !== 4) {
-        online.error = '合言葉は英字4文字です';
-        onlinePanel.render();
-        return;
-      }
-      online.busy = false;
-      track('room-join');
-      startNet(code, name);
-      return;
-    }
-    case 'net-server-save': {
-      const url = document.getElementById('net-server')?.value.trim() ?? '';
-      if (url) lsSet('server', url.replace(/\/$/, ''));
-      else lsRemove('server');
-      // ?server= の一時指定より保存を優先させる(明示的な操作なので上書きしてよい)
-      const u = new URL(location.href);
-      if (u.searchParams.has('server')) {
-        u.searchParams.delete('server');
-        history.replaceState(null, '', u);
-      }
-      online.error = null;
-      ui.toast = `接続先を ${serverBase()} にしました`;
-      onlinePanel.render();
-      refresh();
-      return;
-    }
-    case 'net-mode': net?.setSettings({ mode: arg }); return;
-    case 'net-diff': net?.setSettings({ difficulty: arg }); return;
-    case 'net-dice': net?.setSettings({ diceMode: arg }); return;
-    case 'net-fill': net?.setSettings({ cpuFill: arg === 'on' }); return;
-    case 'net-start': net?.start(); return;
-    case 'net-leave': leaveNet(true); return;
-    case 'bgm-toggle':
-      bgm.setEnabled(!bgm.enabled);
-      settings.bgm = bgm.enabled;
-      syncBgmButtons();
-      refresh();
-      return;
-    case 'set-bgm':
-      bgm.setEnabled(arg === 'on');
-      settings.bgm = bgm.enabled;
-      syncBgmButtons();
-      refresh();
-      return;
-    case 'set-sfx':
-      sfx.setEnabled(arg === 'on'); // オンにしたときは確認用に1音鳴る
-      settings.sfx = sfx.enabled;
-      refresh();
-      return;
-    case 'rules-back': setScreen(rulesFrom === 'rules' ? 'title' : rulesFrom); return;
-    case 'rules-tab':
-      if (ui?.dialog?.type === 'rules') ui.dialog.tab = arg;
-      else rulesTab = arg;
-      refresh();
-      return;
-    case 'demos-openall':
-      demosOpenAll = !demosOpenAll;
-      refresh();
-      return;
-    case 'rules-openall':
-      // **開き具合はここでしか持たない。** 章ごとの開け閉ては <details> が
-      // 自分で覚えているので、こちらが数えると二重管理になる
-      if (ui?.dialog?.type === 'rules') ui.dialog.openAll = !ui.dialog.openAll;
-      else rulesOpenAll = !rulesOpenAll;
-      refresh();
-      return;
-    case 'rules-open':
-      ui.dialog = { type: 'rules', tab: 'basic' };
-      refresh();
-      return;
-    case 'start-game':
-      setScreen('game');
-      newGame();
-      return;
-
-    case 'settings-open':
-      ui.dialog = { type: 'settings', settings };
-      refresh();
-      return;
-    case 'log-open':
-      ui.dialog = { type: 'log' };
-      refresh();
-      return;
-    case 'set-view': {
-      settings.view = arg;
-      viewMode = arg;
-      if (arg === '3d') {
-        renderer3dFailed = false; // 手動で選び直したら再挑戦できる
-        ensureRenderer3d().then(() => refresh());
-      }
-      refresh();
-      return;
-    }
-    case 'set-mode': settings.mode = arg; refresh(); return;
-    case 'set-cpu': settings.cpuCount = Number(arg); refresh(); return;
-    case 'set-diff': settings.difficulty = arg; refresh(); return;
-    case 'set-dice': settings.diceMode = arg; refresh(); return;
-
-    case 'pexpand':
-      ui.expandedPlayer = ui.expandedPlayer === Number(arg) ? null : Number(arg);
-      refresh();
-      return;
-    case 'view-reset':
-      renderer3d?.resetView();
-      return;
-
-    case 'roll': doAction({ type: 'ROLL_DICE', player: HUMAN }); return;
-    case 'end-turn': doAction({ type: 'END_TURN', player: HUMAN }); return;
-    case 'buy-dev': doAction({ type: 'BUY_DEV_CARD', player: HUMAN }); return;
-    case 'confirm': confirmPending(); return;
-    case 'cancel': cancelMode(); return;
-
-    case 'mode': {
-      // 船の移動だけは build- を付けない専用モード
-      ui.mode = arg === 'moveship' ? 'move-ship' : `build-${arg}`;
-      ui.pending = null;
-      ui.shipFrom = null;
-      refresh();
-      return;
-    }
-
-    // 初期配置: 開拓地と一緒に置く駒(道 or 船)の切り替え
-    case 'setup-piece': {
-      ui.setupPiece = arg === 'ship' ? 'ship' : 'road';
-      ui.pending = null; // 選び直しになるので候補もいったん外す
-      refresh();
-      return;
-    }
-
-    // 街道建設で次に置く駒(航海者たち)。すでに選んだぶんはそのまま残す。
-    case 'rb-piece':
-      ui.roadPiece = arg === 'ship' ? 'ship' : 'road';
-      refresh();
-      return;
-
-    // 手札の発展カードをタップ → まず説明ダイアログ(そこから「使う」)。
-    // 使えないカードもタップできるようにして、理由が伝わるようにする。
-    case 'dev-info': {
-      const index = Number(arg);
-      if (!state.players[HUMAN].devCards[index]) return;
-      ui.dialog = { type: 'dev-info', index };
-      refresh();
-      return;
-    }
-
-    case 'dev-use': {
-      const card = state.players[HUMAN].devCards[Number(arg)];
-      if (!card) return;
-      ui.dialog = null;
-      cards.startDev(card.type);
-      return;
-    }
-
-    case 'play-dev': cards.startDev(arg); return;
-
-    case 'trade-open':
-      ui.dialog = { type: 'trade', tab: 'bank', give: null, receive: null, pgive: {}, precv: {} };
-      refresh();
-      return;
-    case 'trade-tab': ui.dialog.tab = arg; refresh(); return;
-
-    case 'ptg-add':
-      ui.dialog.pgive[arg] = (ui.dialog.pgive[arg] ?? 0) + 1;
-      refresh();
-      return;
-    case 'ptg-sub':
-      if (--ui.dialog.pgive[arg] <= 0) delete ui.dialog.pgive[arg];
-      refresh();
-      return;
-    case 'ptr-add':
-      ui.dialog.precv[arg] = (ui.dialog.precv[arg] ?? 0) + 1;
-      refresh();
-      return;
-    case 'ptr-sub':
-      if (--ui.dialog.precv[arg] <= 0) delete ui.dialog.precv[arg];
-      refresh();
-      return;
-    // 全員に一斉提案する。CPU も人間も同じ「提案 → 応答 → 相手決定」の流れなので、
-    // オンライン対戦でも相手のプレイヤーに交易を持ちかけられる。
-    case 'pt-offer': {
-      const { pgive, precv } = ui.dialog;
-      doAction({
-        type: 'OFFER_TRADE', player: HUMAN,
-        give: { ...pgive }, receive: { ...precv },
-      });
-      return;
-    }
-    // 応じた相手の中から成立させる1人を選ぶ('none' で全部やめる)
-    case 'trade-pick':
-      doAction({
-        type: 'CHOOSE_TRADE', player: HUMAN,
-        partner: arg === 'none' ? null : Number(arg),
-      });
-      return;
-    case 'aq':
-      doAction({ type: 'PICK_AQUEDUCT', player: HUMAN, resource: arg });
-      return;
-    case 'gold':
-      doAction({ type: 'PICK_GOLD', player: HUMAN, resource: arg });
-      return;
-    case 'ddeck':
-      doAction({ type: 'PICK_DEFENDER_DECK', player: HUMAN, track: arg });
-      return;
-    case 'diplo': {
-      const index = ui.dialog?.index;
-      ui.dialog = null;
-      ui.progIndex = index;
-      ui.pending = null;
-      ui.pendingEdges = [];
-      ui.pendingPieces = [];
-      ui.roadPiece = 'road';
-      ui.mode = arg === 'move' ? 'prog-moveroad' : 'prog-edge';
-      refresh();
-      return;
-    }
-    case 'pdisc':
-      doAction({ type: 'DISCARD_PROGRESS', player: HUMAN, index: Number(arg) });
-      return;
-
-    // ---- 漁師たち ----
-    case 'fish-open':
-      ui.dialog = { type: 'fish', pick: null };
-      refresh();
-      return;
-    case 'fish-back':
-      ui.dialog.pick = null;
-      refresh();
-      return;
-    case 'fish-use':
-      if (arg === 'steal' || arg === 'resource') {
-        ui.dialog.pick = arg;
-        refresh();
-      } else if (arg === 'road') {
-        // 道は盤面から辺を選ぶのでダイアログを閉じる
-        ui.dialog = null;
-        ui.mode = 'fish-road';
-        ui.pending = null;
-        refresh();
-      } else {
-        doAction({ type: 'SPEND_FISH', player: HUMAN, use: arg });
-      }
-      return;
-    case 'fish-steal':
-      doAction({ type: 'SPEND_FISH', player: HUMAN, use: 'steal', params: { target: Number(arg) } });
-      return;
-    case 'fish-res':
-      doAction({ type: 'SPEND_FISH', player: HUMAN, use: 'resource', params: { resource: arg } });
-      return;
-    case 'pass-shoe':
-      doAction({ type: 'PASS_SHOE', player: HUMAN, target: Number(arg) });
-      return;
-
-    case 'offer-accept':
-      doAction({ type: 'RESPOND_TRADE', player: HUMAN, accept: true });
-      return;
-    case 'offer-decline':
-      doAction({ type: 'RESPOND_TRADE', player: HUMAN, accept: false });
-      return;
-
-    case 'trade-give': ui.dialog.give = arg; if (ui.dialog.receive === arg) ui.dialog.receive = null; refresh(); return;
-    case 'trade-receive': ui.dialog.receive = arg; refresh(); return;
-    case 'trade-confirm':
-      doAction({ type: 'TRADE_BANK', player: HUMAN, give: ui.dialog.give, receive: ui.dialog.receive });
-      return;
-
-    case 'discard-plus': ui.dialog.counts[arg]++; refresh(); return;
-    case 'discard-minus': ui.dialog.counts[arg]--; refresh(); return;
-    case 'discard-confirm':
-      doAction({ type: 'DISCARD', player: HUMAN, resources: { ...ui.dialog.counts } });
-      return;
-
-    case 'harbor':
-      doAction({ type: 'GIVE_HARBOR', player: HUMAN, commodity: arg });
-      return;
-
-    case 'wed-plus': ui.dialog.counts[arg]++; refresh(); return;
-    case 'wed-minus': ui.dialog.counts[arg]--; refresh(); return;
-    case 'wed-confirm':
-      doAction({ type: 'GIVE_WEDDING', player: HUMAN, cards: { ...ui.dialog.counts } });
-      return;
-
-    case 'mer-plus': ui.dialog.counts[arg]++; refresh(); return;
-    case 'mer-minus': ui.dialog.counts[arg]--; refresh(); return;
-    case 'mer-confirm':
-      doAction({ type: 'PICK_MERCHANT', player: HUMAN, cards: { ...ui.dialog.counts } });
-      return;
-
-    case 'spy-take':
-      doAction({ type: 'PICK_SPY', player: HUMAN, index: Number(arg) });
-      return;
-
-    case 'steal':
-      doAction({
-        type: 'MOVE_ROBBER', player: HUMAN,
-        hexId: ui.dialog.hexId, targetPlayer: Number(arg),
-      });
-      return;
-
-    case 'mono':
-      doAction({ type: 'PLAY_DEV_CARD', player: HUMAN, card: 'monopoly', params: { resource: arg } });
-      return;
-
-    case 'yop':
-      ui.dialog.picks.push(arg);
-      refresh();
-      return;
-    case 'yop-confirm':
-      doAction({
-        type: 'PLAY_DEV_CARD', player: HUMAN, card: 'yearOfPlenty',
-        params: { resources: [...ui.dialog.picks] },
-      });
-      return;
-
-    case 'dicelog-open': ui.dialog = { type: 'dicelog' }; refresh(); return;
-
-    case 'dialog-cancel': ui.dialog = null; refresh(); return;
-
-    // ---- 都市と騎士 ----
-
-    case 'improve-open': ui.dialog = { type: 'improve' }; refresh(); return;
-    case 'improve-buy': {
-      const before = { ...ui.dialog };
-      if (doAction({ type: 'BUY_IMPROVEMENT', player: HUMAN, track: arg })) {
-        ui.dialog = before; // 続けて改良できるようダイアログを保持
-        refresh();
-      }
-      return;
-    }
-
-    case 'knight-activate':
-      doAction({ type: 'ACTIVATE_KNIGHT', player: HUMAN, vertexId: arg });
-      return;
-    case 'knight-promote':
-      doAction({ type: 'PROMOTE_KNIGHT', player: HUMAN, vertexId: arg });
-      return;
-    case 'knight-move':
-      ui.dialog = null;
-      ui.mode = 'move-knight';
-      ui.knightFrom = arg;
-      ui.pending = null;
-      refresh();
-      return;
-    case 'knight-chase':
-      doAction({ type: 'CHASE_ROBBER', player: HUMAN, vertexId: arg });
-      return;
-
-    // 手札の進歩カードをタップ → まず説明ダイアログ(そこから「使う」)
-    case 'play-prog': {
-      const index = Number(arg);
-      if (!state.players[HUMAN].progressCards[index]) return;
-      ui.dialog = { type: 'prog-info', index };
-      refresh();
-      return;
-    }
-
-    case 'prog-use':
-      cards.startProgress(Number(arg));
-      return;
-
-    case 'pc':
-      doAction({
-        type: 'PLAY_PROGRESS_CARD', player: HUMAN,
-        index: ui.dialog.index, params: { commodity: arg },
-      });
-      return;
-    case 'pres':
-      doAction({
-        type: 'PLAY_PROGRESS_CARD', player: HUMAN,
-        index: ui.dialog.index, params: { resource: arg },
-      });
-      return;
-    case 'pkey':
-      doAction({
-        type: 'PLAY_PROGRESS_CARD', player: HUMAN,
-        index: ui.dialog.index, params: { key: arg },
-      });
-      return;
-    case 'pplayer':
-      doAction({
-        type: 'PLAY_PROGRESS_CARD', player: HUMAN,
-        index: ui.dialog.index, params: { target: Number(arg) },
-      });
-      return;
-    case 'pdice-r': ui.dialog.red = Number(arg); refresh(); return;
-    case 'pdice-y': ui.dialog.yellow = Number(arg); refresh(); return;
-    case 'pdice-confirm':
-      doAction({
-        type: 'PLAY_PROGRESS_CARD', player: HUMAN,
-        index: ui.dialog.index, params: { red: ui.dialog.red, yellow: ui.dialog.yellow },
-      });
-      return;
-  }
-});
-
 window.addEventListener('resize', () => state && refresh());
 
 // **2D の盤は、入れ物そのものを見張る。**
@@ -2195,198 +666,71 @@ if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => { if (state) renderBoard(); }).observe(canvas);
 }
 
-// iOS は user-scalable=no を無視してページのピンチズームを許可するため明示的に抑止する
-// (盤面の2本指ピンチは OrbitControls のカメラズームとしてのみ機能させる)
-for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
-  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+// ---- ボタン(data-act 委譲) ----
+
+// 画面の行き来と盤の見かた。どの画面の持ちものでもないぶん。知らない名前なら false
+function onAct(act, arg) {
+  switch (act) {
+    case 'new-game':
+      // オンラインでは勝手に盤面を作り直せない(サーバーが権威)
+      if (session.isOnline()) session.leave(true);
+      else newGame();
+      return true;
+    case 'goto-title':
+      if (session.isOnline()) session.leave(true);
+      else setScreen('title');
+      return true;
+    case 'start-game':
+      setScreen('game');
+      newGame();
+      return true;
+    case 'set-view': {
+      settings.view = arg;
+      viewMode = arg;
+      if (arg === '3d') {
+        renderer3dFailed = false; // 手動で選び直したら再挑戦できる
+        ensureRenderer3d().then(() => refresh());
+      }
+      refresh();
+      return true;
+    }
+    case 'view-reset':
+      renderer3d?.resetView();
+      return true;
+    default: return false;
+  }
 }
-document.addEventListener(
-  'touchmove',
-  (e) => {
-    if (e.scale !== undefined && e.scale !== 1) e.preventDefault();
-  },
-  { passive: false },
-);
 
-// シード入力(再描画されても値を保持する)。対戦の設定シートと、島えらび
-document.addEventListener('input', (e) => {
-  if (e.target.id === 'seed-input') settings.seed = e.target.value;
-  if (e.target.id === 'walk-seed-input') walkSetup.seed = e.target.value;
-});
+// 押されたボタンを、それを出している画面へ渡す。どれも「知らない名前なら
+// false」を返すので、最初に受けたところで止まる。
+// **同じ名前を2か所で受けない**(先のほうだけが効く)。
+// test/actions.test.js が、受け手の無いボタンと二重の受け手を見張っている
+const actionHandlers = [
+  { onAct }, menu, session, demo, sound, island, islandPanels, islandMeet, dfg,
+  decor, skin, walkMap, fishing, admin, gameActions,
+];
 
-// デバッグ・テスト用フック(シード制御と合わせて再現検証に使う)
-// 畳んだ章を開いたとき、見出しを上へ寄せる。
-//
-// **開いた中身が画面の外へ伸びる。** 下のほうの章を叩くと本文は下へ伸びるので、
-// そのままでは1行も見えない ── 自分で巻き直すことになる。
-// 収まっているときは動かさない(勝手に飛ぶほうが気持ち悪い)。
-//
-// **toggle ではなく、見出しを叩いたことで拾う。** はじめ toggle を捕捉して
-// いたら、**画面を組み立てた瞬間の `<details open>` でも飛んだ** ──
-// 一覧を開くといきなり1つめの節まで巻かれて、上の説明と「ぜんぶ開く」が
-// 画面の外にあった。叩いたときだけなら、そこと取り違えようがない。
 document.addEventListener('click', (e) => {
-  const sum = e.target instanceof Element ? e.target.closest('summary') : null;
-  const el = sum?.parentElement;
-  if (!(el instanceof HTMLDetailsElement) || !el.matches('.rsec, .demo-sec')) return;
-  const box = el.closest('.panel-scroll');
-  if (!box || el.open) return;                 // 閉じるときは動かさない
-  // 開いたあとの高さで測る(この時点ではまだ閉じている)
-  requestAnimationFrame(() => {
-    const r = el.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
-    if (r.bottom <= b.bottom) return;          // 収まっているなら動かさない
-    box.scrollTo({ top: box.scrollTop + (r.top - b.top), behavior: 'smooth' });
-  });
+  const target = e.target.closest('[data-act]');
+  if (!target || target.disabled || !state) return;
+  const [act, arg] = target.dataset.act.split(':');
+  ui.toast = null;
+  actionHandlers.some((h) => h.onAct(act, arg));
 });
 
-window.hexDebug = {
-  getState: () => state,
-  setState: (s) => { state = s; refresh(); scheduleCpu(); },
-  doAction,
-  newGameWith: (patch) => { Object.assign(settings, patch); setScreen('game'); newGame(); },
-  getUi: () => ui,
-  screenPos: (kind, id) => (renderer3d ? renderer3d.screenPos(kind, id) : null),
-  getRenderer: () => renderer3d,
-  // 島を歩く(E2E 用)
-  getWalk: () => (walk ? {
-    x: walk.walker.pos.x, z: walk.walker.pos.z,
-    speed: Math.hypot(walk.walker.vel.x, walk.walker.vel.z),
-    facing: walk.walker.facing, camYaw: walk.camYaw,
-    falling: walk.walker.falling,
-    y: walk.walker.motion.y,
-    grounded: walk.walker.motion.grounded,
-    at: state ? walk.standingOn(state) : null,
-    obstacles: walk.obstacles,
-    spot: walk.spot,
-  } : null),
-  walkStick: (x, y) => walk?.setStick(x, y),
-  // 蛮族を射る(E2E 用)。進行のまとめと、弓の実物
-  getRaid: () => walk?.raid?.view() ?? null,
-  getWalkMode: () => walk,
-  atPost: () => !!walk?.atPost,
-  // 櫓の居場所。deskAt と同じで、どれだけ寄れば立てるかも返す
-  postAt: () => (walk?.postAt ? { ...walk.postAt, radius: POST_RADIUS } : null),
-  raidRecord: () => progress.raid ?? null,
-  // 大富豪(E2E 用)。卓の中身と、選ぶ/打つの入口
-  getTable: () => dfg.table(),
-  dfgSelect: (cards) => dfg.select(cards),
-  dfgSeated: () => !!walk?.isSeated,
-  // 向きを直接決める(E2E 用)。スティックを倒して向き直らせると、
-  // 木や岩に阻まれて狙ったほうを向けないことがある ── 見た目の確認で
-  // 「竜のほうを向いた絵」が欲しいだけのときはこちらを使う
-  walkFace: (yaw) => { if (walk) { walk.camYaw = yaw; walk.walker.motion.facing = yaw; } },
-  walkJump: () => walk?.jump(),
-  walkEmote: (id) => walk?.playEmote(id) ?? false,
-  // すがた(E2E 用)。選び直すと次に島へ入ったときに反映される
-  setLook: (id) => { setMyLook(id); net?.setLook(myLook, wornHat(progress)); return myLook; },
-  // かぶりもの(E2E 用)。いま着けているもの
-  getHat: () => wornHat(progress),
-  getLook: () => myLook,
-  // 釣り大会(E2E 用)
-  getContest: () => islandMeet.contest,
-  atDesk: () => islandMeet.atDesk,
-  // reach も返す。E2E が「どれだけ寄れば届くか」を決め打ちすると、
-  // 縮尺(minigame/scale.js)を変えたときにそこだけ落ちる。
-  deskAt: () => (walk?.deskAt
-    ? { ...walk.deskAt, reach: walk.roundTable ? TABLE_REACH : DESK_REACH }
-    : null),
-  // 竜の巣(E2E 用)。居場所と、いま自分がその山の上に立っているか
-  nestAt: () => (walk?.nestAt ? { ...walk.nestAt, hex: walk.nestHex } : null),
-  atNest: () => !!walk?.atNest,
-  nestWake: () => walk?.nestWake ?? 0,
-  meet: (action, extra) => islandMeet.send(action, extra),
-  getWalkEmote: () => (walk?.emote ? { ...walk.emote } : null),
-  // 島を歩く・釣り(E2E用)。港まで歩かせずに試せるようにする
-  walkTo: (x, z) => walk?.walker.setPosition(x, z),
-  fishSpots: () => walk?.spots ?? [],
-  getFishing: () => (walk?.fishing ? walk.fishing.view() : null),
-  fishReel: (on) => walk?.setReeling(on),
-  fishBook: () => progress.fish ?? {},
-  // 島の掲示板(E2E 用)。今日の依頼と進み具合、手持ちの銀貨
-  getQuests: () => questBoard(progress),
-  getCoins: () => ({ coins: progress.coins ?? 0, earned: progress.coinsEarned ?? 0 }),
-  // 盤まわり(E2E 用)。**対戦中は選ぶ画面が出ていない**ので、盤を見ながら
-  // 柄を切り替えるにはここが要る(柄ごとの見えかたを撮って比べるのに使う)
-  setGear: (slot, id) => {
-    progress = useGear(progress, slot, id);
-    saveProgress(progress);
-    skin.applyGear();
-    if (ui) refresh();
-    return gearOf(progress, slot)?.id ?? null;
-  },
-  hexCenter: (hid) => walk?.hexCenter(hid) ?? null,
-  // 散策部屋(E2E 用): いま見えている他の人
-  getWalkPeers: () => walk?.remote.sample() ?? [],
-  // 足音(E2E 用)。音は聞けないので、鳴らした記録を見られるようにする
-  recordSteps: (on = true) => { stepLog = on ? [] : null; },
-  getSteps: () => stepLog ?? [],
-  getBgm: () => bgm,
-  getViewState: () => ({ viewMode, has3d: !!renderer3d, failed: renderer3dFailed, screen }),
-  // オンライン対戦(E2E用)
-  getNet: () => ({
-    connected: isOnline(),
-    seat: net?.seat ?? null,
-    status: online.status,
-    code: online.code,
-    lobby: online.lobby,
-    isHost: isHost(),
-    error: online.error ?? null,
-  }),
-  // あそびかたデモ(E2E用)
-  startDemo: (id) => startDemo(id),
-  getDemo: () => ({
-    running: demoRunning,
-    chapter: demoChapter?.id ?? null,
-    beat: demoDriver?.beatIndex ?? -1,
-    total: demoChapter?.beats.length ?? 0,
-    caption: document.querySelector('#demo .demo-cap span')?.textContent ?? '',
-  }),
-  demoSkip: () => demoDriver?.skip(),
-  demoStop: () => endDemo('back'),
-  netJoin: (code, name) => startNet(code, name),
-  netStart: () => net?.start(),
-  netLeave: () => leaveNet(true),
-};
-
-// PWA: Service Worker 登録。
-// updateViaCache: 'none' で sw.js の更新確認は常にネットワークへ。
-// SW はネットワーク優先なので、オンライン時は必ず最新バージョンが表示される。
-if ('serviceWorker' in navigator) {
-  // 初回インストールか、更新かを見分けるために先に控えておく
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // 新しい SW が主導権を取った = コードが入れ替わった。
-    // 読み込み済みの JS は古いままなので、一度だけ読み直す。
-    if (!hadController || reloading) return; // 初回インストール時は不要
-    reloading = true;
-    location.reload();
-  });
-
-  navigator.serviceWorker
-    .register('./sw.js', { updateViaCache: 'none' })
-    .then((reg) => {
-      reg.update();
-      setInterval(() => reg.update(), 30 * 60 * 1000); // 長時間開きっぱなし対策
-      // ホーム画面アプリは前面に戻っただけで再読込されないので、そこでも確認する
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) reg.update();
-      });
-    })
-    .catch((e) => console.warn('SW登録失敗:', e));
-}
+sound.attach();
+menu.attach();
+islandInput.attach();
+guardPageZoom();
+scrollOpenedSections();
+registerServiceWorker();
+window.hexDebug = createDebugHooks(app);
 
 // 起動: タイトル画面。背景用にCPUなしの盤面を1つ生成して飾る
 document.body.dataset.screen = screen;
 showTitleBoard();
-syncBgmButtons();
+sound.syncButtons();
 skin.applyGear();   // 買ってある柄を最初から使う(2D盤の CSS 変数もここで入る)
 refresh();
 if (viewMode === '3d') ensureRenderer3d().then(() => state && refresh());
-
-// 起動時と、アプリを前面に戻したときに版を確認する(PWAは再読込されにくいため)
-checkForUpdate();
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && screen === 'title') checkForUpdate();
-});
+watchForUpdate(() => screen === 'title');

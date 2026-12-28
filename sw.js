@@ -15,7 +15,7 @@
 // (登録側は updateViaCache: 'none' で HTTP キャッシュを介さず sw.js を確認する)
 
 // >>> precache:generated (scripts/gen-precache.mjs で生成。手で編集しない)
-const PRECACHE_VERSION = '2cfa079a2bd6';
+const PRECACHE_VERSION = '491a4dee7311';
 const PRECACHE = [
   './',
   './icons/apple-touch-icon.png',
@@ -39,8 +39,10 @@ const PRECACHE = [
   './src/audio/water.js',
   './src/board-click.js',
   './src/crash.js',
+  './src/debug-hooks.js',
   './src/demo/driver.js',
   './src/demo/island-auto.js',
+  './src/demo/player.js',
   './src/demo/scenario.js',
   './src/demo/script.js',
   './src/gear.js',
@@ -127,6 +129,7 @@ const PRECACHE = [
   './src/rules/trade.js',
   './src/rules/victory.js',
   './src/shadow-fit.js',
+  './src/shell.js',
   './src/shop.js',
   './src/state.js',
   './src/storage.js',
@@ -141,11 +144,17 @@ const PRECACHE = [
   './src/ui/daifugo-panel.js',
   './src/ui/decor-panel.js',
   './src/ui/fishing-panel.js',
+  './src/ui/game-actions.js',
+  './src/ui/island-input.js',
   './src/ui/island-meet.js',
   './src/ui/island-panels.js',
+  './src/ui/island-walk.js',
   './src/ui/meet-panel.js',
+  './src/ui/menu-panels.js',
+  './src/ui/net-session.js',
   './src/ui/online-panel.js',
   './src/ui/skin.js',
+  './src/ui/sound.js',
   './src/ui/walk-map.js',
   './src/view-fit.js',
   './vendor/addons/controls/OrbitControls.js',

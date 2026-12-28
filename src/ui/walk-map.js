@@ -67,9 +67,16 @@ export function createWalkMap(app) {
     app.walkNote(mapOn ? '🗺 地図を出した' : '🗺 地図をしまった');
   }
 
+  // 知らない名前なら false
+  function onAct(act) {
+    if (act !== 'walk-map-toggle') return false;
+    toggleWalkMap();
+    return true;
+  }
+
   return {
     sync: syncWalkMap,
-    toggle: toggleWalkMap,
+    onAct,
     get isOn() { return mapOn; },
   };
 }

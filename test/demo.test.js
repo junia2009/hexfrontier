@@ -247,7 +247,7 @@ test('デモ: 都市と騎士の短編が、それぞれの話題を実際に見
 // 始まる」だけで気づけない ── 実際、短編に切り分けたとき
 // `demo:basic` と `demo:cak` が消えた id のまま残った。
 test('デモ: 画面に書いてある章の id が、全部実在する', () => {
-  const files = ['index.html', 'src/render/rules-content.js', 'src/main.js'];
+  const files = ['index.html', 'src/render/rules-content.js', 'src/main.js', 'src/ui/menu-panels.js', 'src/ui/game-actions.js'];
   const ids = new Set(DEMO_CHAPTERS.map((c) => c.id));
   let found = 0;
   for (const f of files) {
@@ -414,8 +414,9 @@ test('デモ: 自動運転が、集まりの種類ぜんぶを見ている', () 
 // ── 実機で「画面に映らない時も多くある」と言われたのがこれ。
 // ブラウザ無しでは動かせないので、**呼んでいることを構造で見張る**。
 test('デモ: 終わるときも始めるときも、島を畳んでいる', () => {
-  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const body = (name) => {
+  const player = readFileSync(new URL('../src/demo/player.js', import.meta.url), 'utf8');
+  const island = readFileSync(new URL('../src/ui/island-walk.js', import.meta.url), 'utf8');
+  const body = (name, src) => {
     const at = src.search(new RegExp(`(async )?function ${name}\\b`));
     assert.ok(at >= 0, `${name} が見つからない`);
     let i = src.indexOf('{', src.indexOf('(', at));
@@ -426,15 +427,16 @@ test('デモ: 終わるときも始めるときも、島を畳んでいる', () 
     return src.slice(at);
   };
   for (const fn of ['endDemo', 'startDemo']) {
-    assert.match(body(fn), /disposeWalk\(\)/, `${fn} が島を畳んでいない`);
+    assert.match(body(fn, player), /app\.island\.dispose\(\)/, `${fn} が島を畳んでいない`);
   }
+  assert.match(island, /dispose: disposeWalk,/);
   // 後始末と画面遷移は分けてあること(exitWalk をそのまま呼ぶと、
   // デモの行き先である一覧ではなく島えらびへ飛ばされる)
-  assert.match(body('exitWalk'), /disposeWalk\(\)/, 'exitWalk が後始末を使い回していない');
+  assert.match(body('exitWalk', island), /disposeWalk\(\)/, 'exitWalk が後始末を使い回していない');
   // **コメントを外してから見る。** disposeWalk の説明文に「setScreen の
   // ほう」と書いてあり、素の文字列検索では誤報した
   const code = (t) => t.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-  assert.ok(!/setScreen\(/.test(code(body('disposeWalk'))), 'disposeWalk が画面を動かしている');
+  assert.ok(!/setScreen\(/.test(code(body('disposeWalk', island))), 'disposeWalk が画面を動かしている');
 });
 
 
@@ -443,8 +445,8 @@ test('デモ: 終わるときも始めるときも、島を畳んでいる', () 
 // 実測で、再生中に画面をなぞると人が 1.84 動いた(塞いだあとは 0.00)。
 // ブラウザ無しでは動かせないので、**見ていることを構造で確かめる**。
 test('デモ: 再生中は、島の入力を受け付けない', () => {
-  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(src, /const islandInputOff = \(\) => demoRunning;/,
+  const src = readFileSync(new URL('../src/ui/island-input.js', import.meta.url), 'utf8');
+  assert.match(src, /const islandInputOff = \(\) => app\.demoRunning;/,
     '再生中かどうかを見る口が無い');
   // なぞり(移動・視点)と鍵盤が、その口を通っていること
   for (const fn of ['walkPointerDown', 'walkPointerMove']) {

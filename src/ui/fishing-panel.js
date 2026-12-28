@@ -258,6 +258,13 @@ export function createFishingPanel(app) {
       : '⚓ 港ぎわへ投げる ── いつもの魚と、その港のぬしが来る');
   }
 
+  // 知らない名前なら false
+  function onAct(act) {
+    if (act !== 'walk-cast') return false;
+    toggleCast();
+    return true;
+  }
+
   return {
     reset: resetFishHud,
     onSpot: onFishSpot,
@@ -267,6 +274,6 @@ export function createFishingPanel(app) {
     release: fishRelease,
     quit: fishQuit,
     updateCastButton,
-    toggleCast,
+    onAct,
   };
 }
