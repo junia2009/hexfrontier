@@ -21,14 +21,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const HTML = read('index.html');
 
-// 中身を書いている側は main.js か render/ のどれか。**1か所に決め打ちしない**
+// 中身を書いている側は main.js か render/ か ui/ のどれか。**1か所に決め打ちしない**
 // ── はじめ main.js だけ見ていて、rules-content.js で包んでいる
 // あそびかたの画面を「包まれていない」と誤報した
 const SOURCES = [
   ['src/main.js', read('src/main.js')],
-  ...readdirSync(new URL('../src/render/', import.meta.url))
+  ...['src/render', 'src/ui'].flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url))
     .filter((f) => f.endsWith('.js'))
-    .map((f) => [`src/render/${f}`, read(`src/render/${f}`)]),
+    .map((f) => [`${dir}/${f}`, read(`${dir}/${f}`)])),
 ];
 
 // **包みは「class に書かれている」ことで見る。** ただの 'panel-scroll' を

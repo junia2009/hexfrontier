@@ -1,7 +1,7 @@
 // 起動・ゲームループ・入力モード管理(設計書 §2, §8)
 // 人間の入力も CPU も、同じ dispatch(action) を通る。
 
-import { createGame, RESOURCES, modeOptions } from './state.js';
+import { createGame, modeOptions } from './state.js';
 import { dispatch, validateAction } from './actions.js';
 import { chooseAction } from './ai/cpu-player.js';
 import { stealableTargets } from './rules/robber.js';
@@ -55,8 +55,7 @@ import {
   deserterKnights, deserterSpots,
 } from './rules/cak/progress-cards.js';
 import { drawBoard, hexCenterOf, setBoardSkin, setPieceRoof, toPixel, PLAYER_COLORS } from './render/board-render.js';
-import { avatarSvg } from './render/avatars.js';
-import { renderHUD, RES_ICON, COM_ICON, setHumanSeat, setPlayerTitle } from './render/hud-render.js';
+import { renderHUD, setHumanSeat, setPlayerTitle } from './render/hud-render.js';
 import { rulesHtml } from './render/rules-content.js';
 import { islandNoteHtml, meetGuideHtml } from './render/meet-guide.js';
 import { LocalMeet, SOLO_SEAT, LOCAL_TICK_MS } from './minigame/meet/local.js';
@@ -66,18 +65,9 @@ import { raceIntensity, raceScene } from './audio/score.js';
 import { computePoints as vpOf, pointsToWin } from './rules/victory.js';
 import { Sfx, sfxForAction, sfxForEnd, suspendAudio } from './audio/sfx.js';
 import { stepSound } from './audio/footsteps.js';
-import { contestOutcome, fleePick } from './minigame/contest.js';
-import { rollStick } from './minigame/logroll.js';
-import { DESK_REACH, POST_RADIUS, TABLE_REACH, shopPoint } from './minigame/ground.js';
-import { BOW_Y, reach as arrowReach } from './minigame/archery.js';
+import { contestOutcome } from './minigame/contest.js';
+import { DESK_REACH, POST_RADIUS, TABLE_REACH } from './minigame/ground.js';
 import { meetFor } from './minigame/meets.js';
-import {
-  RULES as DFG_RULES, SUITS as DFG_SUITS, RANKS as DFG_RANKS, TITLE_JP,
-  beatsField, classify, defaultRules, fitsShibari, forbiddenFinish,
-  isJoker, playsFor, rankOf, suitOf,
-} from './minigame/daifugo.js';
-import { AUTO_MS as DFG_AUTO_MS } from './minigame/meet/daifugo-table.js';
-import { actsFrom, newLogEntries } from './minigame/table-cue.js';
 import { EMOTES } from './minigame/emote.js';
 import { WALK_SEATS } from './minigame/remote-st.js';
 import { SPECIES, speciesById, cleanSpecies, DEFAULT_SPECIES } from './minigame/species.js';
@@ -90,6 +80,10 @@ import { initAnalytics, track } from './analytics.js';
 import { syncUi as syncUiCore } from './ui-sync.js';
 import { actionForPending, cancelPending } from './ui-confirm.js';
 import { applyBoardClick } from './board-click.js';
+import { createBoardFx } from './ui/board-fx.js';
+import { createDaifugoPanel } from './ui/daifugo-panel.js';
+import { createMeetPanel } from './ui/meet-panel.js';
+import { createIslandAuto } from './demo/island-auto.js';
 
 // 自分の席番号。ローカル戦は常に 0、オンライン対戦ではサーバーが割り当てた席になる。
 let HUMAN = 0;
@@ -106,6 +100,37 @@ let cpuTimer = null;
 let viewMode = '3d'; // '2d' | '3d'
 let renderer3d = null;
 let renderer3dFailed = false;
+
+// 切り出した画面(src/ui/ など)に見せる窓口。**読むだけ。**
+//
+// 状態の持ち主は main.js のままで、書き換えるのもここだけ。切り出した側が
+// main.js を import すると輪になるので、作るときにこれを渡す。
+// 値ではなく getter なのは、使う時点の state や walk を読ませるため。
+const app = {
+  get state() { return state; },
+  get HUMAN() { return HUMAN; },
+  get screen() { return screen; },
+  get progress() { return progress; },
+  get viewMode() { return viewMode; },
+  get renderer3d() { return renderer3d; },
+  get demoRunning() { return demoRunning; },
+  get online() { return online; },
+  get sfx() { return sfx; },
+  // 島の上
+  get walk() { return walk; },
+  get contest() { return contest; },
+  get localMeet() { return localMeet; },
+  get atDesk() { return atDesk; },
+  get meetUnlocked() { return meetUnlocked; },
+  get meetCoins() { return meetCoins; },
+  get dfg() { return dfg; },
+  isMobile, mySeat, seatName, seatIcon, seatTag, meetSend,
+  setWalkExitLabel, setTableExitLabel, bowPress, bowRelease,
+};
+const boardFx = createBoardFx(app);
+const meetPanel = createMeetPanel(app);
+const dfg = createDaifugoPanel(app);
+const islandAuto = createIslandAuto(app);
 
 // 大域のエラー捕捉。**このファイルの起動処理(末尾)より前**に差す ──
 // 初期化のどこかで落ちると以降が一切動かないので、末尾で差しても何も出せない。
@@ -680,10 +705,10 @@ document.addEventListener('visibilitychange', () => {
 function playFx(action, prev, next, { skipBoardFx = false } = {}) {
   if (!action || !prev || !next) return;
   if (!skipBoardFx) {
-    maybeTradeFx(action, prev.awaiting);
+    boardFx.maybeTradeFx(action, prev.awaiting);
     if (action.type === 'ROLL_DICE') {
-      showGainFx(prev.players.map((p) => ({ ...p.resources })));
-      rollFx();
+      boardFx.showGainFx(prev.players.map((p) => ({ ...p.resources })));
+      boardFx.rollFx();
     }
   }
   const me = HUMAN; // オンラインでも setSeat() で自席になっている
@@ -727,260 +752,6 @@ function boardPos(kind, id) {
   return [rect.left + xy[0], rect.top + xy[1]];
 }
 
-// 島の見どころの場所。**名前で指す** ── 座標を台本に焼き込むと、
-// 島は歩くたびに作り直されるので毎回ずれる
-function islandSpot(kind) {
-  if (!walk) return null;
-  if (kind === 'fish') return walk.spots?.[0] ?? null;
-  if (kind === 'desk') return walk.deskAt ?? null;      // 集まりの受付(島ごとに1つ)
-  if (kind === 'post') return walk.postAt ?? null;      // 浜の櫓(蛮族を射る)
-  if (kind === 'notice') return walk.boardAt ?? null;   // 依頼の掲示板
-  if (kind === 'shop') {
-    const p = shopPoint(state);
-    return p ? { x: p.x, z: p.z } : null;
-  }
-  return null;
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// 釣りを1匹ぶん、自動で回す。**必ず終わる** ── アタリは乱数なので、
-// 待ち続けると動画がそこで固まる。上限を決めて、駄目なら黙って先へ進む
-async function islandAutoFish() {
-  const el = document.getElementById('walk-fish');
-  if (!el || !walk) return;
-  const press = () => el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-  const release = () => window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-  for (let cast = 0; cast < 3; cast += 1) {
-    press(); release();
-    let hooked = false;
-    for (let i = 0; i < 420; i += 1) {         // 1回の投げは最長7秒ほど
-      const v = walk.fishing ? walk.fishing.view() : null;
-      if (!v) break;
-      if (v.phase === 'bite' && !hooked) { hooked = true; press(); release(); }
-      if (v.phase === 'fight') walk.setReeling((v.tension ?? 0) < 0.68);
-      if (v.phase === 'landed') { walk.setReeling(false); return; }
-      if (v.phase === 'lost') break;
-      await sleep(16);
-    }
-    walk.setReeling(false);
-    await sleep(300);
-  }
-}
-
-// 集まりにエントリーして始める。**人数が足りないと始まらない**ので
-// CPU を足す。受付のパネルは近づくと開いている前提(walk: 'desk' のあと)
-async function islandStartMeet({ cpu = 3 } = {}) {
-  const hit = (act) => document.querySelector(`[data-act="${act}"]`)?.click();
-  hit('meet-enter');
-  await sleep(500);
-  hit(`meet-cpu:${cpu}`);
-  await sleep(500);
-  hit('meet-start');
-  await sleep(1400);
-}
-
-// スティックを倒して歩かせる。**必ず戻す** ── 倒したままにすると、
-// 次のビートの字幕を読んでいる間ずっと歩き続けてしまう
-async function islandStick({ x = 0, y = -1, ms = 1500 }) {
-  if (!walk) return;
-  walk.setStick(x, y);
-  await sleep(ms);
-  walk.setStick(0, 0);
-}
-
-// 弓を n 回、船を狙って放つ。
-//
-// **狙わずに射っても当たらない。** はじめはただ引いて離すだけで、
-// 実測すると櫓に登っても点は 0 のままだった ── 船は左右にばらけて
-// 湧くので、まっすぐ沖へ放っても当たらない。的のほうを向いてから引く。
-//
-// 引き具合は距離から決める(満引きで届く距離に対する割合)。
-// **当たらなくても止まらない** ── 動画が固まるより、外して先へ進む。
-async function islandShoot(n = 3) {
-  for (let i = 0; i < n; i += 1) {
-    bowPress();                       // 1回目は「構える」で消える
-    await sleep(260);
-    const d = faceNearestShip();
-    if (!walk?.isAiming) { await sleep(600); continue; }
-    if (d != null) {
-      // 水面は 0 を基準にする(櫓の y からの落差で飛距離が決まる)
-      const far = arrowReach(1, (walk.postAt?.y ?? 0) + BOW_Y, 0);
-      // 近くても強く引く ── 弱いと山なりになって手前に落ちる
-      const power = Math.max(0.55, Math.min(1, far > 0 ? d / far : 0.8));
-      bowPress();                     // 引き始める
-      await sleep(Math.round(power * DRAW_FULL_MS));
-      bowRelease();
-    } else {
-      bowPress(); await sleep(600); bowRelease();
-    }
-    await sleep(1100);
-  }
-}
-
-// 引き切るまでの時間(walk-mode の DRAW_FULL と同じ 0.9 秒)
-const DRAW_FULL_MS = 900;
-
-// いちばん近い船(いなければ浜に降りた蛮族)のほうを向く。
-// 前方は (sin(camYaw), cos(camYaw)) ── walk-mode と同じ決まりに合わせる。
-// 戻り値はその的までの距離(いなければ null)。
-function faceNearestShip() {
-  const r = walk?.raid;
-  if (!walk || !r) return null;
-  const w = walk.walker.motion.pos;
-  const all = [...(r.ships ?? []), ...(r.foes ?? [])];
-  let best = null;
-  let bd = Infinity;
-  for (const s of all) {
-    const d = Math.hypot(s.x - w.x, s.z - w.z);
-    if (d < bd) { bd = d; best = s; }
-  }
-  if (!best) return null;
-  const yaw = Math.atan2(best.x - w.x, best.z - w.z);
-  walk.camYaw = yaw;
-  walk.walker.motion.facing = yaw;
-  // **上下も合わせる。** 左右だけ合わせても当たらなかった(実測: ずれ 2〜17度
-  // まで詰めても命中 0)── 櫓は水面より高く、船は目の前(1〜5)まで寄る
-  // ので、見下ろす角度が要る。camPitch は大きいほど下向き(0.05〜0.9)。
-  const h = Math.max(0.2, (walk.postAt?.y ?? 0) + BOW_Y - (best.y ?? 0));
-  walk.camPitch = Math.max(0.05, Math.min(0.9, Math.atan2(h, Math.max(0.5, bd))));
-  return bd;
-}
-
-// 大富豪を n 手ぶん進める。**出せる手は playsFor に数えさせる** ──
-// 自前で「弱い1枚」を選ぶと、場の縛りに合わずに弾かれて画面が動かない
-// (実物の手札の表示も同じ関数で沈める札を決めている)。
-async function islandPlayCards(n = 4) {
-  for (let i = 0; i < n * 3; i += 1) {          // 相手の番も回るので多めに見る
-    const t = dfgTable();
-    const seat = mySeat();
-    if (!t || seat == null) { await sleep(800); continue; }
-    if (t.turn !== seat || t.awaiting) { await sleep(700); continue; }
-    const plays = playsFor(t, t.hand);
-    if (plays.length) {
-      const cards = plays[0];
-      dfgSel = [...cards];
-      renderDaifugo();
-      await sleep(800);                          // 選んだ札を見せてから打つ
-      meetSend('play', { cards });
-      dfgSel = [];
-    } else {
-      meetSend('pass');
-    }
-    await sleep(1400);
-    n -= 1;
-    if (n <= 0) return;
-  }
-}
-
-// ---- 集まりの自動運転 ----
-//
-// **字幕を読んでいる間も遊び続ける。** ビートごとに1手だけ出す作りだと、
-// 説明のあいだ画面が止まる ── 大会はこちらが止まっても進むので、
-// 「凍った画面に字幕だけが流れる動画」になっていた(実測: 大富豪は
-// 手番が自分のまま 12 秒 + 21 秒固まり、丸太乗りは 4.1 秒で落ちたあと
-// 岸に立ったまま残り 4 ビートを喋り、竜からは 9.9 秒で捕まって最下位)。
-//
-// だから**大会が始まったらここを回しっぱなしにする**。台本は喋るだけ。
-// 遊び方(逃げる向き・踏ん張る向き)は実物と同じ関数を通す
-// (contest.js の fleePick、logroll.js の rollStick)── デモ専用の下手な
-// 遊び方を書くと、「説明どおりにやって最下位になる動画」に逆戻りする。
-let demoAuto = false;
-
-function stopIslandAuto() {
-  demoAuto = false;
-  walk?.setStick(0, 0);
-}
-
-// 竜から逃げるとき、木や岩に突き当たったら向きを振る側。
-// 一方向に決め打つと、詰まった角から出られない
-let autoSide = 1;
-
-// 竜から逃げる向き。島の形は walk が持っているので、ここで渡す。
-//
-// **まっすぐ逃げるだけでは海に落ちる。** 実測で、竜から逃げる短編は
-// 順位も生き残り時間も1位のまま ── なのに絵は水の中で、「🌊 海に落ちた!」
-// を出しては岸へ戻される、を繰り返していた。**数字だけ見ていたら通った。**
-// 選びかたは contest.js の fleePick(node のテストで測れる)。
-function autoFleeDir(dragon) {
-  if (!walk?.islandGround) return null;
-  const w = walk.walker.motion.pos;
-  return fleePick(w.x, w.z, dragon, (x, z) => walk.islandGround(x, z).ok, { side: autoSide });
-}
-
-// いま自分の大会が走っているか(見学中や結果の表示中は動かさない)
-const autoRunning = () => demoAuto && !!walk
-  && contest?.phase === 'running' && (contest.entries ?? []).includes(mySeat());
-
-// 向き(+Z を 0 とした角)を、カメラ基準のスティックへ。
-// motion.js は dir = atan2(-x, y) + camYaw で読むので、その逆を解く
-function stickToward(dir, mag = 1) {
-  const d = dir - (walk?.camYaw ?? 0);
-  return { x: -Math.sin(d) * mag, y: Math.cos(d) * mag };
-}
-
-async function islandAutoLoop() {
-  let stuck = 0;
-  while (demoAuto) {
-    const kind = contest?.kind;
-    if (!autoRunning()) {
-      // まだ始まっていない/もう終わった。止まって待つ
-      walk?.setStick(0, 0);
-      await sleep(200);
-      continue;
-    }
-    // **会場に居なければ、まず会場へ。** 台本のビートにも「港へ」「櫓へ」を
-    // 置いてあるが、そこを頼りにすると、ビートを差し替えたときに
-    // 「受付の前で竿を振る動画」に戻る(蛮族を射るが実際そうなっていた)
-    const venue = kind === 'fishing' ? 'fish' : kind === 'raid' ? 'post' : null;
-    if (venue) {
-      const to = islandSpot(venue);
-      const w = walk.walker.motion.pos;
-      if (to && Math.hypot(to.x - w.x, to.z - w.z) > 1.2) {
-        walk.walker.setPosition(to.x, to.z);
-        await sleep(300);
-        continue;
-      }
-    }
-    if (kind === 'dragonhunt') {
-      // **木や岩は fleePick には見えない。** あれが見ているのは島の形
-      // (海と崖)で、木の当たりは walker の側にある ── だから「向きは
-      // 出ているのに進んでいない」が起きる(実測で、40 秒のうち 15 秒が
-      // 木に押し当たったまま足踏みだった)。動けていないぶんだけ横へ
-      // ずらして回り込み、それでも駄目なら回り込む側を入れ替える。
-      const slow = Math.hypot(walk.walker.vel.x, walk.walker.vel.z) < 0.15;
-      stuck = slow ? stuck + 1 : 0;
-      if (stuck > 12) { autoSide = -autoSide; stuck = 4; }
-      const go = autoFleeDir(contest.dragon);
-      // 四方が水なら止まる。**海へ走り込むより、捕まるほうがまし** ──
-      // 落ちると「🌊 海に落ちた!」が出て、説明の動画としては台無しになる
-      const s = go == null
-        ? { x: 0, y: 0 }
-        : stickToward(go + autoSide * Math.min(stuck, 8) * 0.18);
-      walk.setStick(s.x, s.y);
-      await sleep(120);
-    } else if (kind === 'logroll') {
-      if (!walk.roll || walk.drumOut) { walk.setStick(0, 0); await sleep(200); continue; }
-      const w = walk.walker.motion.pos;
-      const want = rollStick(walk.roll.course, walk.roll.anchor, walk.rollT, w.x, w.z);
-      if (want) {
-        const s = stickToward(want.dir, want.mag);
-        walk.setStick(s.x, s.y);
-      }
-      await sleep(80);        // 丸太は目を離すと転がされる。細かく舵を当てる
-    } else if (kind === 'daifugo') {
-      await islandPlayCards(1);
-    } else if (kind === 'fishing') {
-      await islandAutoFish();
-      await sleep(400);       // 釣った魚を見せてから次を投げる
-    } else if (kind === 'raid') {
-      await islandShoot(1);
-    } else {
-      await sleep(300);
-    }
-  }
-}
-
 const demoHost = {
   getState: () => state,
   getUi: () => ui,
@@ -1007,28 +778,7 @@ const demoHost = {
   // **台本は操作をデータで書き、当てるのはここ** ── 台本に関数を書くと
   // node のテストから確かめられず、`data-act` の綴り間違いが
   // 「押しても何も起きない動画」になって気づけない。
-  island: async (op) => {
-    // **自動運転は待たない。** 章が終わるまで裏で回り続けるので、
-    // ここで await すると台本がこのビートから先へ進まなくなる。
-    // ほかの op と同じビートに書けるように、return もしない
-    if (op.auto) { demoAuto = true; autoSide = 1; islandAutoLoop(); }
-    if (op.wait) { await sleep(op.wait); return; }
-    if (op.click) {
-      document.querySelector(`[data-act="${op.click}"]`)?.click();
-      return;
-    }
-    if (op.walk) {
-      const to = islandSpot(op.walk);
-      if (to) walk?.walker.setPosition(to.x, to.z);
-      await sleep(500);
-      return;
-    }
-    if (op.fish) { await islandAutoFish(); return; }
-    if (op.meet) { await islandStartMeet(op.meet); return; }
-    if (op.stick) { await islandStick(op.stick); return; }
-    if (op.bow) { await islandShoot(op.bow); return; }
-    if (op.cards) await islandPlayCards(op.cards);
-  },
+  island: (op) => islandAuto.run(op),
 };
 
 async function startDemo(chapterId, from = 'title') {
@@ -1044,7 +794,7 @@ async function startDemo(chapterId, from = 'title') {
   demoReturn = from;
   clearTimeout(cpuTimer);
   demoRunning = true;
-  stopIslandAuto();      // 前の章の自動運転が残っていたら止める
+  islandAuto.stop();      // 前の章の自動運転が残っていたら止める
   setSeat(0);
   // 前の章の島が残っていたら、ここでも畳む ── 一覧から直に別の章へ
   // 飛んだときなど、endDemo を通らない道があるため(二重に畳んでも無害)
@@ -1073,7 +823,7 @@ function endDemo(where) {
   demoRunning = false;
   // **自動運転を止める。** 止めないと、閉じたあとも裏の輪が回り続けて
   // 島を畳んだ walk を触りにいく(次の章の島を勝手に歩かせる)
-  stopIslandAuto();
+  islandAuto.stop();
   // **島を畳む。** 島の章は実物の島に入るので、畳まないと walk が生きたまま
   // 残り、次に盤の短編を開いても画面には島が映り続ける(字幕だけが進む)
   // ── 「再生されているようで画面に映らない」と言われたのがこれ。
@@ -1267,12 +1017,7 @@ function disposeWalk() {
   contest = null;
   raidNet = false;
   raidOver = false;
-  dfgSeated = false;
-  dfgSel = [];
-  dfgHandKey = '';
-  dfgPrev = null;
-  dfgFieldKey = '';
-  setDfgRules(false);
+  dfg.reset();
   // 次に入った部屋は回数が 1 から始まる。持ち越すと初回を数え損ねる
   meetRound = null;
   meetUnlocked = [];
@@ -2254,10 +1999,10 @@ function applyContest(c) {
   walk?.setDragon(c?.phase === 'running' && c.dragon ? c.dragon : null);
   noteContestResult(c);
   syncRaidContest(c);
-  syncTable(c);
+  dfg.syncTable(c);
   syncLogRoll(c);
   renderContest();
-  renderDfgRules();
+  dfg.renderRules();
   // 集まりが始まる/終わるとその遊びの曲へ切り替わる(次の和音から)
   syncMusic();
 }
@@ -2407,11 +2152,6 @@ function seatIcon(seat) {
 function seatTag(seat) {
   return seatRow(seat)?.cpu ? '<span class="cpu-tag">CPU</span>' : '';
 }
-const mmss = (ms) => {
-  const t = Math.ceil(ms / 1000);
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-};
-
 // 結果が出たら通算に足して、優勝なら実績を解除する。
 //
 // 「結果」は25秒のあいだ毎秒配られるので、回(round)ごとに1度だけ見る。
@@ -2460,474 +2200,9 @@ function noteNestVisit() {
   }
 }
 
-// 竜がどっちから来ているか。
-//
-// 歩きのカメラは見下ろしが強くて手前しか映らない ── 実測で、竜が3タイル
-// 離れると画面の外(または上の HUD の裏)に出てしまう。**追われているのに
-// 見えない**のは鬼ごっことして成立しないので、向きと距離を文字で知らせる。
-//
-// 矢印は「画面の上が前」。カメラの向きから引くので、振り向けば矢印も回る。
-const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
-function dragonArrow(d) {
-  if (!walk || !d) return '';
-  const me = walk.walker.pos;
-  const dist = Math.hypot(d.x - me.x, d.z - me.z);
-  // カメラの向きを 0 とした角度。画面の上が前になる
-  const rel = Math.atan2(d.x - me.x, d.z - me.z) - walk.camYaw;
-  const i = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
-  return `${ARROWS[i]} ${dist.toFixed(1)}`;
-}
-
-// いま入っているルールの名前を並べる(受付に出す1行)
-function dfgRuleNames(rules) {
-  const now = rules ?? defaultRules();
-  const on = DFG_RULES.filter((r) => now[r.id]).map((r) => r.name);
-  return on.length ? `入れるルール: ${on.join(' ・ ')}` : '入れるルール: なし(いちばん素の大富豪)';
-}
-
-// 誰も記録を残さずに終わった回の言い方。遊びごとに違う
-const MEET_EMPTY = {
-  fishing: 'だれも釣れませんでした',
-  dragonhunt: 'だれも出ませんでした',
-  raid: 'だれも撃てませんでした',
-  daifugo: 'だれも打ちませんでした',
-};
-
-// 順位表に出す記録。遊びごとに単位が違う(釣りは cm、竜は生き残った時間)
-function meetScore(c, r) {
-  if (c.kind === 'daifugo') {
-    const why = r.why === 'foul' ? '<small>(反則)</small>'
-      : r.why === 'miyakoochi' ? '<small>(都落ち)</small>'
-      : r.why === 'left' ? '<small>(退席)</small>' : '';
-    return `<b>${TITLE_JP[r.title] ?? ''}${why}</b>`;
-  }
-  if (c.kind === 'dragonhunt') {
-    return r.alive
-      ? '<b>逃げきり</b>'
-      : `<b>${(r.ms / 1000).toFixed(1)}秒</b>`;
-  }
-  if (c.kind === 'logroll') {
-    return r.alive
-      ? '<b>乗りきり</b>'
-      : `<b>${(r.ms / 1000).toFixed(1)}秒</b>`;
-  }
-  if (c.kind === 'raid') {
-    return `<b>撃退 ${r.score} <small>(${r.wave}波)</small></b>`;
-  }
-  return `<b>${r.cm}cm <small>(${r.count}匹)</small></b>`;
-}
-
-// 大会中ずっと出る細いバー(残り時間と自分の記録)
-function renderMeetBar() {
-  const el = document.getElementById('walk-meet');
-  if (!el) return;
-  const c = contest;
-  // 円卓に着いている間は #dfg-top が同じことを出しているので、細いバーは出さない
-  const on = !!c && (c.phase === 'running' || c.phase === 'result') && !walk?.isSeated;
-  el.classList.toggle('on', on);
-  if (!on) { el.classList.remove('hurry'); return; }
-  const me = c.rank.find((r) => r.seat === mySeat());
-  if (c.phase === 'result') {
-    // 同率優勝がありうる。並び順の1行目だけを出すと、片方が消える
-    const tops = c.rank.filter((r) => r.place === 1);
-    setHTML(el, tops.length === 0
-      ? '🏆 記録なし'
-      : tops.length === 1
-      ? `🏆 ${seatIcon(tops[0].seat)} ${seatName(tops[0].seat)} ${meetScore(c, tops[0])}`
-      : `🏆 ${tops.map((r) => seatIcon(r.seat)).join('')} 同率1位 ${meetScore(c, tops[0])}`);
-    el.classList.remove('hurry');
-    return;
-  }
-  el.classList.toggle('hurry', c.kind !== 'daifugo' && c.remain <= 30000);
-  const alive = c.rank.filter((r) => r.alive).length;
-  const mine = c.kind === 'dragonhunt'
-    ? (me?.alive
-      ? ` 🐉 <b>${dragonArrow(c.dragon)}</b> のこり${alive}人`
-      : ' 💀 つかまった')
-    : c.kind === 'daifugo'
-      ? (me ? ` 🃏 のこり ${c.table?.counts?.[mySeat()] ?? '-'}枚` : ' 観戦中')
-      : c.kind === 'logroll'
-      ? (me?.alive ? ` 🪵 のこり${alive}人` : ' 💧 落ちた')
-      : c.kind === 'raid'
-      ? (me ? ` 🏹 ${me.place}位/${c.rank.length}人` : ' 観戦中')
-      : (me ? ` 🎣 ${me.cm}cm(${me.place}位/${c.rank.length}人)` : ' 観戦中');
-  const clock = c.kind === 'daifugo' ? `<span class="t">${c.game}回戦</span>` : `<span class="t">⏱ ${mmss(c.remain)}</span>`;
-  setHTML(el, clock + (me ? mine : ' 観戦中'));
-}
-
-// CPU の人数を選ぶ帯。**入れられるのは空いている席のぶんまで** ──
-// 上限はサーバーが決めた数(cpuMax)から、いま座っている人のぶんを引く。
-function cpuSeg(c) {
-  // 島に居る人の数。ひとりで歩いているときは名簿が無いので自分の1人
-  const people = localMeet
-    ? 1
-    : (online.lobby?.seats ?? []).filter((x) => x.occupied).length || 1;
-  const max = Math.max(0, Math.min(c.cpuMax ?? 0, WALK_SEATS - people));
-  const now = c.cpuCount ?? 0;
-  const opts = [];
-  for (let n = 0; n <= max; n++) {
-    opts.push(`<button class="${n === now ? 'sel' : ''}" data-act="meet-cpu:${n}">${n ? `${n}人` : 'なし'}</button>`);
-  }
-  return `<div class="seg">${opts.join('')}</div>`;
-}
-
-// 受付の「あそびかた」。**受付にも置く** ── 上の帯の ❓ は島に着いてすぐ
-// 目に入るが、受付まで来て初めて「何をする集まりなのか」を知りたくなる。
-const GUIDE_BTN = '<button data-act="walk-guide">❓ あそびかた</button>';
-const GUIDE_ROW = `<div class="row">${GUIDE_BTN}</div>`;
-
-// 受付のそばで開くパネル
-function renderContestPanel() {
-  const el = document.getElementById('walk-contest');
-  if (!el) return;
-  // まだ何も届いていないなら「誰もエントリーしていない受付」として扱う
-  const c = contest ?? { phase: 'idle', entries: [], rank: [], total: 180000, minPlayers: 2 };
-  const seat = mySeat();
-  // 受付の無い島(meets.js に無いもの)ではそもそも何も出さない
-  const meet = walk?.meet ?? null;
-  // 受付から離れたら閉じる。ただし結果だけは、その場に居なくても見せたい。
-  // 円卓に着いている間は、卓の UI(#dfg)が同じ場所を使うので出さない
-  // ── 出すと「開催中です」の札が手札の上に重なる。
-  const show = !!meet && seat != null && !walk?.isSeated
-    && (atDesk || c.phase === 'result');
-  el.classList.toggle('on', show);
-  if (!show) { setHTML(el, ''); return; }
-
-  if (c.phase === 'result') {
-    const rows = c.rank.length
-      // メダルは並び順ではなく順位で出す。同率なら 🥇 が2つ並ぶ
-      ? c.rank.map((r) => `<div class="${r.seat === seat ? 'me' : ''}">
-          <span>${['🥇', '🥈', '🥉'][r.place - 1] ?? `${r.place}.`} ${seatIcon(r.seat)} ${seatName(r.seat)}${seatTag(r.seat)}</span>
-          ${meetScore(c, r)}</div>`).join('')
-      : `<div>${MEET_EMPTY[c.kind] ?? MEET_EMPTY.fishing}</div>`;
-    // 新しく取った実績。ここで出さないと、戦績画面を開くまで気づけない
-    const got = meetUnlocked.map(achievementById).filter(Boolean)
-      .map((a) => `<div class="meet-ach">🎉 実績を解除しました
-        <b>${a.icon} ${a.name}</b><small>称号「${a.title}」</small></div>`).join('');
-    // 稼ぎ。実績と違って毎回出るので、控えめな1行にする
-    const paid = meetCoins
-      ? `<div class="meet-coin">${COIN_ICON} <b>+${meetCoins}</b> 島の銀貨</div>` : '';
-    // **その場でもう一度エントリーできるようにする。** 結果を見せている
-    // 25秒を待たないと次が始められないと、続けて遊ぶのが妙に重い
-    // (器の enter は結果の最中でも次の回の受付を開いてくれる)。
-    const again = atDesk
-      ? '<div class="row"><button class="primary" data-act="meet-enter">もう一度エントリーする</button></div>'
-      : '<div class="note">受付でもう一度エントリーできます</div>';
-    setHTML(el, `<h4>🏆 結果</h4><div class="meet-rank">${rows}</div>${paid}${got}${again}`);
-    return;
-  }
-  if (c.phase === 'running') {
-    setHTML(el, `<h4>${meet.title}(開催中)</h4>
-      <div class="note">${meet.hint}<br>残り ${mmss(c.remain)}</div>
-      ${GUIDE_ROW}`);
-    return;
-  }
-
-  const joined = c.entries.includes(seat);
-  const who = c.entries.length
-    ? c.entries.map((x) => `<span>${seatIcon(x)} ${seatName(x)}${seatTag(x)}</span>`).join('')
-    : '<span class="note">まだ誰もいません</span>';
-  const canStart = joined && c.entries.length >= c.minPlayers;
-  // ここは押せるボタンが入る唯一の場面。setHTML で「変わったときだけ」書く
-  // ことに意味がある ── 受付の間もサーバーは表を配り続けているので、
-  // 毎回作り直すとボタンの節点が入れ替わって、指のタップが消える。
-  // 大富豪だけは時間ではなく決着で終わるので、秒数を出さない。
-  // 代わりに「いま入っているルール」と、ホストならその選び直しを出す。
-  const host = c.hostSeat != null && c.hostSeat === seat;
-  const isDfg = c.kind === 'daifugo';
-  // CPU を何人入れるか。**オーナー(部屋のホスト。ひとりなら自分)だけ**が
-  // 決める。人が少なくても遊べるようにするための口なので、受付の顔ぶれの
-  // すぐ下に置く ── 「あと1人ではじめられます」を読んだところで目に入る。
-  const cpuRow = host ? `<div class="srow cpu-row"><span>🤖 CPU</span>${cpuSeg(c)}</div>` : '';
-  const head = isDfg
-    ? `<div class="note">${meet.hint}</div>
-       <div class="note">${dfgRuleNames(c.rules)}</div>
-       ${cpuRow}
-       <div class="row">${GUIDE_BTN}
-         ${host ? '<button data-act="dfg-rules">🃏 ルールを決める</button>' : ''}</div>`
-    : `<div class="note">${Math.round(c.total / 1000)}秒。${meet.hint}</div>${cpuRow}${GUIDE_ROW}`;
-  setHTML(el, `<h4>${meet.title} 受付</h4>
-    <div class="who">${who}</div>
-    ${head}
-    <div class="row">
-      <button data-act="meet-${joined ? 'leave' : 'enter'}">${joined ? 'エントリーを取り消す' : 'エントリーする'}</button>
-      ${canStart ? '<button class="primary" data-act="meet-start">はじめる</button>' : ''}
-    </div>
-    ${joined && !canStart ? `<div class="note">あと${c.minPlayers - c.entries.length}人ではじめられます</div>` : ''}`);
-}
-
 function renderContest() {
-  renderMeetBar();
-  renderContestPanel();
-  renderDaifugo();
-}
-
-// ---- 大富豪 ----
-//
-// 進行はサーバーが持つ(src/minigame/meet/daifugo-table.js)。ここは配られた中身を
-// 描いて、選んだ札を送るだけ。**「出せるか」は手元でも見る** ── 配られた
-// 中身に判定の材料が全部入っているので(daifugo.js の viewFor)、出せない
-// 札を沈めて見せられる。通るかどうかを決めるのは、あくまでサーバー。
-let dfgSel = [];          // いま選んでいる札
-let dfgHandKey = '';      // 手札が変わったときだけ組み直すための目印
-let dfgRulesOpen = false;
-let dfgSeated = false;    // 円卓に座らせたか
-
-const dfgTable = () => (contest?.kind === 'daifugo' ? contest.table : null);
-
-// 卓の音。**届いた中身の差分から鳴らす。** 自分の操作だけで鳴らすと、
-// 相手が出したときに何も起きず、画面が黙って書き換わるだけになる。
-let dfgPrev = null;
-let dfgFieldKey = '';
-let dfgLog = null;        // 前に見た記録の窓(しぐさの差分に使う)
-let dfgLogGame = 0;
-function dfgSounds(t, seat) {
-  const before = dfgPrev;
-  const now = t
-    ? {
-      turn: t.turn, out: t.out.length, field: t.field?.cards.join(',') ?? '',
-      game: t.game, rev: !!t.revolution, iOut: t.out.includes(seat),
-    }
-    : null;
-  dfgPrev = now;
-  if (!now || !before || before.game !== now.game) return;   // 配り直しは鳴らさない
-  if (before.field !== now.field) sfx.play(now.field ? 'card' : 'ui');
-  // 上がり。**自分が上がったときだけ別の音**にする ── 同じ音だと、
-  // 相手が上がったのか自分が上がったのか、画面を見るまで分からない
-  if (now.out > before.out) sfx.play(now.iOut ? 'win' : 'gain');
-  // 革命はひっくり返る合図。ほかの音と混ざらない、重い音を当てる
-  if (now.rev !== before.rev) sfx.play('barbarian');
-  if (now.turn === seat && before.turn !== seat) sfx.play('turn');
-}
-
-// 1枚の札。赤いマークは赤で、ジョーカーだけ別の顔にする
-function dfgCard(c, cls = '') {
-  if (isJoker(c)) {
-    return `<div class="dfg-card joker ${cls}" data-act="dfg-card:${c}"><span class="r">🃏</span></div>`;
-  }
-  const suit = DFG_SUITS[suitOf(c)];
-  const red = suitOf(c) === 1 || suitOf(c) === 2 ? 'red' : '';
-  return `<div class="dfg-card ${red} ${cls}" data-act="dfg-card:${c}">`
-    + `<span class="r">${DFG_RANKS[rankOf(c)]}</span><span class="s">${suit}</span></div>`;
-}
-
-// 選んでいる札が、いま出せるか。出せない理由も返す(ボタンの下に出す)
-function dfgCheck(t) {
-  if (!t || !dfgSel.length) return { ok: false, why: '' };
-  const play = classify(dfgSel, t.rules);
-  if (!play) return { ok: false, why: 'その組み合わせでは出せません' };
-  if (!beatsField(t, play, dfgSel)) return { ok: false, why: '場より強くありません' };
-  if (!fitsShibari(t, play)) {
-    return { ok: false, why: `しばり中(${t.shibari.map((x) => DFG_SUITS[x]).join('')})` };
-  }
-  // 反則負けになる手は止めない(公式どおり出せる)。代わりに必ず警告を出す
-  const foul = t.hand.length === dfgSel.length ? forbiddenFinish(t, play, dfgSel) : null;
-  return { ok: true, why: foul ? `⚠ ${foul}` : '' };
-}
-
-// 卓の 3D の見た目を、届いた表に合わせる。
-//
-// **通信には何も足していない。** 誰の番か(turn)も、考える時間の残り
-// (turnRemain)も、もともと全員に配られている ── 各自の画面が同じ表を
-// 見て同じ演出を出すので、席ごとにずれない。
-function dfgScene(t, seat) {
-  if (!walk) return;
-  const who = t.awaiting ? t.awaiting.player : t.turn;
-  const idx = who == null ? null : t.players.indexOf(who);
-  const remain = (contest.turnRemain ?? 0) / DFG_AUTO_MS;
-  walk.setTableTurn(idx < 0 ? null : idx, who === seat, remain, who);
-  walk.setTableHands(t.counts);
-  // 出す/パス/上がり のしぐさ。**届いた記録の差分から出す** ──
-  // 自分の操作だけで出すと、相手が打ったときに誰も動かない。
-  // 配り直し(game が変わる)をまたいで差分を取らない。
-  if (dfgLogGame !== t.game) { dfgLogGame = t.game; dfgLog = null; }
-  const acts = actsFrom(newLogEntries(dfgLog, t.log));
-  dfgLog = t.log;
-  if (acts.length) walk.setTableActs(acts);
-}
-
-function renderDaifugo() {
-  const el = document.getElementById('dfg');
-  if (!el) return;
-  const t = dfgTable();
-  const seat = mySeat();
-  const on = !!t && contest.phase === 'running' && seat != null && t.players.includes(seat);
-  el.classList.toggle('on', on);
-  document.getElementById('walk-hud')?.classList.toggle('sitting', on);
-  if (!on) {
-    dfgSel = []; dfgHandKey = ''; dfgPrev = null; dfgFieldKey = '';
-    dfgLog = null; dfgLogGame = 0;
-    return;
-  }
-
-  dfgSounds(t, seat);
-  // 卓の上にも同じ札を並べる。**変わったときだけ**組み直す
-  // (毎フレーム作り直すと、板と絵を毎回作っては捨てることになる)
-  const fieldKey = t.field?.cards.join(',') ?? '';
-  if (fieldKey !== dfgFieldKey) {
-    dfgFieldKey = fieldKey;
-    walk?.setTableField(t.field?.cards ?? []);
-  }
-  dfgScene(t, seat);
-  const mine = t.turn === seat && !t.awaiting;
-  const waiting = t.awaiting?.player === seat;
-  renderDfgTop(t, seat, mine || waiting);
-  renderDfgField(t);
-  renderDfgSeats(t, seat);
-  renderDfgHand(t, seat);
-  renderDfgAct(t, seat, mine, waiting);
-}
-
-function renderDfgTop(t, seat, mine) {
-  const flags = [];
-  if (t.revolution) flags.push('<span class="flag">革命</span>');
-  if (t.jback) flags.push('<span class="flag">Jバック</span>');
-  if (t.shibari) flags.push(`<span class="flag">しばり ${t.shibari.map((x) => DFG_SUITS[x]).join('')}</span>`);
-  const who = t.awaiting ? t.awaiting.player : t.turn;
-  const turn = who === seat
-    ? '<span class="me">あなたの番</span>'
-    : `<span class="turn">${seatName(who)} の番</span>`;
-  const left = Math.ceil((contest.turnRemain ?? 0) / 1000);
-  const clock = mine && left > 0 && left <= 20
-    ? `<span class="clock hurry">${left}</span>`
-    : '';
-  setHTML(document.getElementById('dfg-top'),
-    `<span>${t.game}回戦</span>${turn}${clock}${flags.join('')}`);
-}
-
-function renderDfgField(t) {
-  const el = document.getElementById('dfg-field');
-  const html = t.field
-    ? t.field.cards.map((c) => dfgCard(c)).join('')
-    : '<span class="empty">場が流れています ── 好きな札から</span>';
-  setHTML(el, html);
-}
-
-function renderDfgSeats(t, seat) {
-  const html = t.players.map((p) => {
-    const down = t.demoted.find((d) => d.player === p);
-    const done = t.out.includes(p);
-    const cls = down ? 'gone' : done ? 'done' : (p === t.turn ? 'now' : '');
-    const title = t.titles?.[p] ? `<small>${TITLE_JP[t.titles[p]]}</small>` : '';
-    const tail = down ? '✖' : done ? `${t.out.indexOf(p) + 1}位` : `${t.counts[p]}枚`;
-    const mark = t.passed[p] && !done && !down ? ' パス' : '';
-    return `<span class="${cls}">${seatIcon(p)}${p === seat ? 'あなた' : seatName(p)}`
-      + `${title} ${tail}${mark}</span>`;
-  }).join('');
-  setHTML(document.getElementById('dfg-seats'), html);
-}
-
-// 手札。**中身が変わったときだけ組み直す。** 選ぶたびに作り直すと、
-// 指が離れる前に節点が入れ替わってタップが消える(src/render/dom.js)。
-function renderDfgHand(t, seat) {
-  const el = document.getElementById('dfg-hand');
-  if (!el) return;
-  const mine = t.turn === seat && !t.awaiting;
-  // 出せる札(自分の番のときだけ沈める。待ちのときは全部選べる)
-  const live = mine
-    ? new Set(playsFor(t, t.hand).flat())
-    : null;
-  const key = `${t.hand.join(',')}|${mine}|${!!t.awaiting}|${t.field?.cards.join(',') ?? ''}`;
-  if (key !== dfgHandKey) {
-    dfgHandKey = key;
-    // 手札が変わったら選び直し(渡した札を選んだままにしない)
-    dfgSel = dfgSel.filter((c) => t.hand.includes(c));
-    el.innerHTML = t.hand
-      .map((c) => dfgCard(c, live && !live.has(c) ? 'dead' : ''))
-      .join('');
-  }
-  // 選んでいる印だけは、作り直さずに付け替える
-  for (const node of el.children) {
-    const id = Number(node.dataset.act.split(':')[1]);
-    node.classList.toggle('sel', dfgSel.includes(id));
-  }
-}
-
-// 誰かが札を選んでいる間の説明。**選んでいない人にも出す** ──
-// カード交換は自分の手が勝手に減る場面なので、黙って止まっていると
-// 「固まった」ようにしか見えない。
-function dfgWaitNote(t, seat) {
-  const a = t.awaiting;
-  if (!a) return '';
-  const who = seatName(a.player);
-  if (a.type === 'exchange') {
-    if (a.player === seat) {
-      return `${seatName(a.to)} から強い札 ${a.count}枚 が届きました。返す ${a.count}枚 を選んでください`;
-    }
-    if (a.to === seat) return `あなたの強い札 ${a.count}枚 が ${who} へ渡りました`;
-    return `${who} が返す札を選んでいます`;
-  }
-  if (a.type === 'give') {
-    if (a.player === seat) return `${seatName(a.to)} へ渡す ${a.count}枚 を選んでください`;
-    if (a.to === seat) return `${who} から ${a.count}枚 届きます`;
-    return `${who} が渡す札を選んでいます`;
-  }
-  if (a.player === seat) return `捨てる ${a.count}枚 を選んでください`;
-  return `${who} が捨てる札を選んでいます`;
-}
-
-function renderDfgAct(t, seat, mine, waiting) {
-  const el = document.getElementById('dfg-act');
-  const note = document.getElementById('dfg-note');
-  if (waiting) {
-    const a = t.awaiting;
-    setHTML(note, `${dfgWaitNote(t, seat)}(${dfgSel.length}/${a.count})`);
-    setHTML(el, `<button class="primary" data-act="dfg-pick" ${dfgSel.length === a.count ? '' : 'disabled'}>きめる</button>`);
-    return;
-  }
-  if (!mine) {
-    setHTML(note, dfgWaitNote(t, seat));
-    setHTML(el, '');
-    return;
-  }
-  const check = dfgCheck(t);
-  setHTML(note, check.why);
-  setHTML(el,
-    `<button class="primary" data-act="dfg-play" ${check.ok ? '' : 'disabled'}>出す</button>`
-    + `<button data-act="dfg-pass" ${t.field ? '' : 'disabled'}>パス</button>`);
-}
-
-// 入れるルールを決める画面(ゲームマスターだけ)
-function setDfgRules(on) {
-  dfgRulesOpen = !!on;
-  const el = document.getElementById('dfg-rules');
-  if (!el) return;
-  el.classList.toggle('on', dfgRulesOpen);
-  if (dfgRulesOpen) renderDfgRules();
-  else setHTML(el, '');
-}
-
-function renderDfgRules() {
-  const el = document.getElementById('dfg-rules');
-  if (!el || !dfgRulesOpen) return;
-  const now = contest?.rules ?? defaultRules();
-  const rows = DFG_RULES.map((r) => `<button class="dfg-rule ${now[r.id] ? 'on' : ''}" data-act="dfg-rule:${r.id}">
-    <span class="box">${now[r.id] ? '✓' : ''}</span>
-    <span><b>${r.name}</b><small>${r.desc}</small></span>
-  </button>`).join('');
-  setHTML(el, `<h4>🃏 入れるルールを決める</h4>${rows}
-    <div class="row end"><button class="primary" data-act="dfg-rules-close">とじる</button></div>`);
-}
-
-// 卓が立った/畳まれたのに合わせて、円卓の席へ座らせる。
-// 席の並びは全員が同じ式で決めるので、各自が自分を座らせれば
-// 相手の画面にも同じ場所に座って見える(minigame/ground.js の tableSeats)。
-function syncTable(c) {
-  if (!walk || c?.kind !== 'daifugo') return;
-  const seat = mySeat();
-  const t = c.table;
-  const sit = c.phase === 'running' && !!t && seat != null && t.players.includes(seat);
-  if (sit === dfgSeated) return;
-  dfgSeated = sit;
-  if (!sit) {
-    walk.standUp();
-    setDfgRules(false);
-    setWalkExitLabel(false);
-    return;
-  }
-  walk.sitAtTable(t.players.indexOf(seat), t.players.length);
-  setTableExitLabel(true);
-  sfx.play('ui');
+  meetPanel.render();
+  dfg.render();
 }
 
 // エモート。上のバーのボタンで開いて、選ぶと1つ出して閉じる。
@@ -3110,7 +2385,7 @@ function newGame() {
     diceMode: settings.diceMode,
   });
   ui = freshUi();
-  lastTurnKey = null; // 新しい対戦なので、1手目の合図から出し直す
+  boardFx.resetTurn(); // 新しい対戦なので、1手目の合図から出し直す
   track('game-start', settings.mode);
   refresh();
   scheduleCpu();
@@ -3447,206 +2722,7 @@ function refresh() {
     }
   }
   renderHUD(state, ui);
-  maybeTurnFx();
-}
-
-// ---- 手番の合図 ----
-//
-// 「気づいたら自分の番だった」を無くすための演出。
-// 手番が移るたびに、誰の番かを画面の真ん中に大きく出す。
-
-// いま手を打つ人。初期配置は awaiting が順番を持っているのでそちらを見る。
-function onTheClock(s) {
-  if (!s || (s.phase !== 'main' && s.phase !== 'setup')) return null;
-  if (s.phase === 'setup') return s.awaiting?.players[0] ?? null;
-  return s.currentPlayer;
-}
-
-// 「同じ手番」を表す鍵。割り込み(捨て札・盗賊)では変わらないので連打しない。
-function turnKey(s) {
-  const pid = onTheClock(s);
-  if (pid == null) return null;
-  return s.phase === 'setup' ? `setup:${s.setup.index}` : `main:${s.turn}:${pid}`;
-}
-
-let lastTurnKey = null;
-
-function maybeTurnFx() {
-  // あそびかた画面などへ寄り道しているあいだは光らせない。
-  // 鍵は覚えたままにして、戻ってきただけで同じ手番を告げ直さないようにする。
-  if (screen !== 'game') {
-    document.body.classList.remove('myturn');
-    return;
-  }
-  const key = turnKey(state);
-  if (key == null) { // 決着後・対戦前
-    lastTurnKey = null;
-    document.body.classList.remove('myturn');
-    return;
-  }
-  const pid = onTheClock(state);
-  document.body.classList.toggle('myturn', pid === HUMAN);
-  if (key === lastTurnKey) return;
-  lastTurnKey = key;
-  // デモ再生中は出さない(台本の字幕が進行を説明しているので、被ると読みにくい)
-  if (demoRunning) return;
-  showTurnFx(pid);
-}
-
-function showTurnFx(pid) {
-  const p = state.players[pid];
-  if (!p) return;
-  const fxEl = document.getElementById('fx');
-  fxEl.querySelector('.turnfx')?.remove(); // 早送り気味に進んだときは前の合図を捨てる
-  const mine = pid === HUMAN;
-  const myTitle = currentTitle(progress);
-  const div = document.createElement('div');
-  div.className = `turnfx ${mine ? 'me' : ''}`;
-  div.style.setProperty('--pc', PLAYER_COLORS[pid]);
-  div.innerHTML = `
-    <span class="turnfx-band"></span>
-    <span class="turnfx-card">
-      <span class="chip">${avatarSvg(pid)}</span>
-      <span class="turnfx-text">
-        <b>${mine ? 'あなたの番' : `${p.name}の番`}</b>
-        <small>${
-          // 自分の手番では称号を出す。モバイルはプレイヤー行が畳まれていて
-          // 名前の横の称号が見えないので、毎手番ここで返す。
-          mine && myTitle ? `〈${myTitle}〉 ` : ''
-        }${state.phase === 'setup' ? '初期配置' : `${state.turn + 1}ターン目`}</small>
-      </span>
-    </span>`;
-  fxEl.appendChild(div);
-  const life = mine ? 2000 : 1100;
-  setTimeout(() => div.classList.add('out'), life);
-  setTimeout(() => div.remove(), life + 420);
-}
-
-// 資源獲得のフローティング表示(ロール後)
-function showGainFx(before) {
-  const fxEl = document.getElementById('fx');
-  const topBase = isMobile() ? Math.round(window.innerHeight * 0.24) : 34;
-  let row = 0;
-  for (const p of state.players) {
-    const gains = RESOURCES.filter((r) => p.resources[r] > before[p.id][r]).map(
-      (r) => `${RES_ICON[r]}+${p.resources[r] - before[p.id][r]}`,
-    );
-    if (!gains.length) continue;
-    const div = document.createElement('div');
-    div.className = 'gain';
-    div.textContent = `${p.name} ${gains.join(' ')}`;
-    div.style.left = 'calc(50% - 80px)';
-    div.style.top = `${topBase + row * 34}px`;
-    fxEl.appendChild(div);
-    setTimeout(() => div.remove(), 1700);
-    row++;
-  }
-}
-
-// 2D表示時のダイスロール演出(3Dは物理ダイスがあるのでDOM版は2D専用)
-const PIP_FX = {
-  1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8],
-};
-const EV_FX = { ship: '⛵', trade: '🧵', politics: '🪙', science: '📜' };
-
-function showDiceRollFx(dice, eventDie) {
-  const fxEl = document.getElementById('fx');
-  fxEl.querySelector('.rollfx')?.remove(); // 連続ロールは前の演出を破棄
-  const wrap = document.createElement('div');
-  wrap.className = 'rollfx';
-  const pips = (n) =>
-    Array.from({ length: 9 }, (_, i) => `<i class="${PIP_FX[n].includes(i) ? 'on' : ''}"></i>`).join('');
-  const cak = state.mode === 'cak';
-  wrap.innerHTML = `
-    <span class="rdie ${cak ? 'rdie-red' : ''}">${pips(dice[0])}</span>
-    <span class="rdie ${cak ? 'rdie-yellow' : ''}">${pips(dice[1])}</span>
-    ${eventDie ? `<span class="rdie rdie-ev">${EV_FX[eventDie]}</span>` : ''}`;
-  fxEl.appendChild(wrap);
-
-  // 転がっている間はランダムな目をパラパラ切り替え、着地で本当の目を見せる
-  const dies = wrap.querySelectorAll('.rdie:not(.rdie-ev)');
-  const evEl = wrap.querySelector('.rdie-ev');
-  const shuffle = setInterval(() => {
-    for (const d of dies) d.innerHTML = pips(1 + Math.floor(Math.random() * 6));
-    if (evEl) evEl.textContent = Object.values(EV_FX)[Math.floor(Math.random() * 4)];
-  }, 90);
-  setTimeout(() => {
-    clearInterval(shuffle);
-    dies[0].innerHTML = pips(dice[0]);
-    dies[1].innerHTML = pips(dice[1]);
-    if (evEl) evEl.textContent = EV_FX[eventDie];
-    wrap.classList.add('land');
-  }, 620);
-  setTimeout(() => wrap.classList.add('out'), 1750);
-  setTimeout(() => wrap.remove(), 2100);
-}
-
-// ロール後の演出: 3Dは物理ダイス、2DはDOMダイス
-function rollFx() {
-  if (!state.dice) return;
-  if (viewMode === '3d' && renderer3d) {
-    renderer3d.rollDice(state.dice, state.mode === 'cak' ? state.eventDie : null);
-  } else {
-    showDiceRollFx(state.dice, state.mode === 'cak' ? state.eventDie : null);
-  }
-}
-
-const tradeItems = (obj) =>
-  Object.entries(obj)
-    .map(([r, n]) => `${RES_ICON[r] ?? COM_ICON[r]}×${n}`)
-    .join(' ');
-
-function tradeBanner(cls, html, life = 2100) {
-  const fxEl = document.getElementById('fx');
-  const div = document.createElement('div');
-  div.className = cls;
-  div.innerHTML = html;
-  fxEl.appendChild(div);
-  setTimeout(() => div.classList.add('out'), life);
-  setTimeout(() => div.remove(), life + 500);
-}
-
-// 交易成立の目立つバナー(誰が何を渡し何を得たか)
-function showTradeFx(aName, bName, give, receive) {
-  tradeBanner('tradefx', `
-    <div class="tf-title">🤝 交易成立!</div>
-    <div class="tf-line"><b>${aName}</b><span class="tf-items">${tradeItems(give)}</span><span class="tf-arrow">➜</span><b>${bName}</b></div>
-    <div class="tf-line"><b>${aName}</b><span class="tf-arrow">⬅</span><span class="tf-items">${tradeItems(receive)}</span><b>${bName}</b></div>`);
-}
-
-// 不成立のバナー。提案しっぱなしで結果が分からないままにしない。
-function showTradeDenyFx(line, give, receive) {
-  tradeBanner('tradefx deny', `
-    <div class="tf-title">🚫 交易は不成立</div>
-    <div class="tf-line">${line}</div>
-    <div class="tf-line"><span class="tf-items">${tradeItems(give)}</span><span class="tf-arrow">⇄</span><span class="tf-items">${tradeItems(receive)}</span></div>`);
-}
-
-// 一斉提案の決着でバナーを出す(人間・CPU どちらの取引でも、成立・不成立とも)。
-// 返事が全員ぶん揃った最後の RESPOND_TRADE か、複数応諾後の CHOOSE_TRADE が決着点。
-function maybeTradeFx(action, prevAwaiting) {
-  if (action.type === 'RESPOND_TRADE' && prevAwaiting?.type === 'tradeOffer') {
-    if (prevAwaiting.players.length > 1) return; // まだ返事待ちの人が残っている
-    const { from, give, receive, replies } = prevAwaiting.context;
-    const accepted = Object.entries({ ...replies, [action.player]: !!action.accept })
-      .filter(([, yes]) => yes)
-      .map(([id]) => Number(id));
-    if (accepted.length === 0) {
-      showTradeDenyFx('誰も応じませんでした', give, receive);
-    } else if (accepted.length === 1) {
-      showTradeFx(state.players[from].name, state.players[accepted[0]].name, give, receive);
-    }
-    // 2人以上応じたときは相手を選ぶダイアログが開くので、まだバナーは出さない
-    return;
-  }
-  if (action.type === 'CHOOSE_TRADE' && prevAwaiting?.type === 'tradeChoose') {
-    const { from, give, receive } = prevAwaiting.context;
-    if (action.partner == null) {
-      showTradeDenyFx(`<b>${state.players[from].name}</b>が取りやめました`, give, receive);
-    } else {
-      showTradeFx(state.players[from].name, state.players[action.partner].name, give, receive);
-    }
-  }
+  boardFx.maybeTurnFx();
 }
 
 function resizeCanvas() {
@@ -4102,33 +3178,15 @@ document.addEventListener('click', (e) => {
     case 'walkset-go':     // 選んだ島へ入る
       enterWalk();
       return;
-    case 'dfg-card': {          // 手札を選ぶ/選び直す
-      const id = Number(arg);
-      dfgSel = dfgSel.includes(id) ? dfgSel.filter((c) => c !== id) : [...dfgSel, id];
-      renderDaifugo();
-      return;
-    }
+    case 'dfg-card':
     case 'dfg-play':
-      meetSend('play', { cards: [...dfgSel] });
-      dfgSel = [];
-      sfx.play('ui');
-      return;
     case 'dfg-pass':
-      meetSend('pass');
-      dfgSel = [];
-      return;
     case 'dfg-pick':
-      meetSend('pick', { cards: [...dfgSel] });
-      dfgSel = [];
+    case 'dfg-rules':
+    case 'dfg-rules-close':
+    case 'dfg-rule':
+      dfg.onAct(act, arg);
       return;
-    case 'dfg-rules': setDfgRules(true); return;
-    case 'dfg-rules-close': setDfgRules(false); return;
-    case 'dfg-rule': {         // ホストだけが押せる(サーバーも弾く)
-      const now = { ...(contest?.rules ?? defaultRules()) };
-      now[arg] = !now[arg];
-      meetSend('rules', { rules: now });
-      return;
-    }
     case 'meet-cpu': meetSend('cpu', { n: Number(arg) }); return;
     case 'meet-enter': meetSend('enter'); return;
     case 'meet-leave': meetSend('leave'); return;
@@ -4913,8 +3971,8 @@ window.hexDebug = {
   postAt: () => (walk?.postAt ? { ...walk.postAt, radius: POST_RADIUS } : null),
   raidRecord: () => progress.raid ?? null,
   // 大富豪(E2E 用)。卓の中身と、選ぶ/打つの入口
-  getTable: () => dfgTable(),
-  dfgSelect: (cards) => { dfgSel = [...cards]; renderDaifugo(); return dfgSel; },
+  getTable: () => dfg.table(),
+  dfgSelect: (cards) => dfg.select(cards),
   dfgSeated: () => !!walk?.isSeated,
   // 向きを直接決める(E2E 用)。スティックを倒して向き直らせると、
   // 木や岩に阻まれて狙ったほうを向けないことがある ── 見た目の確認で

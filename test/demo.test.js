@@ -125,7 +125,8 @@ test('デモ: 島の章の操作が、実在のボタンを指している', () 
   // `data-act="bag-shelf:${x.id}"` と組み立てるものがあるので、
   // 生成側の接頭辞も集める(接頭辞までしか見られないのは承知のうえ ──
   // 綴り間違いはほぼ接頭辞で起きる)
-  const srcs = ['index.html', 'src/render/records.js', 'src/render/hud-render.js', 'src/main.js']
+  const srcs = ['index.html', 'src/render/records.js', 'src/render/hud-render.js', 'src/main.js',
+    'src/ui/meet-panel.js', 'src/ui/daifugo-panel.js']
     .map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n');
   const acts = new Set(
     [...srcs.matchAll(/data-act="([^"$]+)"/g)].map((m) => m[1]),
@@ -135,7 +136,7 @@ test('デモ: 島の章の操作が、実在のボタンを指している', () 
   );
   const known = (act) => acts.has(act) || prefixes.has(act.split(':')[0]);
   const KINDS = ['click', 'walk', 'wait', 'fish', 'meet', 'stick', 'bow', 'cards', 'auto'];
-  // main.js の islandSpot が知っている行き先と揃える
+  // demo/island-auto.js の islandSpot が知っている行き先と揃える
   const WALKS = ['fish', 'shop', 'desk', 'notice', 'post'];
   let ops = 0;
   for (const ch of DEMO_CHAPTERS.filter((c) => c.island)) {
@@ -389,15 +390,17 @@ test('デモ: 集まりの短編は、エントリーしてそのまま遊び続
   }
 });
 
-// main.js の自動運転が、集まりの種類ぜんぶを知っていること。
+// demo/island-auto.js の自動運転が、集まりの種類ぜんぶを知っていること。
 //
 // **知らない種類は「何もしない」に落ちる**ので、足したときに気づけない
 // ── 受付まで歩いてエントリーして、あとは棒立ちの動画になる。
 // 増やすなら islandAutoLoop に1本足す。
 test('デモ: 自動運転が、集まりの種類ぜんぶを見ている', () => {
-  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const loop = main.slice(main.indexOf('async function islandAutoLoop'));
-  const body = loop.slice(0, loop.indexOf('\n}\n'));
+  const src = readFileSync(new URL('../src/demo/island-auto.js', import.meta.url), 'utf8');
+  const at = src.indexOf('  async function islandAutoLoop');
+  assert.ok(at >= 0, 'islandAutoLoop が見つからない');
+  const loop = src.slice(at);
+  const body = loop.slice(0, loop.indexOf('\n  }\n'));
   for (const m of Object.values(MEETS)) {
     assert.match(body, new RegExp(`'${m.id}'`),
       `自動運転が「${m.name}」(${m.id})を知らない ── エントリーして棒立ちになる`);
