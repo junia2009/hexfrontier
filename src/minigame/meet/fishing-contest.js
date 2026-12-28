@@ -1,3 +1,4 @@
+// @ts-check
 // 釣り大会(漁師たちの島の集まり)。トランスポート非依存。
 //
 // 受付でエントリーして、制限時間のあいだに釣った魚の「合計の長さ」を競う。
@@ -9,6 +10,8 @@
 //   - 1匹の長さに上限(いちばん大きい魚より大きい値は切る)
 //   - 釣り上げの最短間隔(投げて待って上げるより速くは入らない)
 // これで、バグや連打で桁違いの数字が並ぶことは防げる。
+
+/** @import { MeetOpts, MeetReply } from '../../island.d.ts' */
 
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { placeOf } from '../contest.js';
@@ -23,6 +26,7 @@ export const MAX_CM = 700;
 export const MIN_GAP_MS = 3000;
 
 export class FishingContest extends MeetCore {
+  /** @param {MeetOpts} [opts] */
   constructor(opts = {}) {
     super({ ms: CONTEST_MS, ...opts });
     this.kind = 'fishing';
@@ -33,6 +37,12 @@ export class FishingContest extends MeetCore {
   // ---- 釣果の申告 ----
 
   // cm は釣った魚の長さ。ガラクタ(長ぐつ・海そう)は 0 で送ってもらう。
+  /**
+   * @param {number} seat
+   * @param {unknown} cm
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   land(seat, cm, now = Date.now()) {
     if (this.phase !== 'running') return { error: '大会中ではありません' };
     const s = this.scores.get(seat);
@@ -58,6 +68,7 @@ export class FishingContest extends MeetCore {
   // 桟橋に着いた CPU が、腕前ぶんの間合いで魚を上げる。
   // **申告の口(land)をそのまま通す** ── 上限も間隔の下限も人と同じ物差しで
   // 掛かるので、CPU だけ桁違いの数字を積むことがない。
+  /** @param {number} now */
   _cpuPlay(now) {
     if (this.phase !== 'running') return;
     for (const seat of this.cpus) {
@@ -67,6 +78,13 @@ export class FishingContest extends MeetCore {
   }
 
   // 席から来る操作。room-do は中身を知らずにここへ渡す。
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(seat, what, msg, now = Date.now()) {
     if (what === 'land') return this.land(seat, msg?.cm, now);
     return super.command(seat, what, msg, now);
@@ -81,6 +99,7 @@ export class FishingContest extends MeetCore {
     return placeOf(sorted);
   }
 
+  /** @param {any} o */
   static fromJSON(o) {
     return new FishingContest({ ms: o?.ms ?? CONTEST_MS })._load(o);
   }

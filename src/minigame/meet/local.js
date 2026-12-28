@@ -1,3 +1,4 @@
+// @ts-check
 // ひとりで島を歩くときの集まり。
 //
 // オンラインの部屋では、集まりの進行はサーバー(room-do.js)が回している。
@@ -14,6 +15,10 @@
 // **自分はいつも席0。** ひとりなので取り合いにならないし、席0にしておけば
 // オンラインと同じ道(seatName / 順位表 / 円卓の席決め)がそのまま通る。
 
+/** @import { MeetReply, RosterRow } from '../../island.d.ts' */
+/** @import { ContestView, GameState, Meet } from '../../types.d.ts' */
+/** @import { MeetCore } from './meet-core.js' */
+
 import { FishingContest } from './fishing-contest.js';
 import { DragonHunt } from './dragon-hunt.js';
 import { RaidContest } from './raid-contest.js';
@@ -22,6 +27,7 @@ import { LogRollContest } from './logroll-contest.js';
 import { meetFor } from '../meets.js';
 import { meetHome } from '../ground.js';
 
+/** @type {Record<string, new () => MeetCore & Partial<Meet>>} */
 const ENGINES = {
   fishing: FishingContest, dragonhunt: DragonHunt, raid: RaidContest, daifugo: DaifugoTable,
   logroll: LogRollContest,
@@ -38,6 +44,10 @@ let seq = 0;
 export class LocalMeet {
   // state は歩いている島そのもの(main.js の makeWalkIsland が作ったもの)。
   // **サーバーと同じ島**でないと、CPU が別の地面を歩くことになる。
+  /**
+   * @param {GameState} state
+   * @param {{ name?: string, look?: number }} [opts]
+   */
   constructor(state, { name = 'あなた', look = 1 } = {}) {
     this.state = state;
     // この卓の目印。**通算の記録が「同じ回」を二重に数えないための鍵**に使う
@@ -65,6 +75,10 @@ export class LocalMeet {
   get ok() { return !!this.contest; }
 
   // 自分の位置。竜に追われるので、歩いた先を毎 tick 渡す
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   setMyPos(x, z) {
     this.myPos = [SOLO_SEAT, x, z, 0, 0, 0, 0];
   }
@@ -81,22 +95,34 @@ export class LocalMeet {
   }
 
   // 席から来た操作。オンラインの net.contest(...) と同じ形で受ける
+  /**
+   * @param {string} what
+   * @param {any} [msg]
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(what, msg = {}, now = Date.now()) {
     if (!this.contest) return { error: 'この島に受付はありません' };
     return this.contest.command(SOLO_SEAT, what, msg, now);
   }
 
   // 配る中身。オンラインで届く { t:'contest', contest } の中身と同じもの
+  /**
+   * @param {number} [now]
+   * @returns {ContestView | null}
+   */
   view(now = Date.now()) {
     return this.contest ? this.contest.viewFor(SOLO_SEAT, now) : null;
   }
 
   // CPU の体。散策部屋から届く walkers と同じ並び
+  /** @returns {number[][]} */
   walkers() {
     return this.contest?.cpuPositions?.() ?? [];
   }
 
   // 名簿。自分と CPU。walk-mode の setWalkerNames がそのまま読める形
+  /** @returns {RosterRow[]} */
   roster() {
     return [this.me, ...(this.contest?.cpuRoster?.() ?? [])];
   }

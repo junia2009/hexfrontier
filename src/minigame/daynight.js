@@ -1,3 +1,4 @@
+// @ts-check
 // 島の時刻。昼 → 夕暮れ → 星夜 → 朝 をゆっくり巡る。
 //
 // 空の絵そのものは render3d/board3d.js が描くが、**「いま夜か」は遊びの判定に
@@ -28,6 +29,7 @@ export function skyPhase(now = Date.now()) {
 
 // 夜の濃さ。両端で変化が 0 になる補間(smoothstep)── board3d の skyAt と
 // 同じ式にしてある。夕暮れから夜へ、段差なく濃くなる。
+/** @param {unknown} phase */
 export function nightAt(phase) {
   const p = Math.max(0, Math.min(1, typeof phase === 'number' && Number.isFinite(phase) ? phase : 0));
   let a = NIGHT_KEYS[0];
@@ -48,6 +50,7 @@ export function nightAt(phase) {
 // まだ夕焼けが残っている空で夜の魚が出る。0.5 は月明かりだけになる手前。
 export const NIGHT_MIN = 0.5;
 
+/** @param {unknown} night */
 export function isNight(night) {
   return (typeof night === 'number' ? night : 0) >= NIGHT_MIN;
 }
@@ -74,6 +77,7 @@ export const SKY_TIMES = [
 export const SKY_TIME_BY_ID = Object.fromEntries(SKY_TIMES.map((t) => [t.id, t]));
 
 // 知らない id は「島の時」に倒す(保存に壊れた値が入っていても止まらない)
+/** @param {string | null | undefined} id */
 export function skyTimeOf(id) {
-  return SKY_TIME_BY_ID[id] ?? SKY_TIMES[0];
+  return SKY_TIME_BY_ID[id ?? ''] ?? SKY_TIMES[0];
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // 島ごとの「集まり」(散策部屋のミニゲーム)の一覧。
 //
 // 散策部屋は島の種類(settings.mode = 対戦のルールと同じ5つ)を選んで作る。
@@ -17,6 +18,10 @@
 // を1セットで用意する。**hint はあくまで一行の呼び込み**で、操作の説明は
 // meet-guide.js に書く(test/meet-guide.test.js が書き忘れで落ちる)。
 
+/**
+ * @typedef {{ id: string, name: string, sign: [string, string], title: string, hint: string }} MeetDef
+ * @type {Record<string, MeetDef>}
+ */
 export const MEETS = {
   base: {
     id: 'daifugo',
@@ -58,10 +63,12 @@ export const MEETS = {
 };
 
 // その島に受付があるか。無ければ中心には何も立たない。
+/** @param {string | null | undefined} mode */
 export function meetFor(mode) {
-  return MEETS[mode] ?? null;
+  return MEETS[mode ?? ''] ?? null;
 }
 
+/** @param {string | null | undefined} mode */
 export function hasMeet(mode) {
-  return !!MEETS[mode];
+  return !!MEETS[mode ?? ''];
 }

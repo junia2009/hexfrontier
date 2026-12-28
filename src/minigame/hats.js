@@ -1,3 +1,4 @@
+// @ts-check
 // かぶりもの ── 店で買う「見た目だけ」の品。
 //
 // **数に上限が無い使い道**として置いてある。道具(shop.js の5品)は
@@ -83,6 +84,7 @@ export const HAT_IDS = HATS.map((h) => h.id);
 // 通信で受けた値を掃除する。**知らない id は「かぶっていない」に倒す** ──
 // 相手が新しい版で増えた帽子をかぶっていても、こちらは素頭で描けばよい
 // (落とすと、その人だけ描画ごと消える)。
+/** @param {unknown} id */
 export function cleanHat(id) {
   return typeof id === 'string' && HAT_BY_ID[id] ? id : null;
 }

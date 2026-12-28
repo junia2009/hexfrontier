@@ -1,3 +1,4 @@
+// @ts-check
 // 島の地図。**形と目印の座標だけ**を作る(描くのは render/minimap.js)。
 //
 // 文字で「右前・歩いて約5秒」と並べていたころは、読んでも頭の中で方角に
@@ -7,6 +8,9 @@
 // THREE は読まない。位置は ground.js のものを借りる(地図のために座標を
 // 建て直すと、地図と実物がずれる)。
 
+/** @import { XY } from '../island.d.ts' */
+/** @import { GameState } from '../types.d.ts' */
+
 import { LAYOUT } from '../rules/board.js';
 import { isLandHex } from '../rules/sea.js';
 import { fishingSpots, nestPoint, shopPoint, spawnPoint, watchPost } from './ground.js';
@@ -15,12 +19,20 @@ import { ARCHERY_MODES } from './archery.js';
 
 // 地図に出す目印。**動かないものだけ** ── 人と竜は出さない
 // (動くものを出すと「ドラゴンから逃げろ」で払った人が有利になる)。
+/** @param {GameState} state */
 export function islandMarks(state) {
   if (!state?.board) return [];
+  /** @type {{ id: string, icon: string, label: string, x: number, z: number }[]} */
   const out = [];
+  /**
+   * @param {string} id
+   * @param {string} icon
+   * @param {string} label
+   * @param {{ x: number, y?: number, z?: number } | null} p
+   */
   const add = (id, icon, label, p) => {
     if (!p) return;
-    out.push({ id, icon, label, x: p.x, z: p.z ?? p.y });
+    out.push({ id, icon, label, x: p.x, z: p.z ?? p.y ?? 0 });
   };
   const meet = meetFor(state.mode);
   if (meet) add('meet', '📋', meet.name, spawnPoint(state));
@@ -33,6 +45,7 @@ export function islandMarks(state) {
 
 // 陸のヘックスの輪郭(六角形の頂点6つ)。海のヘックスは描かない ──
 // 島の形がそのまま地図の形になる。
+/** @param {GameState} state */
 export function islandHexes(state) {
   if (!state?.board?.hexIds) return [];
   const out = [];
@@ -46,6 +59,7 @@ export function islandHexes(state) {
 }
 
 // 島全体が入る四角(盤の座標)
+/** @param {GameState} state */
 export function islandBounds(state) {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -71,6 +85,12 @@ export function islandBounds(state) {
 //
 // 縦横は同じ率(率を分けると島の形が歪んで、実物と見比べられなくなる)。
 // size: 地図の一辺(px)。pad: 円の内側に残す余白(px)。
+/**
+ * @param {{ minX: number, maxX: number, minY: number, maxY: number } | null} bounds
+ * @param {number} size
+ * @param {number} [pad]
+ * @param {XY[]} [points]
+ */
 export function mapTransform(bounds, size, pad = 6, points = []) {
   if (!bounds) return { scale: 1, ox: size / 2, oy: size / 2 };
   const cx = (bounds.minX + bounds.maxX) / 2;
@@ -94,12 +114,23 @@ export function mapTransform(bounds, size, pad = 6, points = []) {
 // ── 実際そう考えて映してみたら、余計に狂った。下の upAngle が 180° 回して
 // いるぶんで左右はすでに合っている。実機のカメラの右ベクトルと、7つの向き ×
 // 12の目印で突き合わせて確かめた(この式で 84/84 一致。映すと 24/84)。
+/**
+ * @param {{ scale: number, ox: number, oy: number }} t
+ * @param {number} x
+ * @param {number} z
+ */
 export function toMap(t, x, z) {
   return { x: x * t.scale + t.ox, y: z * t.scale + t.oy };
 }
 
 // 点を中心のまわりに回す(地図の座標。y は下向き)。
 // 角は canvas の回転と同じ向き ── 正で時計回りに見える。
+/**
+ * @param {XY} p
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} a
+ */
 export function rotAbout(p, cx, cy, a) {
   const dx = p.x - cx;
   const dy = p.y - cy;
@@ -117,6 +148,7 @@ export function rotAbout(p, cx, cy, a) {
 //
 // **中心のまわりに回すので、円に収めた地図は何も はみ出さない**
 // (中心からの距離が変わらない)。四角に収めていたら角が切れていた。
+/** @param {number | null | undefined} facing */
 export function upAngle(facing) {
   return (typeof facing === 'number' && Number.isFinite(facing) ? facing : 0) - Math.PI;
 }
@@ -126,6 +158,12 @@ export function upAngle(facing) {
 // facing を渡すと**向いているほうが上**になるように回す(渡さなければ
 // 盤の向きのまま)。回すのは点だけ ── 絵文字は立てたまま描きたいので、
 // canvas ごと回さない(回すと目印が逆さになる)。
+/**
+ * @param {GameState} state
+ * @param {number} size
+ * @param {number} [pad]
+ * @param {number | null} [facing]
+ */
 export function islandMapData(state, size, pad = 6, facing = null) {
   const bounds = islandBounds(state);
   const hexes = islandHexes(state);
@@ -136,10 +174,18 @@ export function islandMapData(state, size, pad = 6, facing = null) {
   const t = mapTransform(bounds, size, pad, points);
   const c = size / 2;
   const a = facing == null ? 0 : upAngle(facing);
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   const put = (x, z) => (facing == null ? toMap(t, x, z) : rotAbout(toMap(t, x, z), c, c, a));
   return {
     t,
     spin: a,
+    /**
+     * @param {number} x
+     * @param {number} z
+     */
     at: (x, z) => put(x, z),   // 自分の場所も同じ変換を通す
     hexes: hexes.map((poly) => poly.map((p) => put(p.x, p.y))),
     // **地図の座標だけを返す。** 盤の座標(x, z)を混ぜて返していたら、

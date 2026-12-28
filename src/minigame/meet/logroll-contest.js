@@ -1,3 +1,4 @@
+// @ts-check
 // 丸太乗り(航海者たちの島の集まり)。トランスポート非依存。
 //
 // 沖に浮かぶ回る丸太の上で生き残る。**順位は生き残った時間**で、最後の
@@ -14,6 +15,9 @@
 // 丸太そのものは**種から作る**(logroll.js の makeCourse)ので配らない。
 // 配るのは種と、島のどこに浮かべたか(anchor)だけ。
 
+/** @import { Anchor, MeetOpts, MeetReply } from '../../island.d.ts' */
+/** @import { GameState } from '../../types.d.ts' */
+
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { makeRng, rngNext } from '../../rng.js';
 import { makeGround } from '../ground.js';
@@ -23,6 +27,10 @@ export { RESULT_MS, MIN_PLAYERS, ROLL_MS, GRACE_MS };
 
 // その回の丸太を決める種。部屋の種と「何回目か」から作るので、
 // 同じ部屋で2回目を開いても同じ並びにならない。
+/**
+ * @param {number} base
+ * @param {number} round
+ */
 export function courseSeed(base, round) {
   let s = makeRng(base);
   for (let i = 0; i < round; i++) [s] = rngNext(s);
@@ -30,25 +38,30 @@ export function courseSeed(base, round) {
 }
 
 export class LogRollContest extends MeetCore {
+  /** @param {MeetOpts} [opts] */
   constructor(opts = {}) {
     super({ ms: ROLL_MS, ...opts });
     this.kind = 'logroll';
     this.base = 1;        // 部屋の種
     this.seed = 0;        // その回の丸太の種。始まるまでは 0
+    /** @type {Anchor | null} */
     this.anchor = null;   // 丸太を浮かべた場所 { x, z, angle }
     this.shore = { x: 0, z: 0 };  // 落ちた人が戻る岸
     this.endedAt = 0;     // 回が終わった時刻(生き残りの記録をここで止める)
     this.startedAt = 0;
   }
 
+  /** @param {number} now */
   _score(now) { return { outAt: 0, startedAt: now }; }
 
+  /** @param {unknown} seed */
   setSeed(seed) {
     this.base = makeRng(Number(seed) || 1);
   }
 
   // 島の形。**丸太を浮かべる場所はここで決める** ── 盤ごとに海の空きかたが
   // 違うので、島を渡されて初めて決まる(器が持つ setIsland に相乗りする)。
+  /** @param {GameState | null} state */
   setIsland(state) {
     super.setIsland(state);
     if (!state) { this.anchor = null; return; }
@@ -58,10 +71,15 @@ export class LogRollContest extends MeetCore {
   }
 
   // 落ちた人が戻る岸。room-do が島の中心から渡す
+  /**
+   * @param {unknown} x
+   * @param {unknown} z
+   */
   setHome(x, z) {
     this.shore = { x: Number(x) || 0, z: Number(z) || 0 };
   }
 
+  /** @param {number} now */
   _onStart(now) {
     this.seed = courseSeed(this.base, this.round);
     this.startedAt = now;
@@ -69,6 +87,7 @@ export class LogRollContest extends MeetCore {
     this._syncCourse();
   }
 
+  /** @param {number} now */
   _onEnd(now) { this.endedAt = now; }
 
   // CPU が乗る丸太を渡し直す(人数が変わっても同じ丸太の上に立たせる)
@@ -83,6 +102,11 @@ export class LogRollContest extends MeetCore {
   // ---- 落ちた ----
 
   // 落ちたのは各自の端末が知っている。**時刻はここで打つ。**
+  /**
+   * @param {number} seat
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   fell(seat, now = Date.now()) {
     if (this.phase !== 'running') return { ok: true, quiet: true };
     const s = this.scores.get(seat);
@@ -92,6 +116,13 @@ export class LogRollContest extends MeetCore {
     return { ok: true };
   }
 
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(seat, what, msg, now = Date.now()) {
     if (what === 'fell') return this.fell(seat, now);
     return super.command(seat, what, msg, now);
@@ -103,17 +134,20 @@ export class LogRollContest extends MeetCore {
   }
 
   // ひとり以下になったら時間を待たずに終わり(竜と同じ)
+  /** @param {number} now */
   _step(now) {
     return this.aliveSeats().length <= 1;
   }
 
   // ---- CPU ----
 
+  /** @param {number} now */
   _cpuCtx(now) {
     return { elapsed: now - this.startedAt, running: this.phase === 'running' };
   }
 
   // 落ちた CPU を拾って、人と同じ口(fell)へ流す
+  /** @param {number} now */
   _cpuPlay(now) {
     if (this.phase !== 'running') return;
     for (const seat of this.cpus) {
@@ -124,6 +158,10 @@ export class LogRollContest extends MeetCore {
   // ---- 配る ----
 
   // 生き残った時間。まだ乗っているなら「いまの時点まで」。
+  /**
+   * @param {number} seat
+   * @param {number} now
+   */
   aliveMs(seat, now) {
     const s = this.scores.get(seat);
     if (!s) return 0;
@@ -165,6 +203,7 @@ export class LogRollContest extends MeetCore {
     };
   }
 
+  /** @param {any} o */
   static fromJSON(o) {
     const c = new LogRollContest({ ms: o?.ms ?? ROLL_MS })._load(o);
     c.base = makeRng(Number(o?.base) || 1);
@@ -180,6 +219,7 @@ export class LogRollContest extends MeetCore {
 // 生き残りの順位。**逃げ切った人どうしは同率**、落ちた人は時間の長い順。
 // 竜(contest.js の huntAhead)と同じ考えかただが、あちらは「捕まった」で
 // こちらは「落ちた」なので、名前だけ変えて同じ数えかたを通す。
+/** @param {{ seat: number, ms: number, alive: boolean }[]} rows */
 function placeByAlive(rows) {
   const out = [];
   let place = 0;

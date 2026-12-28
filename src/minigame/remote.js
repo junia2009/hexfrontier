@@ -1,3 +1,4 @@
+// @ts-check
 // 他の人の位置を、届いた飛び飛びの値から滑らかに復元する。
 //
 // THREE を使わない計算だけ(node --test で検証できるように)。
@@ -12,6 +13,8 @@
 //   「次の値」がすでに手元にあるので、2点のあいだを滑らかに繋げる。
 //   遅れるぶん相手の姿は少し過去だが、カクつくより気にならない。
 
+/** @import { RosterRow } from '../island.d.ts' */
+
 import { ST } from './remote-st.js';
 
 export { ST };
@@ -24,9 +27,19 @@ export const GONE_MS = 5000;
 // 補間に使う履歴。少なすぎると途切れ、多すぎても使わない
 const KEEP = 8;
 
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} k
+ */
 const lerp = (a, b, k) => a + (b - a) * k;
 
 // 角度は -π..π を回り込むので、近いほうへ回して混ぜる
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} k
+ */
 export function lerpAngle(a, b, k) {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
@@ -36,6 +49,7 @@ export function lerpAngle(a, b, k) {
 
 export class RemoteWalkers {
   // delay: 遅らせる量(ms)。ネットが不安定なら伸ばす
+  /** @param {{ delay?: number, gone?: number }} [opts] */
   constructor({ delay = DELAY_MS, gone = GONE_MS } = {}) {
     this.delay = delay;
     this.goneMs = gone;
@@ -45,6 +59,7 @@ export class RemoteWalkers {
 
   // 名簿(名前とすがた)。位置と違って変わらない値なので、
   // 位置とは別に、届いたときだけ持つ(毎回送るには重い)
+  /** @param {(RosterRow | null)[] | null | undefined} seats */
   setNames(seats) {
     this.names = new Map();
     this.looks = new Map();
@@ -66,6 +81,10 @@ export class RemoteWalkers {
 
   // サーバーから届いたひとかたまり。
   // people は [[seat, x, z, y, facing, st, emote], ...](emote は無ければ 0)
+  /**
+   * @param {number[][] | null | undefined} people
+   * @param {number} [now]
+   */
   push(people, now = Date.now()) {
     for (const row of people ?? []) {
       if (!Array.isArray(row) || row.length < 6) continue;
@@ -91,6 +110,7 @@ export class RemoteWalkers {
   }
 
   // 自分の席は描かない(サーバーは全員ぶんを1通で配るので、ここで外す)
+  /** @param {number} seat */
   forget(seat) {
     this.seats.delete(seat);
   }

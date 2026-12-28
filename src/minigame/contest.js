@@ -1,3 +1,4 @@
+// @ts-check
 // 釣り大会の順位づけと、結果の読み取り。
 //
 // 進行そのものはサーバー(src/minigame/meet/fishing-contest.js)が持っていて、順位も
@@ -8,12 +9,20 @@
 // DOM も 3D も使わないので node --test でそのまま押さえられる。実績と称号が
 // 付く判定なので、いちばん間違えたくないところ。
 
+/** @import { XZ } from '../island.d.ts' */
+/** @import { ContestView } from '../types.d.ts' */
+
 // 同着は同じ順位にする(競技順位: 1, 1, 3)。
 //
 // 並べ替えの決着(合計 → 大物 → 席番号)と、順位そのものは別もの。
 // 席番号は「表に並べる順」を決めるためだけのもので、これで順位まで
 // 割ってしまうと、まったく同じ釣果でも席が若いほうだけが優勝になる。
 // ahead(r, o) は「o は r より上か」。決着が付かない者どうしが同率になる。
+/**
+ * @template T
+ * @param {T[]} rows
+ * @param {(a: T, b: T) => boolean} ahead
+ */
 export function placeBy(rows, ahead) {
   return rows.map((r) => ({ ...r, place: 1 + rows.filter((o) => ahead(r, o)).length }));
 }
@@ -24,6 +33,10 @@ export function placeBy(rows, ahead) {
 // 同じ側どうしなら、長く生き残ったほうが上 ── 秒でまるめて同着は同率にする。
 //
 // **丸太乗りも同じ形**(残っているか → 残った時間)なので、この式を共有する。
+/**
+ * @param {any} r
+ * @param {any} o
+ */
 export const huntAhead = (r, o) => (o.alive && !r.alive)
   || (!!o.alive === !!r.alive && Math.round(o.ms / 1000) > Math.round(r.ms / 1000));
 
@@ -39,6 +52,13 @@ const SURVIVAL = new Set(['dragonhunt', 'logroll']);
 // **CPU(meet/cpu.js)とあそびかたデモの自動運転が、同じここを通る。**
 // 逃げ方を2か所に書くと、デモだけ下手に逃げて「説明しているとおりに
 // やっているのに、いちばん先に捕まる動画」になる(実際そうなっていた)。
+/**
+ * @param {number} x
+ * @param {number} z
+ * @param {XZ} dragon
+ * @param {number} [side]
+ * @param {number} [skill]
+ */
 export function fleeFace(x, z, dragon, side = 1, skill = 0.8) {
   return Math.atan2(x - dragon.x, z - dragon.z) + side * skill * 0.6;
 }
@@ -66,6 +86,13 @@ const FLEE_MIN = 0.8;          // これだけも歩けない向きは候補に�
 // 島のいちばん広いほうへ走るだけになって、竜に向かって走ることがある。
 const FLEE_ENOUGH = 2.2;
 const FLEE_OPEN = 2;
+/**
+ * @param {number} x
+ * @param {number} z
+ * @param {XZ | null} dragon
+ * @param {(x: number, z: number) => boolean} ok
+ * @param {{ side?: number, skill?: number }} [opts]
+ */
 export function fleePick(x, z, dragon, ok, { side = 1, skill = 0.8 } = {}) {
   const want = dragon ? fleeFace(x, z, dragon, side, skill) : null;
   let best = null;
@@ -94,6 +121,7 @@ export function fleePick(x, z, dragon, ok, { side = 1, skill = 0.8 } = {}) {
 }
 
 // 釣り大会の順位。合計 → いちばん大きい1匹、で決着が付かなければ同率。
+/** @param {any[]} rank */
 export function placeOf(rank) {
   return placeBy(rank, (r, o) => o.cm > r.cm || (o.cm === r.cm && o.best > r.best));
 }
@@ -101,6 +129,10 @@ export function placeOf(rank) {
 // 蛮族を射る大会の順位。撃退した点 → 凌いだ波。
 // 全員が同じ波を迎え撃つ(種はサーバーが配る)ので、点がそのまま腕前になる。
 // 同点なら「先の波まで凌いだ」ほうが上 ── 浜を破られずに長く立っていた側。
+/**
+ * @param {any} r
+ * @param {any} o
+ */
 export const raidAhead = (r, o) => o.score > r.score
   || (o.score === r.score && o.wave > r.wave);
 
@@ -110,13 +142,17 @@ export const raidAhead = (r, o) => o.score > r.score
 //   won     … 優勝したか(同率優勝も優勝)
 //   score   … 自分の記録(釣りは合計 cm、竜は生き残った秒)
 //   place   … 自分の順位(出ていなければ 0)
+/**
+ * @param {ContestView | null} view
+ * @param {number | null} seat
+ */
 export function contestOutcome(view, seat) {
   const rank = view?.rank ?? [];
   // 大富豪だけは順位を数え直さない。**順位は「札を出し切った順」**で、
   // 配られた行の中身(残り枚数)からは作れない ── サーバーが上がった順に
   // 並べて place を入れてくれているので、それをそのまま使う。
   if (view?.kind === 'daifugo') {
-    const me = rank.find((r) => r.seat === seat);
+    const me = rank.find((/** @type {any} */ r) => r.seat === seat);
     if (!me) return { entered: false, won: false, score: 0, place: 0 };
     // ひとりしか残らなかった回は優勝にしない(ほかの遊びと同じ)
     if (rank.length < 2) return { entered: true, won: false, score: 0, place: me.place };
@@ -138,7 +174,7 @@ export function contestOutcome(view, seat) {
       ? placeBy(rank, raidAhead)
       : placeOf(rank);
   // 席が無い(まだ入っていない)なら find は空振りする。null を別に見なくてよい
-  const me = rows.find((r) => r.seat === seat);
+  const me = rows.find((/** @type {any} */ r) => r.seat === seat);
   if (!me) return { entered: false, won: false, score: 0, place: 0 };
   // ひとりしか残らなかった回は優勝にしない ── 相手が抜けた瞬間に称号が
   // 付くと、勝った気がまるでしない。

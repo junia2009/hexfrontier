@@ -1,3 +1,4 @@
+// @ts-check
 // 大富豪の卓(基本の島の集まり)。トランスポート非依存。
 //
 // 円卓を囲んで1回ぶん遊ぶ。受付と時間の器は src/minigame/meet/meet-core.js、
@@ -10,6 +11,9 @@
 // ほかの集まりと違って、終わりは時間ではなく**決着**で決まる。器は時間で
 // 動くので、_step が「決着したら true」を返して早じまいさせている。
 // 制限時間のほうは、卓に着いたまま誰も戻ってこない部屋を畳むための保険。
+
+/** @import { DfgPlay, DfgAction, DfgState, DfgTitles, MeetOpts, MeetReply, RankRow } from '../../island.d.ts' */
+/** @import { ContestView } from '../../types.d.ts' */
 
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { makeRng, rngNext } from '../../rng.js';
@@ -27,6 +31,10 @@ export const TABLE_MS = 30 * 60 * 1000;
 export const AUTO_MS = 45000;
 
 // その回の配りを決める種。部屋の種と「何回目か」から作る
+/**
+ * @param {number} base
+ * @param {number} round
+ */
 export function dealSeed(base, round) {
   let s = makeRng(base);
   for (let i = 0; i < round; i++) [s] = rngNext(s);
@@ -34,17 +42,23 @@ export function dealSeed(base, round) {
 }
 
 // 席から来る操作の名前 → 卓のアクション
+/** @type {Record<string, string>} */
 const PLAY_OPS = { play: 'PLAY', pass: 'PASS' };
+/** @type {Record<string, string>} */
 const PICK_OPS = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD' };
 
 export class DaifugoTable extends MeetCore {
+  /** @param {MeetOpts} [opts] */
   constructor(opts = {}) {
     super({ ms: TABLE_MS, ...opts });
     this.kind = 'daifugo';
     this.base = 1;          // 部屋の種
+    /** @type {(<T>(arr: T[]) => T[]) | null} */
     this.shuffle = null;    // 札の切りかた(サーバーが渡す。無ければ種から切る)
     this.rules = defaultRules();
+    /** @type {DfgState | null} */
     this.table = null;      // 進行中の卓(daifugo.js の状態)
+    /** @type {DfgTitles | null} */
     this.titles = null;     // 前の回の称号(カード交換と都落ちに使う)
     this.game = 0;          // 同じ顔ぶれで何回続けたか
     this.actedAt = 0;       // 最後に誰かが打った時刻(放置よけ)
@@ -55,25 +69,29 @@ export class DaifugoTable extends MeetCore {
   // 席の点は卓が持っている。器のほうには何も置かない
   _score() { return {}; }
 
+  /** @param {unknown} seed */
   setSeed(seed) {
     this.base = makeRng(Number(seed) || 1);
   }
 
   // 札の切りかたを差し替える。部屋の種は全員に配られているので、
   // オンラインで種から配ると相手の手札を計算できてしまう。
+  /** @param {(<T>(arr: T[]) => T[]) | null} fn */
   setShuffle(fn) {
     this.shuffle = fn;
   }
 
   // ---- 回のはじめと終わり ----
 
+  /** @param {number} now */
   _onStart(now) {
     const players = [...this.entries].sort((a, b) => a - b);
     // 前の回と同じ顔ぶれのときだけ、称号を持ち越す(カード交換と都落ち)。
     // 誰か入れ替わっていたら仕切り直し ── 居ない人の称号で交換は組めない。
-    const same = !!this.titles
-      && players.length === Object.keys(this.titles).length
-      && players.every((p) => this.titles[p] != null);
+    const { titles } = this;
+    const same = !!titles
+      && players.length === Object.keys(titles).length
+      && players.every((p) => titles[p] != null);
     this.game = same ? this.game + 1 : 1;
     this.table = createTable({
       seed: dealSeed(this.base, this.round),
@@ -93,6 +111,7 @@ export class DaifugoTable extends MeetCore {
   }
 
   // 決着したら時間を待たずに結果へ。放置されていたら代わりに打つ
+  /** @param {number} now */
   _step(now) {
     if (!this.table) return false;
     if (!this.table.result && now - this.actedAt >= AUTO_MS) this.autoPlay(now);
@@ -113,19 +132,24 @@ export class DaifugoTable extends MeetCore {
   // 場があれば必ずパスする ── 人の札を勝手に使わないための遠慮であって、
   // 相手としては弱すぎる(CPU が場を取れないので、人がひとりで出し続けて
   // 必ず勝つ。実際そうなっていた)。CPU は自分の意思で出す。
+  /** @param {number} now */
   _cpuPlay(now) {
     const t = this.table;
     if (!t || t.result || this.phase !== 'running') return;
     const who = t.awaiting ? t.awaiting.player : t.players[t.turn];
     if (!this.cpus.has(who)) return;
     if (!this._crowd().thinkDone(now, this.actedAt)) return;
-    this.cpuMove(who, now);
+    this.cpuMove(t, who, now);
   }
 
   // CPU の1手。**いちばん弱い出せる手を出す**(大富豪の基本の打ちかた)。
   // 出せる手が無ければパス。反則負けになる手は weakestPlay が後回しにする。
-  cpuMove(who, now) {
-    const t = this.table;
+  /**
+   * @param {DfgState} t
+   * @param {number} who
+   * @param {number} now
+   */
+  cpuMove(t, who, now) {
     this.actedAt = now;
     if (t.awaiting) {
       const type = PICK_OPS[t.awaiting.type];
@@ -146,6 +170,13 @@ export class DaifugoTable extends MeetCore {
 
   // ---- 席から来る操作 ----
 
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(seat, what, msg, now = Date.now()) {
     if (what === 'rules') return this.setRules(seat, msg?.rules);
     // 席を立つ。卓が立っている間は leave が効かないので、こちらで抜ける
@@ -156,6 +187,11 @@ export class DaifugoTable extends MeetCore {
   }
 
   // ルールを入れ替える。**ゲームマスター(ホスト)だけ**、卓が立つ前だけ。
+  /**
+   * @param {number} seat
+   * @param {any} rules
+   * @returns {MeetReply}
+   */
   setRules(seat, rules) {
     if (seat !== this.hostSeat) return { error: 'ルールを決めるのはホストです' };
     if (this.phase === 'running') return { error: '始まってからは変えられません' };
@@ -164,6 +200,13 @@ export class DaifugoTable extends MeetCore {
     return { ok: true };
   }
 
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} now
+   * @returns {MeetReply}
+   */
   act(seat, what, msg, now) {
     if (this.phase !== 'running' || !this.table) return { error: '卓が立っていません' };
     const action = this.toAction(seat, what, msg);
@@ -178,10 +221,16 @@ export class DaifugoTable extends MeetCore {
 
   // 'pick' は待ちの種類から決める。何を選ぶかは卓が知っているので、
   // クライアントに種類を送らせない(食い違うと通らないだけ)。
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @returns {DfgAction | null}
+   */
   toAction(seat, what, msg) {
     const cards = Array.isArray(msg?.cards) ? msg.cards : [];
     if (what === 'pick') {
-      const type = PICK_OPS[this.table.awaiting?.type];
+      const type = PICK_OPS[this.table?.awaiting?.type ?? ''];
       return type ? { type, player: seat, cards } : null;
     }
     const type = PLAY_OPS[what];
@@ -193,8 +242,10 @@ export class DaifugoTable extends MeetCore {
 
   // 考え込んでいる人の代わりに、いちばん弱い手を打つ。
   // 反則負けになる手だけは避ける(勝手に最下位にされたら理不尽なので)。
+  /** @param {number} now */
   autoPlay(now) {
     const t = this.table;
+    if (!t) return;
     const who = t.awaiting ? t.awaiting.player : t.players[t.turn];
     this.actedAt = now;
     if (t.awaiting) {
@@ -213,6 +264,7 @@ export class DaifugoTable extends MeetCore {
   }
 
   // 席を立った人。卓が立っていれば、その回からは抜けてもらう
+  /** @param {number} seat */
   dropSeat(seat) {
     const had = super.dropSeat(seat);
     if (this.table && !this.table.result) {
@@ -225,13 +277,15 @@ export class DaifugoTable extends MeetCore {
   // ---- 配る中身 ----
 
   // 順位。決着していれば上がった順、まだなら残り枚数の少ない順。
+  /** @returns {RankRow[]} */
   rankRows() {
     const t = this.table;
     if (!t) return [];
-    if (t.result) {
+    const { result } = t;
+    if (result) {
       const down = new Map(t.demoted.map((d) => [d.player, d.why]));
-      return t.result.order.map((seat, i) => ({
-        seat, place: i + 1, title: t.result.titles[seat], cards: 0, why: down.get(seat) ?? null,
+      return result.order.map((seat, i) => ({
+        seat, place: i + 1, title: result.titles[seat], cards: 0, why: down.get(seat) ?? null,
       }));
     }
     const rank = t.players
@@ -258,6 +312,11 @@ export class DaifugoTable extends MeetCore {
   }
 
   // 席ごとの中身。**手札はここでしか渡らない**(daifugo.js の viewFor)
+  /**
+   * @param {number} seat
+   * @param {number} [now]
+   * @returns {ContestView}
+   */
   viewFor(seat, now = Date.now()) {
     return { ...this.view(now), table: this.table ? tableViewFor(this.table, seat) : null };
   }
@@ -274,6 +333,7 @@ export class DaifugoTable extends MeetCore {
     };
   }
 
+  /** @param {any} o */
   static fromJSON(o) {
     const t = new DaifugoTable({ ms: o?.ms ?? TABLE_MS })._load(o);
     t.base = makeRng(Number(o?.base) || 1);
@@ -288,8 +348,13 @@ export class DaifugoTable extends MeetCore {
 
 // 保存から読み戻す称号。知らない値が入っていたら持ち越さない
 // (壊れた称号で交換を組むと、渡す相手が見つからないまま待ちになる)
+/**
+ * @param {any} src
+ * @returns {DfgTitles | null}
+ */
 function cleanTitles(src) {
   if (!src || typeof src !== 'object') return null;
+  /** @type {Record<string, any>} */
   const out = {};
   for (const [k, v] of Object.entries(src)) {
     if (!TITLES.includes(v)) return null;
@@ -299,11 +364,16 @@ function cleanTitles(src) {
 }
 
 // いちばん弱い手。反則負けになる手は最後に回す
+/**
+ * @param {DfgState} t
+ * @param {number} who
+ */
 export function weakestPlay(t, who) {
   const list = legalPlays(t, who);
   if (!list.length) return null;
+  /** @param {number[]} cs */
   const key = (cs) => {
-    const play = classify(cs, t.rules);
+    const play = /** @type {DfgPlay} */ (classify(cs, t.rules));   // 出せる手しか来ない
     const foul = t.hands[who].length === cs.length && forbiddenFinish(t, play, cs) ? 1 : 0;
     return [foul, cs.length, play.rank];
   };

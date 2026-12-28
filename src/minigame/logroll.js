@@ -1,3 +1,4 @@
+// @ts-check
 // 丸太乗り(航海者たちの島の集まり)。足場の計算だけ。
 //
 // THREE も DOM も知らない。見た目は logroll-fx.js、操作の受け口は walk-mode.js。
@@ -24,6 +25,8 @@
 // 世界の座標との行き来は toLocal / toWorld 1組だけを通す。
 //
 // 乱数はこの遊び専用の種。対戦の state.rng は絶対に回さない。
+
+/** @import { Anchor, Course, Ground, GroundAt, XZ } from '../island.d.ts' */
 
 import { s as sc } from './scale.js';
 import { makeRng, rngNext } from '../rng.js';
@@ -129,6 +132,7 @@ export const ROLL_MS = 90000;
 export const GRACE_MS = 3000;
 
 // 角を -π..π に畳む
+/** @param {number} a */
 function wrap(a) {
   let v = (a + Math.PI) % (Math.PI * 2);
   if (v < 0) v += Math.PI * 2;
@@ -140,17 +144,20 @@ function wrap(a) {
 // 丸太が回りはじめてからの秒数。**始まってすぐは回さない**(GRACE_MS)。
 // サーバー・クライアント・CPU が同じ式を通すこと ── 別々に数えると、
 // 画面の丸太と当たり判定の丸太がずれる。
+/** @param {number} elapsedMs */
 export function rollTime(elapsedMs) {
   return Math.max(0, elapsedMs - GRACE_MS) / 1000;
 }
 
 // t 秒の時点の角速度(大きさ)
+/** @param {number} t */
 export function spinAt(t) {
   return SPIN_FROM + (SPIN_TO - SPIN_FROM) * Math.min(1, Math.max(0, t) / SPIN_RAMP);
 }
 
 // t 秒までに回った角の合計(大きさ)。**速さが変わるので積分で持つ** ──
 // spin × t で済ませると、速さを変えた瞬間に丸太が飛ぶ。
+/** @param {number} t */
 export function turnAt(t) {
   const v = Math.max(0, t);
   const d = SPIN_TO - SPIN_FROM;
@@ -176,15 +183,25 @@ export function turnAt(t) {
 // 水平の速さに直すと SLIP × R × sin(a) になる。
 const SLIP = 0.86;   // ラジアン/秒。傾き 1 ラジアンあたり
 
+/** @param {number} a */
 export function slipRate(a) { return SLIP * Math.tan(a); }
 
 // 向き込みの角速度・回った角。course.dir が回る向き(種で左右が決まる)
+/**
+ * @param {Course} course
+ * @param {number} t
+ */
 export function spinOf(course, t) { return course.dir * spinAt(t); }
+/**
+ * @param {Course} course
+ * @param {number} t
+ */
 export function turnOf(course, t) { return course.dir * turnAt(t); }
 
 // ---- 丸太を作る ----
 
 // 流れる向き。種で決まるので、回によって左右が入れ替わる
+/** @param {number} seed */
 function seedSign(seed) {
   const [, v] = rngNext(makeRng((seed ^ 0x5f3759df) >>> 0));
   return v < 0.5 ? -1 : 1;
@@ -192,6 +209,10 @@ function seedSign(seed) {
 
 // 種から丸太の中身(回る向きと切れ目)を決める。
 // **同じ種なら誰の端末でも同じ丸太**になるので、サーバーは中身を配らずに済む。
+/**
+ * @param {number} seed
+ * @returns {Course}
+ */
 export function makeCourse(seed) {
   let s = makeRng(seed);
   const roll = () => { const [n, v] = rngNext(s); s = n; return v; };
@@ -219,6 +240,11 @@ export function makeCourse(seed) {
 // anchor は丸太の置き場所と向き { x, z, angle }。
 // angle は「丸太の長さ方向」が世界のどちらを向いているか。
 
+/**
+ * @param {Anchor} anchor
+ * @param {number} x
+ * @param {number} z
+ */
 export function toLocal(anchor, x, z) {
   const dx = x - anchor.x;
   const dz = z - anchor.z;
@@ -227,6 +253,11 @@ export function toLocal(anchor, x, z) {
   return { x: dx * c - dz * sn, z: dx * sn + dz * c };
 }
 
+/**
+ * @param {Anchor} anchor
+ * @param {number} x
+ * @param {number} z
+ */
 export function toWorld(anchor, x, z) {
   const c = Math.cos(anchor.angle);
   const sn = Math.sin(anchor.angle);
@@ -239,6 +270,10 @@ export function toWorld(anchor, x, z) {
 // ここの anchor.angle とは基準も回り方も違う ── anchor.angle をそのまま
 // facing に入れると、そこそこ合っているように見えて盤によっては真横を向く。
 // 世界の向きベクトルへ落としてから atan2 する 1 か所だけを通す。
+/**
+ * @param {Anchor} anchor
+ * @param {Course} course
+ */
 export function upstreamFace(anchor, course) {
   // 上面は局所 +x へ course.dir の向きに流れる。向くのはその逆
   const s = course.dir >= 0 ? -1 : 1;
@@ -254,6 +289,10 @@ export function upstreamFace(anchor, course) {
 // 切れ目が回ってきているかも映らない ── 太さ方向に 2.2 タイルしかない
 // ものを、4 タイル以上離れて真横から見ている絵になる。
 // 長さ方向へ向けると、丸太が奥へ伸びて見え、他の人も一緒に入る。
+/**
+ * @param {Anchor} anchor
+ * @param {number} [lz]
+ */
 export function alongFace(anchor, lz = 0) {
   const s = lz > 0 ? -1 : 1;             // まん中へ向かって見る
   const c = Math.cos(anchor.angle);
@@ -265,6 +304,7 @@ export function alongFace(anchor, lz = 0) {
 // ---- 足場 ----
 
 // 局所 x から、てっぺんを 0 とした角へ。丸太の外なら null
+/** @param {number} lx */
 export function angleAt(lx) {
   const sinA = lx / DRUM_R;
   if (Math.abs(sinA) > Math.sin(DRUM_BAND)) return null;
@@ -273,6 +313,11 @@ export function angleAt(lx) {
 
 // その場所に切れ目が来ているか。
 // rest は「いま角 a に来ている丸太の、丸太自身での角」(= a − 回った角)。
+/**
+ * @param {Course} course
+ * @param {number} rest
+ * @param {number} lz
+ */
 export function holeOpen(course, rest, lz) {
   for (const h of course.holes) {
     if (lz < h.z0 || lz > h.z1) continue;
@@ -285,6 +330,12 @@ export function holeOpen(course, rest, lz) {
 //
 // drift は**足場そのものが動いている速さ**。回っている丸太の上面は横へ
 // 流れているので、乗っている人はそのぶん運ばれる(motion.js が足す)。
+/**
+ * @param {Course} course
+ * @param {Anchor} anchor
+ * @param {number} t
+ * @returns {(x: number, z: number) => Ground | null}
+ */
 export function courseGround(course, anchor, t) {
   const turn = turnOf(course, t);
   const spin = spinOf(course, t);
@@ -312,6 +363,11 @@ export function courseGround(course, anchor, t) {
 
 // 島の地面に丸太を被せる。**丸太が優先**(海の上にしか無いので、
 // 陸と取り合いになることはない)。
+/**
+ * @param {GroundAt} islandGround
+ * @param {(x: number, z: number) => Ground | null} courseAt
+ * @returns {GroundAt}
+ */
 export function withCourse(islandGround, courseAt) {
   return (x, z) => courseAt(x, z) ?? islandGround(x, z);
 }
@@ -337,7 +393,17 @@ export function withCourse(islandGround, courseAt) {
 // 跳んで落ちても届かない広さにする。
 export const COURSE_CLEAR = 1.6;
 
+/**
+ * @param {GroundAt} groundAt
+ * @param {{ from?: XZ }} [opts]
+ * @returns {Anchor | null}
+ */
 export function findAnchor(groundAt, { from = { x: 0, z: 0 } } = {}) {
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} angle
+   */
   const fits = (x, z, angle) => {
     const a = { x, z, angle };
     // 丸太 + 余白の枠を格子で見る。四隅だけだと、小島が辺の途中へ食い込む
@@ -379,9 +445,17 @@ export function findAnchor(groundAt, { from = { x: 0, z: 0 } } = {}) {
 // 「向こう岸は安全」は何の役にも立たない(実測: ある盤では、逃げ先へ
 // 歩き出した達人が 9 秒で切れ目に落ちた)。
 // from から両側へ順に見て、切れ目にぶつかったらその先は諦める。
+/**
+ * @param {Course} course
+ * @param {number} a
+ * @param {number} t
+ * @param {number} [ahead]
+ * @param {number} [from]
+ */
 export function safeZ(course, a, t, ahead = 1.5, from = 0) {
   const step = DRUM_LEN / 28;
   const half = DRUM_LEN / 2;
+  /** @param {number} lz */
   const safe = (lz) => {
     for (let k = 0; k <= 4; k++) {
       if (holeOpen(course, a - turnOf(course, t + (ahead * k) / 4), lz)) return false;
@@ -431,6 +505,14 @@ const Z_GAIN = 3;
 // この遊びの手ごたえそのもの(HOLE_ARC のところに書いたのと同じ話)。
 //
 // 丸太の外(もう落ちている)なら null。
+/**
+ * @param {Course} course
+ * @param {Anchor} anchor
+ * @param {number} t
+ * @param {number} x
+ * @param {number} z
+ * @param {{ look?: number }} [opts]
+ */
 export function rollStick(course, anchor, t, x, z, { look = 1.5 } = {}) {
   const p = toLocal(anchor, x, z);
   const a = angleAt(p.x);
@@ -462,6 +544,11 @@ export function rollStick(course, anchor, t, x, z, { look = 1.5 } = {}) {
 // 切れ目に当たらない場所だけを候補に拾ってから配るので、
 // 「立った瞬間に穴の上に居て、何もしていないのに落ちる」も、
 // 「2人が同じところに立つ」も起きない。
+/**
+ * @param {Course} course
+ * @param {Anchor} anchor
+ * @param {number} n
+ */
 export function startSpots(course, anchor, n) {
   const total = Math.max(1, n);
   const grace = GRACE_MS / 1000;

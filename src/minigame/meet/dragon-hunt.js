@@ -1,3 +1,4 @@
+// @ts-check
 // ドラゴンから逃げろ(ドラゴンの島の集まり)。トランスポート非依存。
 //
 // 島の中心から竜が飛び立ち、いちばん近い人を追いかける。捕まったら脱落。
@@ -12,6 +13,8 @@
 //
 // 竜は**飛んでいる**ので、地形も木も無視してまっすぐ向かう。おかげで
 // サーバーは島の形を知らなくてよい(歩ける範囲の判定を持ち込まずに済む)。
+
+/** @import { MeetOpts, XZ } from '../../island.d.ts' */
 
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { WALK_SPEED } from '../motion.js';
@@ -37,31 +40,41 @@ export const CATCH_R = sc(0.22);
 const SWITCH_MARGIN = sc(0.5);
 
 export class DragonHunt extends MeetCore {
+  /** @param {MeetOpts} [opts] */
   constructor(opts = {}) {
     super({ ms: HUNT_MS, ...opts });
     this.kind = 'dragonhunt';
     // 竜。x/z は島の座標、a は向き(ラジアン)
     this.dragon = { x: 0, z: 0, a: 0 };
+    /** @type {number | null} */
     this.target = null;   // いま狙っている席
     this.at = 0;          // 前に動かした時刻(dt を出すのに使う)
     this.home = { x: 0, z: 0 };  // 飛び立つところ(島の中心)
     this.endedAt = 0;     // 回が終わった時刻。生き残りの記録をここで止める
+    /** @type {Map<number, XZ>} */
     this.pos = new Map(); // seat -> { x, z } 最後に届いた位置
   }
 
+  /** @param {number} now */
   _score(now) { return { caughtAt: 0, startedAt: now }; }
 
   // 島の中心。room-do が盤から求めて渡す(サーバーは島の形を持たない)
+  /**
+   * @param {unknown} x
+   * @param {unknown} z
+   */
   setHome(x, z) {
     this.home = { x: Number(x) || 0, z: Number(z) || 0 };
   }
 
   // 位置リレーから毎 tick もらう。[[seat, x, z, ...], ...]
+  /** @param {number[][]} people */
   setPositions(people) {
     this.pos = new Map();
     this._put(people);
   }
 
+  /** @param {number[][] | null} people */
   _put(people) {
     for (const p of people ?? []) {
       if (!Array.isArray(p) || p.length < 3) continue;
@@ -72,11 +85,13 @@ export class DragonHunt extends MeetCore {
   }
 
   // CPU が逃げる手がかり。竜の居場所と、まだ生きているか
+  /** @param {number} now */
   _cpuCtx(now) {
     const flying = this.phase === 'running' && now >= this.endsAt - this.ms + GRACE_MS;
     return { dragon: flying ? { x: this.dragon.x, z: this.dragon.z } : null };
   }
 
+  /** @param {number} now */
   _onStart(now) {
     this.dragon = { x: this.home.x, z: this.home.z, a: 0 };
     this.target = null;
@@ -84,6 +99,7 @@ export class DragonHunt extends MeetCore {
     this.endedAt = 0;
   }
 
+  /** @param {number} now */
   _onEnd(now) { this.endedAt = now; }
 
   // まだ捕まっていない席
@@ -93,6 +109,7 @@ export class DragonHunt extends MeetCore {
 
   // 竜を1歩進めて、捕まえたかを見る。
   // 戻り値 true で「時間前に終わり」(最後のひとりになった)。
+  /** @param {number} now */
   _step(now) {
     // **CPU のぶんは自分で重ねる。** CPU はリレーを通らない(誰の端末でも
     // 動いていない)ので、渡してもらうのを待っていると竜に見えず、永遠に
@@ -108,6 +125,7 @@ export class DragonHunt extends MeetCore {
 
     // 狙いを決める。いまの相手より SWITCH_MARGIN ぶん近い人がいたら乗り換える
     // ── 毎回いちばん近い人にすると、等距離の2人の間で震えて誰も捕まえない。
+    /** @param {number} seat */
     const d2 = (seat) => {
       const p = this.pos.get(seat);
       if (!p) return Infinity;
@@ -152,6 +170,10 @@ export class DragonHunt extends MeetCore {
   // 受ける操作は器のぶん(受付・開始・CPU の人数)だけ。command は器のまま。
 
   // 生き残った時間。まだ逃げているなら「いまの時点まで」。
+  /**
+   * @param {number} seat
+   * @param {number} now
+   */
   aliveMs(seat, now) {
     const s = this.scores.get(seat);
     if (!s) return 0;
@@ -178,6 +200,7 @@ export class DragonHunt extends MeetCore {
     return { dragon: { ...this.dragon }, target: this.target };
   }
 
+  /** @param {any} o */
   static fromJSON(o) {
     const h = new DragonHunt({ ms: o?.ms ?? HUNT_MS })._load(o);
     if (o?.dragon) h.dragon = { ...o.dragon };

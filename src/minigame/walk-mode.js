@@ -1357,6 +1357,12 @@ export class WalkMode {
     this.remoteView.setHandCounts(counts);
   }
 
+  /**
+   * @param {number | null} seatIndex
+   * @param {boolean} mine
+   * @param {number} [remain01]
+   * @param {number | null} [turnSeat]
+   */
   setTableTurn(seatIndex, mine, remain01 = 0, turnSeat = null) {
     // 頭の上の矢印は remote-view の担当(座っている相手にだけ出る)
     this.remoteView.setTurnSeat(mine ? null : turnSeat);

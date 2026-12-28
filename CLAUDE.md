@@ -31,8 +31,9 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
 
 ルール・通信・CPU(`src/rules/` `src/net/` `server/` `src/ai/` と `actions.js` `state.js` `rng.js`)と、
 画面の操作(`src/ui/` `main.js` `ui-sync.js` `ui-highlights.js` `ui-confirm.js` `board-click.js`
-`input.js`)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
-形の定義だけを `src/types.d.ts`(盤・手・通信・入力)と `src/app.d.ts`(main.js の窓口 `app`)に
+`input.js`)、島の計算(`src/minigame/` のうち three.js を読まないもの)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
+形の定義だけを `src/types.d.ts`(盤・手・通信・入力)と `src/app.d.ts`(main.js の窓口 `app`)、
+`src/island.d.ts`(島の地形・姿勢・集まり・大富豪)に
 置く(実行されるコードは無い)。
 
 - 検査するのは、先頭に `// @ts-check` のあるファイルだけ。新しく型を付けるときは

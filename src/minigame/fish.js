@@ -1,3 +1,4 @@
+// @ts-check
 // 釣れるものの一覧。
 //
 // THREE を使わない純粋なデータと抽選だけ(node --test で検証できるように)。
@@ -12,10 +13,13 @@
 // 港の種類ごとに「ぬし」を1匹だけ置いてある。港をめぐって釣る動機になるので、
 // ここを増やすときも「どの港にいるか」を必ず決めること。
 
+/** @import { FishGates, FishKind } from '../island.d.ts' */
+
 import { rngNext } from '../rng.js';
-import { RES_JP_SHORT } from '../state.js';
+import { RES_JP_SHORT, isResource } from '../state.js';
 
 // tier: junk(ガラクタ)/ common / rare / legend(港のぬし)/ myth
+/** @type {FishKind[]} */
 export const FISH = [
   // ---- ガラクタ。釣れるとがっかりするが、図鑑には載る ----
   { id: 'boot', name: '長ぐつ', icon: '👢', tier: 'junk', w: 6, cm: [24, 30], pull: 0.3, stamina: 0.43, burst: [3, 5], burstK: 1.2 },
@@ -89,6 +93,7 @@ export const FISH_BY_ID = Object.fromEntries(FISH.map((f) => [f.id, f]));
 //
 // 実績と図鑑の「全種類」には数えない ── 買わないと達成できない実績を
 // 作らない、というのが店の決めごと(shop.js のいちばん上を参照)。
+/** @param {{ deep?: boolean, night?: boolean } | null | undefined} f */
 export function isGated(f) {
   return !!(f?.deep || f?.night);
 }
@@ -98,11 +103,13 @@ export const SHORE_FISH = FISH.filter((f) => !isGated(f));
 
 // 港の呼び名。図鑑の欄にも見取り図にも同じ言い方で出す
 // (欄が狭いので短く。看板と同じ「3:1」で通じる)
+/** @param {string} type */
 export function portLabel(type) {
-  return `${type === '3:1' ? '3:1' : RES_JP_SHORT[type] ?? type}の港`;
+  return `${isResource(type) ? RES_JP_SHORT[type] : type}の港`;
 }
 
 // どこで・いつ出るか。まだ釣っていない欄の説明に使う
+/** @param {{ deep?: boolean, night?: boolean } | null | undefined} f */
 export function placeLabel(f) {
   if (f?.deep && f?.night) return '夜の沖';
   if (f?.deep) return '沖';
@@ -119,6 +126,10 @@ export const PORT_TYPES = ['3:1', 'wood', 'brick', 'sheep', 'wheat', 'ore'];
 // **開いていない場所の魚は出ない。** 店の品は既存の魚を釣りやすくする
 // ものではなく、別の場所と別の時刻を開くもの。
 // ガラクタだけはどこでもいつでも引っかかる(何も無いと手応えが平坦になる)。
+/**
+ * @param {string} portType
+ * @param {FishGates} [gates]
+ */
 export function tableFor(portType, gates = {}) {
   const deep = !!gates.deep;
   const night = !!gates.night;
@@ -146,6 +157,10 @@ export function fishGates({
 // **店の品で開く魚も 0。** 上の fishGates で出ないようにしてあるが、
 // 大会が始まる直前に掛けた1匹が取り込み中に残ることがあるので、
 // 申告のほうでも落としておく(二重の歯止め)。
+/**
+ * @param {FishKind} fish
+ * @param {number} cm
+ */
 export function contestCm(fish, cm) {
   if (!fish || fish.tier === 'junk' || isGated(fish)) return 0;
   const v = typeof cm === 'number' && Number.isFinite(cm) && cm > 0 ? cm : 0;
@@ -153,6 +168,12 @@ export function contestCm(fish, cm) {
 }
 
 // 重み付き抽選。rng は数値1つ(rng.js)で、[新しい rng, 選ばれたもの] を返す。
+/**
+ * @param {number} rng
+ * @param {string} portType
+ * @param {FishGates} [gates]
+ * @returns {[number, FishKind]}
+ */
 export function pickFish(rng, portType, gates = {}) {
   const table = tableFor(portType, gates);
   const total = table.reduce((s, f) => s + f.w, 0);
@@ -168,6 +189,11 @@ export function pickFish(rng, portType, gates = {}) {
 
 // 大きさ。小さいほうがよく出るように、乱数を3乗して下へ寄せる
 // (毎回まんなかの大きさが出ると、記録更新の楽しみが無くなる)。
+/**
+ * @param {number} rng
+ * @param {FishKind} fish
+ * @returns {[number, number]}
+ */
 export function rollSize(rng, fish) {
   let v;
   [rng, v] = rngNext(rng);
@@ -177,6 +203,10 @@ export function rollSize(rng, fish) {
 }
 
 // 0(その魚の最小)〜1(最大)。引きの強さと表示に使う。
+/**
+ * @param {FishKind} fish
+ * @param {number} cm
+ */
 export function sizeRatio(fish, cm) {
   const [lo, hi] = fish.cm;
   if (hi <= lo) return 0;

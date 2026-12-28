@@ -1,8 +1,11 @@
+// @ts-check
 // 盤の上に置かれた物(木・山・サボテン・盗賊・建物・港の看板…)の当たり判定。
 //
 // 形はどれも「上から見ればだいたい丸」なので、円で近似して押し出す。
 // ここも THREE を使わない ── 障害物は {x, z, r} の素の配列で受け取り、
 // 実際に何が置いてあるかを拾うのは walk-mode.js の仕事。
+
+/** @import { BlockAt, Obstacle, XZ } from '../island.d.ts' */
 
 import { s as sc } from './scale.js';
 
@@ -19,8 +22,16 @@ export const WALKER_RADIUS = sc(0.10); // 棒人間の太さ(肩幅ぶん。scal
 // 中心で切ると、広場のすぐ外に立った太い木が枝を広場の中まで伸ばしたまま
 // 残る ── 半径 0.18 の木は中心が 0.52 でも 0.34 まで届くので、
 // 受付の手前で行き止まりになる(実際そうなっていた)。
+/**
+ * @template {{ x: number, z: number, r?: number }} T
+ * @param {T[]} obstacles
+ * @param {XZ} at
+ * @param {number} r
+ */
 export function clearAround(obstacles, at, r) {
+  /** @type {T[]} */
   const kept = [];
+  /** @type {T[]} */
   const cleared = [];
   for (const o of obstacles) {
     const edge = Math.hypot(o.x - at.x, o.z - at.z) - (o.r ?? 0);
@@ -44,6 +55,10 @@ const PASSES = 3;
 // 大きいとすり抜ける。歩く速さは 1.9 タイル/秒・刻みは最大 0.05 秒なので
 // 1フレーム 0.095 タイル、いちばん小さい障害物でも直径 0.38 タイルあり、
 // この使い方では起こらない(test/minigame.test.js で押さえている)。
+/**
+ * @param {Obstacle[]} list
+ * @returns {BlockAt}
+ */
 export function makeBlocker(list) {
   const obs = list.filter((o) => o.r > 0);
   if (obs.length === 0) return () => ({ hit: false });
@@ -118,6 +133,13 @@ export function makeBlocker(list) {
 // いるときに遠くの物の縁が選ばれて、島の向こうへ飛ばされる。
 // いちばん大きい物から出るのに要る距離(半径 + 体)を上限にすれば、
 // 「いま埋まっている物から出る」には必ず足りる。
+/**
+ * @param {Obstacle[]} obs
+ * @param {number} toX
+ * @param {number} toZ
+ * @param {number} selfR
+ * @param {number} [max]
+ */
 function nearestFree(obs, toX, toZ, selfR, max = Infinity) {
   let best = null;
   for (const o of obs) {
@@ -137,6 +159,12 @@ function nearestFree(obs, toX, toZ, selfR, max = Infinity) {
   return best;
 }
 
+/**
+ * @param {Obstacle[]} obs
+ * @param {number} x
+ * @param {number} z
+ * @param {number} selfR
+ */
 function overlaps(obs, x, z, selfR) {
   for (const o of obs) {
     const need = o.r + selfR;
@@ -160,6 +188,11 @@ export const SLIDE_ROUND = 0.6;
 // 正面衝突のときは、どちらかへ回り込ませる(SLIDE_ROUND)。左右は
 // 接線の成分の符号で決め、それも 0 なら右へ ── 毎フレーム同じ答えを
 // 返すので、岩の前で左右にがたつくことはない。
+/**
+ * @param {XZ} vel
+ * @param {number} nx
+ * @param {number} nz
+ */
 export function slideVelocity(vel, nx, nz) {
   const into = vel.x * nx + vel.z * nz;
   if (into >= 0) return;

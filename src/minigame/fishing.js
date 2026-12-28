@@ -1,3 +1,4 @@
+// @ts-check
 // 釣りの進行(状態機械)。
 //
 // THREE も DOM も知らない。見た目は fishing-fx.js、操作の受け口は walk-mode.js。
@@ -12,6 +13,8 @@
 //
 // 手を離しても取り込みがゆっくり戻るだけなので、「離す=損」ではない。
 // ここを損にすると、ひたすら押しっぱなしが最適になって駆け引きが消える。
+
+/** @import { FishEvent, FishGates, FishKind, FishPhase } from '../island.d.ts' */
 
 import { rngNext } from '../rng.js';
 import { pickFish, rollSize, sizeRatio } from './fish.js';
@@ -40,6 +43,7 @@ const BURST_SLOW = 0.3;   // 暴れている間、取り込みはこの割合ま
 export const MAX_DT = 0.25;
 const MAX_STEP = 1 / 60;
 
+/** @param {number} v */
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export class Fishing {
@@ -47,20 +51,28 @@ export class Fishing {
   // gates: いま開いている場所と時刻 { deep: 沖へ投げた, night: 夜 }。
   //   店の品を持っているかは呼ぶ側(walk-mode.js)が fishGates で解いてから渡す
   //   ── 進行のここでは「開いているか」だけを見る。
+  /**
+   * @param {number} seed
+   * @param {string} [portType]
+   * @param {FishGates} [gates]
+   */
   constructor(seed, portType = '3:1', gates = {}) {
     this.rng = seed >>> 0 || 1;
     this.portType = portType;
     this.gates = { deep: !!gates.deep, night: !!gates.night };
+    /** @type {FishPhase} */
     this.phase = 'idle';   // idle / cast / wait / bite / fight / landed / lost
     this.t = 0;            // いまの段階に入ってからの秒数
     this.waitFor = 0;      // アタリまでの待ち時間
     this.tension = 0;      // 糸の張り(0〜1。1で切れる)
     this.progress = 0;     // 取り込み(0〜1。1で釣れる)
+    /** @type {FishKind | null} */
     this.fish = null;
     this.cm = 0;
     this.reeling = false;
     this.burstT = 0;       // 次に暴れるまで
     this.burst = 0;        // 暴れている残り時間
+    /** @type {'early' | 'late' | 'snap' | null} */
     this.lost = null;      // 逃した理由: 'early' | 'late' | 'snap'
   }
 
@@ -89,8 +101,9 @@ export class Fishing {
   // 「あわせる」。アタリの間だけ成功。早すぎると魚が逃げる。
   hook() {
     if (this.phase === 'bite') {
-      [this.rng, this.fish] = pickFish(this.rng, this.portType, this.gates);
-      [this.rng, this.cm] = rollSize(this.rng, this.fish);
+      const [r1, fish] = pickFish(this.rng, this.portType, this.gates);
+      this.fish = fish;
+      [this.rng, this.cm] = rollSize(r1, fish);
       this.phase = 'fight';
       this.t = 0;
       this.progress = 0.06;   // 少しだけ寄せた状態から始める
@@ -108,6 +121,7 @@ export class Fishing {
     return false;
   }
 
+  /** @param {boolean} on */
   setReeling(on) {
     this.reeling = !!on;
   }
@@ -132,20 +146,23 @@ export class Fishing {
   // 取り込みの手間(stamina)は大きさで変えない ── 引きと手間の両方を
   // 大きさで伸ばすと効きが掛け算になり、大物の勝負が何十秒にもなってしまう。
   _power() {
-    const k = sizeRatio(this.fish, this.cm);
+    const fish = /** @type {FishKind} */ (this.fish);   // 掛けたあとだけ呼ぶ
+    const k = sizeRatio(fish, this.cm);
     return {
-      pull: this.fish.pull * (0.85 + 0.35 * k),
-      stamina: this.fish.stamina,
-      burstK: this.fish.burstK,
+      pull: fish.pull * (0.85 + 0.35 * k),
+      stamina: fish.stamina,
+      burstK: fish.burstK,
     };
   }
 
   // 戻り値: この呼び出しで起きたこと(['bite'] など)。
   // 画面の演出と音はこれを見て出す(phase を毎フレーム見比べなくてよい)。
+  /** @param {number} dt */
   update(dt) {
     const total = Math.min(Math.max(dt, 0), MAX_DT);
     const n = Math.max(1, Math.ceil(total / MAX_STEP));
     const step = total / n;
+    /** @type {FishEvent[]} */
     const events = [];
     for (let i = 0; i < n; i++) {
       this._step(step, events);
@@ -154,6 +171,10 @@ export class Fishing {
     return events;
   }
 
+  /**
+   * @param {number} dt
+   * @param {FishEvent[]} events
+   */
   _step(dt, events) {
     this.t += dt;
     switch (this.phase) {
@@ -183,6 +204,10 @@ export class Fishing {
     }
   }
 
+  /**
+   * @param {number} dt
+   * @param {FishEvent[]} events
+   */
   _fight(dt, events) {
     const p = this._power();
 

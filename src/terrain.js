@@ -204,6 +204,14 @@ export function tokenTop(board) {
 
 // タイル上面から測った「立てる高さ」。地表の起伏と、数字トークンの上面の高いほう。
 // token は { r, top }(呼ぶ側が毎フレーム測り直さないように渡せる)。
+/**
+ * @param {any} board
+ * @param {string} hid
+ * @param {number} x
+ * @param {number} z
+ * @param {{ r: number, top: number } | null} [token]
+ * @returns {number}
+ */
 export function surfaceHeight(board, hid, x, z, token = null) {
   const hex = board.hexes[hid];
   if (!hex) return 0;

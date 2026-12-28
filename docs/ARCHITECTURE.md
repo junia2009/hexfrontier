@@ -180,6 +180,7 @@ src/
 │   └── admin-panel.js   # 管理者の隠し口の画面(中身は admin.js)
 ├── types.d.ts           # 盤・手・通信の形(型の定義だけ。実行されない)
 ├── app.d.ts             # main.js の窓口 app と、画面側の形(同上)
+├── island.d.ts          # 島の中身の形: 地形・姿勢・集まり・大富豪(同上)
 ├── typed.js             # キーの型を落とさない Object.entries / keys
 ├── shell.js             # ゲームの外側(版の確認・Service Worker・ページのズーム抑止)
 ├── debug-hooks.js       # window.hexDebug(E2E とデバッグ用)

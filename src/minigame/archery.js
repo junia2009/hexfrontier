@@ -1,3 +1,4 @@
+// @ts-check
 // 蛮族を射る(都市と騎士の島)。進行の計算だけ。
 //
 // THREE も DOM も知らない。見た目は archery-fx.js、操作の受け口は walk-mode.js。
@@ -17,6 +18,8 @@
 // 距離と速さは**盤のタイル**で書く(縮尺は掛けない)。島の広さは盤で
 // 決まっていて、船も浜も盤の寸法だから ── 人の寸法(scale.js)とは別。
 // 弓を構える高さだけは人の寸法なので縮尺を掛ける。
+
+/** @import { Obstacle, RaidArrow, RaidEvent, RaidFoe, RaidShip, WatchPost, XYZ, XZ } from '../island.d.ts' */
 
 import { rngNext } from '../rng.js';
 import { s as sc } from './scale.js';
@@ -51,6 +54,11 @@ export const RANGE_PROPS = [
 // **baseY は板の床の高さ**(タイル上面を 0 とした足の高さ)。obstacles.js は
 // 「h が足より低い物は跳び越え中」とみなして無視するので、床の高さを
 // 足さないと、板が高い島で樽が丸ごと消えてすり抜ける。
+/**
+ * @param {WatchPost | null} post
+ * @param {number} [baseY]
+ * @returns {Obstacle[]}
+ */
 export function rangeBlockers(post, baseY = 0) {
   if (!post) return [];
   return RANGE_PROPS.map((o) => ({
@@ -101,12 +109,18 @@ export const MAX_DT = 0.25;
 const MAX_STEP = 1 / 60;
 
 // 波ごとの船の数。1波目から的が多すぎると、狙う面白さの前に手が回らない。
+/** @param {number} wave */
 export function shipsInWave(wave) {
   return 2 + Math.floor(wave / 2);
 }
 
 // 引き絞りの強さから、水平に撃ったときの飛距離。テストと調整のため
 // (画面に出す「射程の輪」もこれを使う)。
+/**
+ * @param {number} power
+ * @param {number} fromY
+ * @param {number} [seaY]
+ */
 export function reach(power, fromY, seaY = 0) {
   const drop = Math.max(0.02, fromY - seaY);
   const t = Math.sqrt((2 * drop) / ARROW_GRAVITY);
@@ -118,6 +132,11 @@ export class Raid {
   // seed: この遊び専用の乱数
   // post: { x, z, y, outX, outZ } 櫓の位置・高さと、沖へ向かう向き(単位)
   // seaY: 水面の高さ。船はここに浮き、矢はここより下で消える
+  /**
+   * @param {number} seed
+   * @param {WatchPost} post
+   * @param {number} [seaY]
+   */
   constructor(seed, post, seaY = 0) {
     this.rng = seed >>> 0 || 1;
     this.post = post;
@@ -125,20 +144,25 @@ export class Raid {
     // 岸に沿った向き(沖の向きを 90° 回したもの)。左右のばらけに使う
     this.sideX = post.outZ;
     this.sideZ = -post.outX;
-    this.phase = 'running';   // running / over
+    /** @type {'running' | 'over'} */
+    this.phase = 'running';
     this.wave = 1;
     this.score = 0;
     this.lives = LIVES;
     this.shots = 0;           // 放った矢
     this.hits = 0;            // 当たった矢
+    /** @type {RaidShip[]} */
     this.ships = [];
+    /** @type {RaidFoe[]} */
     this.foes = [];
+    /** @type {RaidArrow[]} */
     this.arrows = [];
     this.left = shipsInWave(1); // この波であと何隻湧くか
     this.next = 0.6;            // 次の船まで
     this.cleared = false;       // この波を凌ぎ切ったか(次の波までの合図)
     this._id = 0;
     // 直前に起きたこと(音や演出のため。takeEvents で読んだら消える)
+    /** @type {RaidEvent[]} */
     this.events = [];
   }
 
@@ -153,6 +177,10 @@ export class Raid {
   }
 
   // 沖 d・横 o の点を世界の座標へ
+  /**
+   * @param {number} d
+   * @param {number} o
+   */
   _at(d, o) {
     const p = this.post;
     return {
@@ -162,12 +190,18 @@ export class Raid {
   }
 
   // 櫓から見て「どれだけ沖にいるか」。浜へ着いたかの判定に使う
+  /** @param {XZ} e */
   _depth(e) {
     const p = this.post;
     return (e.x - p.x) * p.outX + (e.z - p.z) * p.outZ;
   }
 
   // 弓を引いて放つ。from は矢を出す点、dir は向き(正規化されていなくてよい)
+  /**
+   * @param {XYZ} from
+   * @param {XYZ} dir
+   * @param {number} [power]
+   */
   shoot(from, dir, power = 1) {
     if (this.phase !== 'running') return null;
     const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
@@ -184,6 +218,7 @@ export class Raid {
     return a;
   }
 
+  /** @param {number} dt */
   update(dt) {
     if (this.phase !== 'running') return this.events;
     let left = Math.min(dt, MAX_DT);
@@ -202,6 +237,7 @@ export class Raid {
     return e;
   }
 
+  /** @param {number} dt */
   _step(dt) {
     this._spawn(dt);
     this._moveShips(dt);
@@ -209,6 +245,7 @@ export class Raid {
     this._moveArrows(dt);
   }
 
+  /** @param {number} dt */
   _spawn(dt) {
     // その波の船を出し切ったら、浜も海も片付いた時点で次の波へ。
     // **凌ぎ切った瞬間と、次が始まる瞬間を別々に知らせる。**
@@ -245,6 +282,7 @@ export class Raid {
     this.events.push({ type: 'ship', id: this._id });
   }
 
+  /** @param {number} dt */
   _moveShips(dt) {
     const p = this.post;
     const keep = [];
@@ -256,13 +294,14 @@ export class Raid {
       for (let i = 0; i < s.carry; i++) {
         const o = s.side + (i - (s.carry - 1) / 2) * 0.22;
         const q = this._at(LAND_D, o);
-        this.foes.push({ id: ++this._id, x: q.x, z: q.z, y: p.y, speed: FOE_SPEED });
+        this.foes.push({ id: ++this._id, x: q.x, z: q.z, y: p.y ?? this.seaY, speed: FOE_SPEED });
       }
       this.events.push({ type: 'land', id: s.id, count: s.carry });
     }
     this.ships = keep;
   }
 
+  /** @param {number} dt */
   _moveFoes(dt) {
     const p = this.post;
     const keep = [];
@@ -285,6 +324,7 @@ export class Raid {
     this.foes = keep;
   }
 
+  /** @param {number} dt */
   _moveArrows(dt) {
     const keep = [];
     for (const a of this.arrows) {
@@ -303,6 +343,7 @@ export class Raid {
 
   // 矢が何かに当たったか。**船を先に見る** ── 船の上に立っている蛮族を
   // 先に判定すると、船体を狙ったつもりが乗員だけ当たって船が残る。
+  /** @param {RaidArrow} a */
   _hit(a) {
     for (const [i, s] of this.ships.entries()) {
       if (Math.hypot(a.x - s.x, a.z - s.z) > SHIP_R) continue;

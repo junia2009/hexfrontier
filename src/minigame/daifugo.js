@@ -1,3 +1,4 @@
+// @ts-check
 // 大富豪(基本の島の集まり)。進行の計算だけ。
 //
 // THREE も DOM も知らない。見た目は table.js、席ごとの伏せ処理と配信は
@@ -14,6 +15,8 @@
 //   52,53 … ジョーカー
 // 番号は通信に乗るので**並びを変えない**(相手が古い版だと別の札に見える)。
 
+/** @import { DfgAction, DfgAwaiting, DfgBoard, DfgPlay, DfgRules, DfgState, DfgTitle, DfgTitles, DfgWhy } from '../island.d.ts' */
+
 import { rngNext } from '../rng.js';
 
 export const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
@@ -25,17 +28,26 @@ export const DECK = 54;
 
 // 数字 → 強さの位置。**8切りの「8」を 5 と書くと誰も読めない**ので、
 // 数字を見たいところは必ずこの表を通す。
+/** @type {Record<string, number>} */
 const R = Object.fromEntries(RANKS.map((label, i) => [label, i]));
 
 export const SPADE3 = 0 * 13 + R['3'];    // ♠3(スペ3返し)
 const DIA3 = 2 * 13 + R['3'];             // ♦3(1回戦の親)
 
+/** @param {number} c */
 export const isJoker = (c) => c >= 52;
+/** @param {number} c */
 export const rankOf = (c) => (isJoker(c) ? JOKER : c % 13);
+/** @param {number} c */
 export const suitOf = (c) => (isJoker(c) ? -1 : Math.floor(c / 13));
+/** @param {number} c */
 export const cardName = (c) => (isJoker(c) ? '🃏' : `${SUITS[suitOf(c)]}${RANKS[rankOf(c)]}`);
 
 // 手札の並び順(弱い順。同じ数字はマーク順)
+/**
+ * @param {number} a
+ * @param {number} b
+ */
 export const byStrength = (a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b);
 
 // ---- 入れるルール ----
@@ -60,12 +72,17 @@ export const RULES = [
 export const RULE_IDS = RULES.map((r) => r.id);
 
 export function defaultRules() {
+  /** @type {DfgRules} */
   const out = {};
   for (const r of RULES) out[r.id] = r.on;
   return out;
 }
 
 // 知らない名前や壊れた値が来ても遊べるように、表にあるものだけを真偽で拾う
+/**
+ * @param {any} src
+ * @returns {DfgRules}
+ */
 export function cleanRules(src) {
   const out = defaultRules();
   if (!src || typeof src !== 'object') return out;
@@ -75,6 +92,7 @@ export function cleanRules(src) {
 
 // ---- 称号 ----
 
+/** @type {DfgTitle[]} */
 export const TITLES = ['daifugo', 'fugo', 'heimin', 'hinmin', 'daihinmin'];
 /** @type {Record<string, string>} */
 export const TITLE_JP = {
@@ -87,8 +105,13 @@ export const titleJp = (id) => TITLE_JP[id] ?? '';
 //   2人 … 大富豪 / 大貧民
 //   3人 … 大富豪 / 平民 / 大貧民
 //   4人〜… 大富豪 / 富豪 / 平民… / 貧民 / 大貧民
+/**
+ * @param {number[]} order
+ * @returns {DfgTitles}
+ */
 export function titlesFor(order) {
   const n = order.length;
+  /** @type {DfgTitles} */
   const out = {};
   order.forEach((pid, i) => {
     if (i === 0) out[pid] = 'daifugo';
@@ -101,6 +124,7 @@ export function titlesFor(order) {
 }
 
 // 交換で何枚やり取りするか
+/** @param {DfgTitle} title */
 export function swapCount(title) {
   if (title === 'daifugo' || title === 'daihinmin') return 2;
   if (title === 'fugo' || title === 'hinmin') return 1;
@@ -108,6 +132,7 @@ export function swapCount(title) {
 }
 
 // 交換の相手(富む側 ↔ 貧しい側)
+/** @type {Partial<Record<DfgTitle, DfgTitle>>} */
 const SWAP_PAIR = { daifugo: 'daihinmin', fugo: 'hinmin', daihinmin: 'daifugo', hinmin: 'fugo' };
 
 // ---- 出す札の「形」 ----
@@ -116,6 +141,11 @@ const SWAP_PAIR = { daifugo: 'daihinmin', fugo: 'hinmin', daihinmin: 'daifugo', 
 //   kind … 'set'(同じ数字。1枚もこれ)/ 'seq'(階段)
 //   rank … 強さくらべに使う数字。階段は上の端
 //   suits… ジョーカーを除いたマークの並び(しばりが見る)
+/**
+ * @param {number[]} cards
+ * @param {DfgRules} [rules]
+ * @returns {DfgPlay | null}
+ */
 export function classify(cards, rules = {}) {
   if (!Array.isArray(cards) || cards.length === 0) return null;
   if (cards.some((c) => !Number.isInteger(c) || c < 0 || c >= DECK)) return null;
@@ -150,23 +180,40 @@ export function classify(cards, rules = {}) {
 // ---- 強さくらべ ----
 
 // いま強さが逆さかどうか。革命とJバックは重なると打ち消し合う
+/** @param {{ revolution: boolean, jback: boolean }} st */
 export function reversed(st) {
   return !!st.revolution !== !!st.jback;
 }
 
 // a が b より強いか。**ジョーカーは革命の影響を受けない**(常に最強)
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {boolean} rev
+ */
 function stronger(a, b, rev) {
   if (a === JOKER || b === JOKER) return a === JOKER && b !== JOKER;
   return rev ? a < b : a > b;
 }
 
 // ♠3 返し(ジョーカー1枚だけの場に ♠3 を出す)か
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay | null} field
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ */
 function isSpade3Return(st, field, play, cards) {
   return !!st.rules.spade3 && !!field && field.n === 1 && field.rank === JOKER
     && play.n === 1 && cards[0] === SPADE3;
 }
 
 // 場に出せるか。field が null なら何でも出せる(場が流れている)
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ */
 export function beatsField(st, play, cards) {
   const f = st.field;
   if (!f) return true;
@@ -176,6 +223,10 @@ export function beatsField(st, play, cards) {
 }
 
 // しばりに合っているか
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay} play
+ */
 export function fitsShibari(st, play) {
   if (!st.shibari) return true;
   return sameSuits(st.shibari, play.suits);
@@ -184,6 +235,12 @@ export function fitsShibari(st, play) {
 // この手で場が流れるか(8切り・スペ3返し)。
 // **field は「出す前の場」を渡すこと** ── 出したあとの場を渡すと
 // スペ3返しが自分自身と比べられて、いつまでも成立しない。
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay | null} field
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ */
 export function clearsField(st, field, play, cards) {
   if (st.rules.kiri8 && cards.some((c) => !isJoker(c) && rankOf(c) === R['8'])) return true;
   return isSpade3Return(st, field, play, cards);
@@ -197,6 +254,12 @@ export function clearsField(st, field, play, cards) {
 // ほうが必ず終わるし、公式の扱いでもある。UI は出す前に警告を出すこと。
 //
 // field は「出す前の場」。8切り・♠3返しの判定に要る。
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ * @param {DfgPlay | null} [field]
+ */
 export function forbiddenFinish(st, play, cards, field = st.field) {
   if (!st.rules.kinshi) return null;
   if (cards.some(isJoker)) return 'ジョーカーで上がると反則';
@@ -212,9 +275,14 @@ export function forbiddenFinish(st, play, cards, field = st.field) {
 // players: 席の並び(円卓の順)。titles: 前回の称号(2回戦以降)
 // shuffle: 札の切りかた。渡さなければ seed から切る(ひとり用・テスト)。
 //   オンラインではサーバーが、種から読めない切りかたを渡す。
+/**
+ * @param {{ seed?: number, players: number[], rules?: DfgRules, titles?: DfgTitles | null, game?: number, shuffle?: ((deck: number[]) => number[]) | null }} opts
+ * @returns {DfgState}
+ */
 export function createTable({
   seed = 1, players, rules = {}, titles = null, game = 1, shuffle = null,
 }) {
+  /** @type {DfgState} */
   const st = {
     seed: seed >>> 0 || 1,
     rng: seed >>> 0 || 1,
@@ -255,12 +323,17 @@ export function createTable({
   return st;
 }
 
+/** @param {DfgState} st */
 function draw(st) {
   const [s, v] = rngNext(st.rng);
   st.rng = s;
   return v;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {((deck: number[]) => number[]) | null} shuffle
+ */
 function deal(st, shuffle) {
   let deck = [];
   for (let i = 0; i < DECK; i++) deck.push(i);
@@ -278,11 +351,14 @@ function deal(st, shuffle) {
 }
 
 // 貧しいほうは選べない ── 強い札から決まった枚数を自動で渡す(公式どおり)
+/** @param {DfgState} st */
 function autoGiveUp(st) {
+  const { titles } = st;
+  if (!titles) return;
   for (const p of st.players) {
-    const t = st.titles[p];
+    const t = titles[p];
     if (t !== 'daihinmin' && t !== 'hinmin') continue;
-    const to = st.players.find((q) => st.titles[q] === SWAP_PAIR[t]);
+    const to = st.players.find((q) => titles[q] === SWAP_PAIR[t]);
     if (to == null) continue;
     const give = [...st.hands[p]].sort((a, b) => rankOf(b) - rankOf(a)).slice(0, swapCount(t));
     move(st, p, to, give);
@@ -291,29 +367,43 @@ function autoGiveUp(st) {
 }
 
 // 富むほうが返す番。まだ返していない人がいれば、その待ちを返す
+/**
+ * @param {DfgState} st
+ * @returns {DfgAwaiting | null}
+ */
 function nextExchange(st) {
-  for (const t of ['daifugo', 'fugo']) {
-    const p = st.players.find((q) => st.titles[q] === t);
+  const { titles } = st;
+  if (!titles) return null;
+  for (const t of TITLES.slice(0, 2)) {   // 大富豪・富豪
+    const p = st.players.find((q) => titles[q] === t);
     if (p == null || st.swapped[p]) continue;
-    const to = st.players.find((q) => st.titles[q] === SWAP_PAIR[t]);
+    const to = st.players.find((q) => titles[q] === SWAP_PAIR[t]);
     if (to == null) continue;   // 相手が居ないなら返す必要もない
     return { type: 'exchange', player: p, count: swapCount(t), to };
   }
   return null;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {number} from
+ * @param {number} to
+ * @param {number[]} cards
+ */
 function move(st, from, to, cards) {
   st.hands[from] = st.hands[from].filter((c) => !cards.includes(c));
   st.hands[to] = [...st.hands[to], ...cards].sort(byStrength);
 }
 
 // 最初に出す人。1回戦は ♦3 を持っている人、2回戦からは前回の大貧民
+/** @param {DfgState} st */
 function startPlay(st) {
   st.phase = 'playing';
   st.awaiting = null;
   let first = 0;
-  if (st.titles) {
-    const last = st.players.findIndex((p) => st.titles[p] === 'daihinmin');
+  const { titles } = st;
+  if (titles) {
+    const last = st.players.findIndex((p) => titles[p] === 'daihinmin');
     if (last >= 0) first = last;
   } else {
     const who = st.players.findIndex((p) => st.hands[p].includes(DIA3));
@@ -325,12 +415,20 @@ function startPlay(st) {
 
 // ---- 進行 ----
 
+/**
+ * @param {DfgState} st
+ * @param {DfgAction} action
+ */
 export function dispatch(st, action) {
   const err = validate(st, action);
   if (err) return { error: err };
   return { state: apply(structuredClone(st), action) };
 }
 
+/**
+ * @param {DfgState} st
+ * @param {DfgAction} action
+ */
 export function validate(st, action) {
   if (!st || st.result) return '決着しています';
   const a = action ?? {};
@@ -355,21 +453,31 @@ export function validate(st, action) {
   const play = classify(cards, st.rules);
   if (!play) return 'その組み合わせでは出せません';
   if (!beatsField(st, play, cards)) return '場より強くありません';
-  if (!fitsShibari(st, play)) return `しばり中です(${st.shibari.map((s) => SUITS[s]).join('')})`;
+  if (st.shibari && !fitsShibari(st, play)) return `しばり中です(${st.shibari.map((s) => SUITS[s]).join('')})`;
   // 禁止上がりはここでは止めない。出せるが反則負けになる(forbiddenFinish)
   return null;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {DfgAction} action
+ */
 export function apply(st, action) {
   if (st.awaiting) return applyChoice(st, action);
   if (action.type === 'PASS') return applyPass(st);
   return applyPlay(st, action);
 }
 
+/**
+ * @param {DfgState} st
+ * @param {DfgAction} action
+ */
 function applyChoice(st, action) {
-  const { type, player, to } = st.awaiting;
-  const cards = action.cards;
-  if (type === 'exchange') {
+  const wait = /** @type {DfgAwaiting} */ (st.awaiting);
+  const { player } = wait;
+  const cards = action.cards ?? [];
+  if (wait.type === 'exchange') {
+    const { to } = wait;
     move(st, player, to, cards);
     st.swapped[player] = true;
     st.log.push({ t: 'swap', from: player, to, n: cards.length, forced: false });
@@ -377,7 +485,8 @@ function applyChoice(st, action) {
     if (!st.awaiting) startPlay(st);
     return st;
   }
-  if (type === 'give') {
+  if (wait.type === 'give') {
+    const { to } = wait;
     move(st, player, to, cards);
     st.log.push({ t: 'give', from: player, to, n: cards.length });
   } else {
@@ -391,6 +500,7 @@ function applyChoice(st, action) {
   return afterPlay(st, player, st.lastPlayed ?? []);
 }
 
+/** @param {DfgState} st */
 function applyPass(st) {
   const me = st.players[st.turn];
   st.passed[me] = true;
@@ -410,10 +520,15 @@ function applyPass(st) {
   return st;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {DfgAction} action
+ */
 function applyPlay(st, action) {
   const me = action.player;
-  const cards = [...action.cards];
-  const play = classify(cards, st.rules);
+  const cards = [...(action.cards ?? [])];
+  // validate を通った手だけが来るので、必ず組になっている
+  const play = /** @type {DfgPlay} */ (classify(cards, st.rules));
   // **場を書き換える前に**、いまの場から決まるものを先に取る
   const before = st.field;
   const wasShibari = !!before && sameSuits(before.suits, play.suits);
@@ -471,7 +586,14 @@ function applyPlay(st, action) {
 }
 
 // 7渡し / 10捨ての待ちを作る。両方あるときは 7 が先(数字の順)
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ * @param {number[]} cards
+ * @returns {DfgAwaiting | null}
+ */
 function pendingChoice(st, me, cards) {
+  /** @param {string} label */
   const count = (label) => cards.filter((c) => !isJoker(c) && rankOf(c) === R[label]).length;
   if (st.rules.watashi7) {
     const n = Math.min(count('7'), st.hands[me].length);
@@ -485,6 +607,11 @@ function pendingChoice(st, me, cards) {
 }
 
 // 出したあとの手番送り
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ * @param {number[]} [cards]
+ */
 function afterPlay(st, me, cards = []) {
   if (st.pendingClear) {
     st.pendingClear = false;
@@ -500,11 +627,19 @@ function afterPlay(st, me, cards = []) {
   return st;
 }
 
+/**
+ * @param {number[]} a
+ * @param {number[]} b
+ */
 function sameSuits(a, b) {
   return a.length === b.length && a.every((s, i) => s === b[i]);
 }
 
 // 場を流す。next が居ればその人から、居なければ最後に出した人から
+/**
+ * @param {DfgState} st
+ * @param {number | null} [next]
+ */
 function clearField(st, next = null) {
   st.field = null;
   st.passed = {};
@@ -512,15 +647,20 @@ function clearField(st, next = null) {
   st.shibari = null;
   if (!activePlayers(st).length) return;
   const who = next ?? st.lead;
-  const at = st.players.indexOf(who);
+  const at = who == null ? -1 : st.players.indexOf(who);
   // 上がってしまった人からは始められないので、その次へ送る
-  st.turn = at >= 0 && st.hands[who].length > 0 ? at : indexOfNextActive(st, at);
+  st.turn = who != null && at >= 0 && st.hands[who].length > 0 ? at : indexOfNextActive(st, at);
 }
 
+/** @param {DfgState} st */
 function activePlayers(st) {
   return st.players.filter((p) => st.hands[p].length > 0);
 }
 
+/**
+ * @param {DfgState} st
+ * @param {number} from
+ */
 function indexOfNextActive(st, from) {
   const n = st.players.length;
   for (let i = 1; i <= n; i++) {
@@ -530,12 +670,20 @@ function indexOfNextActive(st, from) {
   return from;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ */
 function nextActive(st, me) {
   return st.players[indexOfNextActive(st, st.players.indexOf(me))];
 }
 
 // step 人ぶん進める(5飛ばしで 2 以上になる)。
 // 上がった人と、この場でパスした人は飛ばす。
+/**
+ * @param {DfgState} st
+ * @param {number} step
+ */
 function advance(st, step) {
   const n = st.players.length;
   let at = st.turn;
@@ -553,12 +701,17 @@ function advance(st, step) {
   st.turn = at;
 }
 
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ */
 function goOut(st, me) {
   st.out.push(me);
   st.log.push({ t: 'out', by: me, place: st.out.length });
   // 都落ち: 前回の大富豪が1番に上がれなかった
   if (st.rules.miyakoochi && st.out.length === 1 && st.titles) {
-    const king = st.players.find((p) => st.titles[p] === 'daifugo');
+    const { titles } = st;
+    const king = st.players.find((p) => titles[p] === 'daifugo');
     if (king != null && king !== me && st.hands[king].length > 0) {
       demote(st, king, 'miyakoochi');
     }
@@ -567,6 +720,12 @@ function goOut(st, me) {
 }
 
 // いちばん下へ落とす(都落ち・反則負け)。手札は捨てて、その回から抜ける
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ * @param {DfgWhy} why
+ * @param {string | null} [reason]
+ */
 function demote(st, me, why, reason = null) {
   st.hands[me] = [];
   st.demoted.push({ player: me, why, reason });
@@ -574,11 +733,13 @@ function demote(st, me, why, reason = null) {
   checkFinish(st);
 }
 
+/** @param {DfgState} st */
 function checkFinish(st) {
   if (st.result) return;
   if (activePlayers(st).length <= 1) finish(st);
 }
 
+/** @param {DfgState} st */
 function finish(st) {
   const down = st.demoted.map((d) => d.player);
   const rest = st.players.filter((p) => !st.out.includes(p) && !down.includes(p));
@@ -593,6 +754,10 @@ function finish(st) {
 //
 // **卓の途中で抜けられても回が壊れないようにする。** 抜けた人を残すと
 // その人の番で永久に止まるし、消してしまうと順位が人数ぶん揃わない。
+/**
+ * @param {DfgState} st
+ * @param {number} pid
+ */
 export function retire(st, pid) {
   if (!st || st.result) return st;
   if (!st.players.includes(pid)) return st;
@@ -625,6 +790,10 @@ export function retire(st, pid) {
 // ---- 出せる手 ----
 
 // 空でない部分集合(1つの数字は多くても4枚なので数え上げてよい)
+/**
+ * @param {number[]} arr
+ * @returns {number[][]}
+ */
 function subsets(arr) {
   const out = [];
   for (let mask = 1; mask < (1 << arr.length); mask++) {
@@ -636,6 +805,11 @@ function subsets(arr) {
 }
 
 // k 枚の組み合わせ
+/**
+ * @param {number[]} arr
+ * @param {number} k
+ * @returns {number[][]}
+ */
 function combos(arr, k) {
   if (k === 0) return [[]];
   return subsets(arr).filter((s) => s.length === k);
@@ -643,6 +817,10 @@ function combos(arr, k) {
 
 // いま出せる手を全部並べる。UI の「出せる札」と、先の CPU のために使う。
 // 手札は多くても18枚なので、数え上げても十分速い。
+/**
+ * @param {DfgState} st
+ * @param {number} pid
+ */
 export function legalPlays(st, pid) {
   if (!st || st.result || st.awaiting) return [];
   if (st.players[st.turn] !== pid) return [];
@@ -655,10 +833,16 @@ export function legalPlays(st, pid) {
 // rules / field / revolution / jback / shibari だけで、どれも席ごとの
 // 中身に入っている ── 自分の手札しか知らないクライアントでも、
 // サーバーと同じ答えが出せる(これが出せる札を光らせる仕組み)。
+/**
+ * @param {DfgBoard} view
+ * @param {number[]} [hand]
+ */
 export function playsFor(view, hand = []) {
   const st = view;
   const jokers = hand.filter(isJoker);
+  /** @type {number[][]} */
   const out = [];
+  /** @param {number[]} cards */
   const tryAdd = (cards) => {
     if (!cards.length) return;
     const play = classify(cards, st.rules);
@@ -669,11 +853,12 @@ export function playsFor(view, hand = []) {
 
   // 同じ数字(ジョーカーを混ぜてもよい)。**どちらのジョーカーでも出せる**ので
   // 組み合わせを全部並べる ── 片方しか並べないと、もう1枚が UI で死んで見える。
+  /** @type {Map<number, number[]>} */
   const byRank = new Map();
   for (const c of hand) {
     if (isJoker(c)) continue;
     if (!byRank.has(rankOf(c))) byRank.set(rankOf(c), []);
-    byRank.get(rankOf(c)).push(c);
+    byRank.get(rankOf(c))?.push(c);
   }
   const jokerPicks = [[], ...subsets(jokers)];
   for (const group of byRank.values()) {
@@ -712,8 +897,13 @@ export function playsFor(view, hand = []) {
 // shibari)を全部入れてあるので、クライアントは自分の手札だけで
 // 「出せるか」をサーバーと同じ答えで出せる。項目を減らすときは、
 // この約束が崩れていないか確かめること。
+/**
+ * @param {DfgState} st
+ * @param {number} pid
+ */
 export function viewFor(st, pid) {
   if (!st) return null;
+  /** @type {Record<number, number>} */
   const counts = {};
   for (const p of st.players) counts[p] = st.hands[p].length;
   return {

@@ -4,6 +4,7 @@
 // app は main.js の窓口(読むだけ。中身は main.js の `const app`)。
 
 /** @import { App } from '../app.d.ts' */
+/** @import { DfgView } from '../island.d.ts' */
 /** @import { ContestView } from '../types.d.ts' */
 
 import {
@@ -29,6 +30,7 @@ export function createDaifugoPanel(app) {
   let dfgRulesOpen = false;
   let dfgSeated = false;    // 円卓に座らせたか
 
+  /** @returns {DfgView | null} */
   const dfgTable = () => (app.contest?.kind === 'daifugo' ? app.contest.table : null);
 
   // 卓の音。**届いた中身の差分から鳴らす。** 自分の操作だけで鳴らすと、
@@ -40,7 +42,7 @@ export function createDaifugoPanel(app) {
   let dfgLog = null;        // 前に見た記録の窓(しぐさの差分に使う)
   let dfgLogGame = 0;
   /**
-   * @param {ContestView | null} t
+   * @param {DfgView | null} t
    * @param {number | null} seat
    */
   function dfgSounds(t, seat) {
@@ -48,7 +50,7 @@ export function createDaifugoPanel(app) {
     const now = t
       ? {
         turn: t.turn, out: t.out.length, field: t.field?.cards.join(',') ?? '',
-        game: t.game, rev: !!t.revolution, iOut: t.out.includes(seat),
+        game: t.game, rev: !!t.revolution, iOut: seat != null && t.out.includes(seat),
       }
       : null;
     dfgPrev = now;
@@ -78,13 +80,13 @@ export function createDaifugoPanel(app) {
   }
 
   // 選んでいる札が、いま出せるか。出せない理由も返す(ボタンの下に出す)
-  /** @param {ContestView} t */
+  /** @param {DfgView} t */
   function dfgCheck(t) {
     if (!t || !dfgSel.length) return { ok: false, why: '' };
     const play = classify(dfgSel, t.rules);
     if (!play) return { ok: false, why: 'その組み合わせでは出せません' };
     if (!beatsField(t, play, dfgSel)) return { ok: false, why: '場より強くありません' };
-    if (!fitsShibari(t, play)) {
+    if (t.shibari && !fitsShibari(t, play)) {
       return { ok: false, why: `しばり中(${t.shibari.map((/** @type {number} */ x) => DFG_SUITS[x]).join('')})` };
     }
     // 反則負けになる手は止めない(公式どおり出せる)。代わりに必ず警告を出す
@@ -98,7 +100,7 @@ export function createDaifugoPanel(app) {
   // (turnRemain)も、もともと全員に配られている ── 各自の画面が同じ表を
   // 見て同じ演出を出すので、席ごとにずれない。
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    */
   function dfgScene(t, seat) {
@@ -106,7 +108,7 @@ export function createDaifugoPanel(app) {
     const who = t.awaiting ? t.awaiting.player : t.turn;
     const idx = who == null ? null : t.players.indexOf(who);
     const remain = (app.contest?.turnRemain ?? 0) / DFG_AUTO_MS;
-    app.walk.setTableTurn(idx < 0 ? null : idx, who === seat, remain, who);
+    app.walk.setTableTurn(idx == null || idx < 0 ? null : idx, who === seat, remain, who);
     app.walk.setTableHands(t.counts);
     // 出す/パス/上がり のしぐさ。**届いた記録の差分から出す** ──
     // 自分の操作だけで出すと、相手が打ったときに誰も動かない。
@@ -150,7 +152,7 @@ export function createDaifugoPanel(app) {
   }
 
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    * @param {boolean} mine
    */
@@ -171,7 +173,7 @@ export function createDaifugoPanel(app) {
       `<span>${t.game}回戦</span>${turn}${clock}${flags.join('')}`);
   }
 
-  /** @param {ContestView} t */
+  /** @param {DfgView} t */
   function renderDfgField(t) {
     const el = document.getElementById('dfg-field');
     const html = t.field
@@ -181,7 +183,7 @@ export function createDaifugoPanel(app) {
   }
 
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    */
   function renderDfgSeats(t, seat) {
@@ -201,7 +203,7 @@ export function createDaifugoPanel(app) {
   // 手札。**中身が変わったときだけ組み直す。** 選ぶたびに作り直すと、
   // 指が離れる前に節点が入れ替わってタップが消える(src/render/dom.js)。
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    */
   function renderDfgHand(t, seat) {
@@ -232,7 +234,7 @@ export function createDaifugoPanel(app) {
   // カード交換は自分の手が勝手に減る場面なので、黙って止まっていると
   // 「固まった」ようにしか見えない。
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    */
   function dfgWaitNote(t, seat) {
@@ -256,7 +258,7 @@ export function createDaifugoPanel(app) {
   }
 
   /**
-   * @param {ContestView} t
+   * @param {DfgView} t
    * @param {number | null} seat
    * @param {boolean} mine
    * @param {boolean} waiting
@@ -264,7 +266,7 @@ export function createDaifugoPanel(app) {
   function renderDfgAct(t, seat, mine, waiting) {
     const el = document.getElementById('dfg-act');
     const note = document.getElementById('dfg-note');
-    if (waiting) {
+    if (waiting && t.awaiting) {
       const a = t.awaiting;
       setHTML(note, `${dfgWaitNote(t, seat)}(${dfgSel.length}/${a.count})`);
       setHTML(el, `<button class="primary" data-act="dfg-pick" ${dfgSel.length === a.count ? '' : 'disabled'}>きめる</button>`);

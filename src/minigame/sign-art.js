@@ -1,3 +1,4 @@
+// @ts-check
 // 看板の字を焼く。**THREE も DOM も知らない** ── canvas の ctx だけ受け取るので、
 // 記録用の偽 ctx でテストできる(render/minimap.js と同じ手)。
 //
@@ -33,14 +34,25 @@ export const GRAIN = [122, 84, 44];   // 木目(濃さは1本ごとに変える)
 export const FRAME = 'rgba(96, 62, 28, 0.55)';
 
 // 板の実寸(w×h)から canvas の大きさを決める。**縦横比は板のまま**
+/**
+ * @param {number} w
+ * @param {number} h
+ */
 export function signCanvasSize(w, h) {
   const k = Math.min(PX_PER_UNIT, MAX_PX / Math.max(w, h));
   // 8の倍数に丸める(縦横比はほぼそのまま。端数で1px ずれるのを避ける)
+  /** @param {number} v */
   const r = (v) => Math.max(8, Math.round((v * k) / 8) * 8);
   return { w: r(w), h: r(h) };
 }
 
 // 字間を入れたときの一行の幅。measure(ch) はその字1つぶんの幅
+/**
+ * @param {(ch: string) => number} measure
+ * @param {string} text
+ * @param {number} px
+ * @param {number} track
+ */
 export function lineWidth(measure, text, px, track) {
   const chars = [...text];
   if (!chars.length) return 0;
@@ -53,6 +65,12 @@ export function lineWidth(measure, text, px, track) {
 
 // 幅に収まるまで字を小さくする。width(px) は「その大きさで描いたときの一行の幅」。
 // **収まるまで縮める**ので、島ごとに文言の長さが違っても板からはみ出さない。
+/**
+ * @param {(px: number) => number} width
+ * @param {number} maxWidth
+ * @param {number} startPx
+ * @param {number} [minPx]
+ */
 export function fitPx(width, maxWidth, startPx, minPx = 6) {
   let px = Math.round(startPx);
   while (px > minPx && width(px) > maxWidth) px -= 1;
@@ -61,6 +79,11 @@ export function fitPx(width, maxWidth, startPx, minPx = 6) {
 
 // 一行ぶん。**字ごとに置く**(字間を入れるため)。
 // 彫ったように見せるため、下へずらした明るい色を先に敷いてから字を重ねる。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {string} text
+ * @param {{ cx: number, cy: number, px: number, track: number, weight?: number }} opts
+ */
 export function drawLine(ctx, text, { cx, cy, px, track, weight = 700 }) {
   const chars = [...text];
   if (!chars.length) return;
@@ -82,6 +105,7 @@ export function drawLine(ctx, text, { cx, cy, px, track, weight = 700 }) {
 
 // ばらつきの種。**Math.random は使わない** ── 撮り直すたびに木目が変わると、
 // 見た目を見比べられない(遊びの乱数は state.rng。ここは絵なので固定の式で足りる)
+/** @param {number} n */
 function jitter(n) {
   const v = Math.sin(n * 12.9898) * 43758.5453;
   return v - Math.floor(v);
@@ -89,6 +113,11 @@ function jitter(n) {
 
 // 板の地。木目と、彫り込んだ縁。**無地の1色をやめる** ── 塗りつぶしただけの
 // 板は、字を直しても「間に合わせ」に見える。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} W
+ * @param {number} H
+ */
 export function drawBoard(ctx, W, H) {
   ctx.fillStyle = WOOD;
   ctx.fillRect(0, 0, W, H);
@@ -113,6 +142,10 @@ export function drawBoard(ctx, W, H) {
 }
 
 // 看板ぜんぶ。canvas の大きさは呼ぶ側が signCanvasSize で決めておく。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {[string, string]} opts
+ */
 export function drawSign(ctx, [big, small]) {
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;

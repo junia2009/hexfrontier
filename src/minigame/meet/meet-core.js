@@ -1,3 +1,4 @@
+// @ts-check
 // 散策部屋の「集まり」の進行の器。
 //
 // 島ごとに何が開かれるかは src/minigame/meets.js の表で決まり、その中身
@@ -10,6 +11,9 @@
 // 器が持つのは受付と時間だけ:
 //   idle → (誰か入る) entry → (誰かが始める) running → (時間切れ) result → …
 // 得点の中身と順位の付け方は、継承したほうが _score / rankRows で決める。
+
+/** @import { CpuCtx, MeetOpts, MeetReply, RankRow } from '../../island.d.ts' */
+/** @import { ContestView, GameState } from '../../types.d.ts' */
 
 import { CpuCrowd, CPU_MAX } from './cpu.js';
 import { WALK_SEATS } from '../remote-st.js';
@@ -25,12 +29,17 @@ export const MIN_PLAYERS = 2;
 export { CPU_MAX };
 
 export class MeetCore {
-  constructor({ ms, resultMs = RESULT_MS, minPlayers = MIN_PLAYERS } = {}) {
+  /** @param {MeetOpts} [opts] */
+  constructor({ ms = 0, resultMs = RESULT_MS, minPlayers = MIN_PLAYERS } = {}) {
+    this.kind = '';                    // 継承先が決める
     this.ms = ms;
     this.resultMs = resultMs;
     this.minPlayers = minPlayers;
+    /** @type {'idle' | 'entry' | 'running' | 'result'} */
     this.phase = 'idle';
+    /** @type {Set<number>} */
     this.entries = new Set();          // エントリーした席(CPU も含む)
+    /** @type {Map<number, any>} */
     this.scores = new Map();           // seat -> 継承先が決める中身
     this.endsAt = 0;                   // running/result の締め切り
     this.round = 0;                    // 何回目か(画面の作り直しの合図)
@@ -40,11 +49,34 @@ export class MeetCore {
     // 名前も、人の席とまったく同じ道を通る。
     this.hostSeat = -1;
     this.cpuCount = 0;
+    /** @type {Set<number>} */
     this.taken = new Set();            // 人が座っている席
+    /** @type {Set<number>} */
     this.cpus = new Set();             // CPU が座っている席
+    /** @type {CpuCrowd | null} */
     this.crowd = null;                 // 体を動かすほう(島を渡されたら効く)
+    /** @type {GameState | null} */
     this.island = null;                // 島の形(渡されるまで体は出ない)
   }
+
+  // ---- 継承先が埋めるところ(要るものだけ)----
+
+  /** @param {number} _now 席ごとの記録の始まり @returns {Record<string, any>} */
+  _score(_now) { return {}; }
+  /** @param {number} _now 回が始まった */
+  _onStart(_now) {}
+  /** @param {number} _now 回が終わった */
+  _onEnd(_now) {}
+  /** @param {number} _now 1コマ進める。true なら時間を待たずに終わり @returns {boolean} */
+  _step(_now) { return false; }
+  /** @param {number} _now CPU が体を動かすのに見るもの @returns {CpuCtx} */
+  _cpuCtx(_now) { return {}; }
+  /** @param {number} _now CPU の記録・手 */
+  _cpuPlay(_now) {}
+  /** @param {number} _now 順位表 @returns {RankRow[]} */
+  rankRows(_now) { return []; }
+  /** @param {number} _now 配る中身に足すもの @returns {Record<string, any>} */
+  _extraView(_now) { return {}; }
 
   get running() { return this.phase === 'running'; }
 
@@ -59,23 +91,31 @@ export class MeetCore {
 
   // ルールや CPU の数を決められる人。**クライアントの言い分ではなく
   // 部屋の名簿から渡す**(room-do がホストの席を取る)。
+  /** @param {number} seat */
   setHost(seat) {
     this.hostSeat = Number.isInteger(seat) ? seat : -1;
   }
 
   // 人が座っている席。ここを避けて CPU を置く
+  /** @param {number[] | null | undefined} seats */
   setTaken(seats) {
     this.taken = new Set((seats ?? []).filter((s) => Number.isInteger(s) && s >= 0));
     this._syncCpu();
   }
 
   // 島の形。渡すと CPU が体を持って島を歩く(渡さなければ順位表だけ)
+  /** @param {GameState | null} state */
   setIsland(state) {
     this.island = state ?? null;
     this._crowd().setIsland(state);
   }
 
   // 何人入れるか。オーナーだけ、始まる前だけ。
+  /**
+   * @param {number} seat
+   * @param {unknown} n
+   * @returns {MeetReply}
+   */
   setCpuCount(seat, n) {
     if (seat !== this.hostSeat) return { error: 'CPU を決めるのはホストです' };
     if (this.phase === 'running') return { error: '始まってからは変えられません' };
@@ -86,7 +126,7 @@ export class MeetCore {
   }
 
   _crowd() {
-    if (!this.crowd) this.crowd = new CpuCrowd(this.kind, { seed: this.cpuSeed ?? 1 });
+    if (!this.crowd) this.crowd = new CpuCrowd(this.kind, { seed: 1 });
     return this.crowd;
   }
 
@@ -105,6 +145,7 @@ export class MeetCore {
       if (this.taken.has(s)) { this.cpus.delete(s); this.dropSeat(s); }
     }
     if (this.phase === 'running') { this._crowd().sync([...this.cpus]); return; }
+    /** @type {number[]} */
     const want = [];
     for (let s = WALK_SEATS - 1; s >= 0 && want.length < this.cpuCount; s--) {
       if (!this.taken.has(s)) want.push(s);
@@ -121,10 +162,11 @@ export class MeetCore {
   }
 
   // CPU を動かす。tick から毎回呼ぶ(継承先が中身を足す)
+  /** @param {number} now */
   cpuStep(now) {
     if (!this.cpus.size) return;
-    this._crowd().step(now, this._cpuCtx?.(now) ?? {});
-    this._cpuPlay?.(now);
+    this._crowd().step(now, this._cpuCtx(now));
+    this._cpuPlay(now);
   }
 
   // CPU の体。位置リレーに差し込む形で返す
@@ -139,6 +181,11 @@ export class MeetCore {
 
   // ---- 受付 ----
 
+  /**
+   * @param {number} seat
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   enter(seat, now = Date.now()) {
     if (!(seat >= 0)) return { error: '席がありません' };
     // 結果を見ている最中に入ったら、次の回の受付を始める
@@ -149,6 +196,10 @@ export class MeetCore {
     return { ok: true };
   }
 
+  /**
+   * @param {number} seat
+   * @returns {MeetReply}
+   */
   leave(seat) {
     if (this.phase === 'running') return { error: '開催中は取り消せません' };
     if (this.cpus.has(seat)) return { error: 'CPU は取り消せません' };
@@ -160,6 +211,11 @@ export class MeetCore {
   }
 
   // エントリーした人なら誰でも始められる(ホストを待たない)
+  /**
+   * @param {number} seat
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   start(seat, now = Date.now()) {
     if (this.phase !== 'entry') return { error: 'いま始められません' };
     if (!this.entries.has(seat)) return { error: 'エントリーしていません' };
@@ -171,12 +227,19 @@ export class MeetCore {
     this.endsAt = now + this.ms;
     this.scores = new Map();
     for (const s of this.entries) this.scores.set(s, this._score(now));
-    this._onStart?.(now);
+    this._onStart(now);
     return { ok: true };
   }
 
   // 器が受ける操作。**継承先は自分のぶんだけ見て、残りをここへ落とす。**
   // 受付・開始・CPU の人数はどの遊びでも同じなので、4か所に書き写さない。
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(seat, what, msg, now = Date.now()) {
     if (what === 'enter') return this.enter(seat, now);
     if (what === 'leave') return this.leave(seat);
@@ -195,13 +258,13 @@ export class MeetCore {
     this.cpuStep(now);
     if (this.phase === 'running') {
       // 継承先が「時間前に終わらせたい」ときは true を返す(最後のひとり等)
-      const early = this._step?.(now) === true;
+      const early = this._step(now) === true;
       if (early || now >= this.endsAt) {
         this.phase = 'result';
         // 締め切りを結果の表示時間で上書きするので、**先に**終わった時刻を
         // 継承先へ渡す ── 渡さないと、結果を見せている 25 秒のあいだ
         // 「まだ生きている人」の記録が伸び続けて、順位が動く。
-        this._onEnd?.(now);
+        this._onEnd(now);
         this.endsAt = now + this.resultMs;
         return true;
       }
@@ -215,6 +278,7 @@ export class MeetCore {
   }
 
   // 部屋から抜けた人。開催中でも点は残さない(居ない人が優勝すると変)
+  /** @param {number} seat */
   dropSeat(seat) {
     // || で繋ぐと短絡して、席は消えても点が残る(実際そうなっていた)
     const inEntries = this.entries.delete(seat);
@@ -251,12 +315,21 @@ export class MeetCore {
   // 配る側(room-do)は1通だけ作って全員へ送れる。
   get perSeat() { return false; }
 
+  /**
+   * @param {number} seat
+   * @param {number} [now]
+   * @returns {ContestView}
+   */
   viewFor(seat, now = Date.now()) {
     return this.view(now);
   }
 
   // 残り時間は「ミリ秒」で配る。締め切りの時刻を配ると、端末の時計が
   // ずれている人だけ違う残り時間を見ることになる。
+  /**
+   * @param {number} [now]
+   * @returns {ContestView}
+   */
   view(now = Date.now()) {
     return {
       kind: this.kind,
@@ -274,7 +347,7 @@ export class MeetCore {
       cpuCount: this.cpuCount,
       cpuMax: CPU_MAX,
       cpus: this.cpuRoster(),
-      ...(this._extraView?.(now) ?? {}),
+      ...this._extraView(now),
     };
   }
 
@@ -293,6 +366,10 @@ export class MeetCore {
   }
 
   // 継承先の static fromJSON から呼ぶ。器のぶんだけ書き戻す。
+  /**
+   * @param {any} o
+   * @returns {this}
+   */
   _load(o) {
     if (!o) return this;
     this.phase = PHASES.includes(o.phase) ? o.phase : 'idle';
@@ -304,7 +381,7 @@ export class MeetCore {
     // ときに CPU が人として数えられ(humanEntries)、人が全員抜けた回が
     // いつまでも畳まれない。座り直しは setTaken のあとの _syncCpu がやる。
     this.cpuCount = Math.max(0, Math.min(CPU_MAX, Number(o.cpuCount) || 0));
-    this.cpus = new Set((o.cpus ?? []).filter((s) => Number.isInteger(s) && s >= 0));
+    this.cpus = new Set((o.cpus ?? []).filter((/** @type {any} */ s) => Number.isInteger(s) && s >= 0));
     this._crowd().sync([...this.cpus]);
     this._syncCpu();
     return this;

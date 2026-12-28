@@ -1,3 +1,4 @@
+// @ts-check
 // 棒人間の「動き」だけを切り出したもの。
 //
 // ここは THREE を一切使わない ── ground.js と同じ理由で、
@@ -6,6 +7,8 @@
 //  three を import した瞬間にテストが落ちる)。
 //
 // 見た目(メッシュ・歩行アニメーション)は walker.js が持つ。
+
+/** @import { BlockAt, GroundAt, Step, Stick } from '../island.d.ts' */
 
 import { slideVelocity } from './obstacles.js';
 import { s as sc } from './scale.js';
@@ -91,6 +94,10 @@ export const FOOT_RATE = 0.8;
 export class WalkerMotion {
   // groundAt(x, z) → { y, ok }。ok が false なら「そこは地面でない」
   // blockAt: obstacles.js の makeBlocker() の戻り値(省略可)
+  /**
+   * @param {GroundAt} groundAt
+   * @param {BlockAt | null} [blockAt]
+   */
   constructor(groundAt, blockAt = null) {
     this.groundAt = groundAt;
     this.blockAt = blockAt;
@@ -144,6 +151,11 @@ export class WalkerMotion {
   // 地面の高さへ、1 フレームぶんだけ寄せる。
   // 空中(跳んでいる・落ちている)では寄せずに合わせる ── 下の地面が
   // 変わっても体は放物線どおりに動くべきで、着地の高さは足し算で出る。
+  /**
+   * @param {number} groundY
+   * @param {number} step
+   * @param {boolean} grounded
+   */
   _footTo(groundY, step, grounded) {
     if (!grounded) { this.footY = groundY; return this.footY; }
     const max = FOOT_RATE * step;
@@ -153,12 +165,21 @@ export class WalkerMotion {
   }
 
   // 落ちたときに戻る場所。pin を立てると、そのあと接地しても書き換わらない
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {{ pin?: boolean }} [opts]
+   */
   setRespawn(x, z, { pin = false } = {}) {
     this.respawn.x = x;
     this.respawn.z = z;
     this.respawnPinned = pin;
   }
 
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   setPosition(x, z) {
     this.pos.x = x;
     this.pos.z = z;
@@ -195,21 +216,31 @@ export class WalkerMotion {
   // 1回の刻みは MAX_STEP まで。dt がそれより長いときは刻んで回す ──
   // ただ切り詰めると、フレームが出ない端末で全部がスローモーションになる
   // (ジャンプの滞空だけ妙に長い、など)。
+  /**
+   * @param {number} dt
+   * @param {Stick} input
+   * @param {number} camYaw
+   * @returns {Step}
+   */
   update(dt, input, camYaw) {
     const total = Math.min(Math.max(dt, 0), MAX_DT);
     const n = Math.max(1, Math.ceil(total / MAX_STEP));
     const step = total / n;
 
-    let out = null;
-    for (let i = 0; i < n; i++) {
-      const r = this._step(step, input, camYaw);
-      out = out ? mergeStep(out, r) : r;
-      // 復帰したら、その回はそこで打ち切る(戻った直後にまた進めない)
-      if (r.respawned) break;
+    let out = this._step(step, input, camYaw);
+    // 復帰したら、その回はそこで打ち切る(戻った直後にまた進めない)
+    for (let i = 1; i < n && !out.respawned; i++) {
+      out = mergeStep(out, this._step(step, input, camYaw));
     }
     return out;
   }
 
+  /**
+   * @param {number} step
+   * @param {Stick} input
+   * @param {number} camYaw
+   * @returns {Step}
+   */
   _step(step, input, camYaw) {
     // 入力をカメラ基準からワールド基準へ
     const mag = Math.min(1, Math.hypot(input.x, input.y));
@@ -372,6 +403,11 @@ export class WalkerMotion {
 // 刻んで回した結果をまとめる。
 // 起きたこと(踏み切った・着地した・復帰した)は1回でも起きたら起きた扱い、
 // 状態(高さ・速さ)は最後の刻みのものを採る。
+/**
+ * @param {Step} a
+ * @param {Step} b
+ * @returns {Step}
+ */
 function mergeStep(a, b) {
   return {
     ...b,
@@ -384,6 +420,10 @@ function mergeStep(a, b) {
 
 // フレームレートに依らない追従係数。
 // dt を直に掛けると、低フレームでは 1 を超えて「瞬間移動」になる。
+/**
+ * @param {number} rate
+ * @param {number} dt
+ */
 export function smooth(rate, dt) {
   return 1 - Math.exp(-rate * dt);
 }
@@ -400,6 +440,7 @@ export const CAM_FOLLOW = 0.35;
 // **真横から手前を 0 にするのが要**。ここを 1 のままにしていたので、
 // 下に倒しっぱなしにすると本人もカメラも回り続けていた
 // (実測 2 秒で 570° ── 1.6 周)。
+/** @param {Stick} input */
 export function camFollow(input) {
   const mag = Math.hypot(input.x, input.y);
   if (!(mag > 1e-6)) return 0;
@@ -409,12 +450,18 @@ export function camFollow(input) {
 // 0〜1 の進み具合を、両端で速度 0 になる曲線にならす(smoothstep)。
 // 瞬間移動のかわりに「寄せる」ときに使う ── 線形だと動き出しと止まりぎわに
 // 角が立ち、そこで「ガク」と引っかかって見える。
+/** @param {number} k */
 export function ease01(k) {
   const t = k <= 0 ? 0 : (k >= 1 ? 1 : k);
   return t * t * (3 - 2 * t);
 }
 
 // a から b へ、最短回りで最大 max ラジアン近づける
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} max
+ */
 export function approachAngle(a, b, max) {
   let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   if (d > max) d = max;

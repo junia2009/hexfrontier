@@ -1,3 +1,4 @@
+// @ts-check
 // 飾りを置く前の「下見」。**どこへ・どちら向きに置くかを、置く前に決める。**
 //
 // THREE も DOM も知らない(位置と向きの計算だけ)ので、テストから直接読める。
@@ -18,6 +19,8 @@
 // 自分が体ごと横に踏み直すしかなかった ── 前後は正面を向いたまま刻めるのに、
 // 横だけ足で踏み直すので、同じ細かさで合わせられない
 // (「前後ろはとてもやりやすいが、横の微調整がやりにくい」)。
+
+/** @import { DecorAim, Place } from '../island.d.ts' */
 
 import { s as sc } from './scale.js';
 import { PLACE_AHEAD, cleanLook, lookCount } from './decor.js';
@@ -48,10 +51,16 @@ export const TURN_STEPS = Math.round((Math.PI * 2) / TURN_STEP);
 // 下見のはじまり。**遠さも横も向きも柄も、今までと同じところから始める** ──
 // 何も触らずに「置く」を押した人には、今までとまったく同じ場所に、
 // はじめの柄で置かれる。
+/** @param {string} id */
 export function newAim(id) {
   return { id, away: PLACE_AHEAD, side: 0, turn: 0, look: 0 };
 }
 
+/**
+ * @param {number} v
+ * @param {number} lo
+ * @param {number} hi
+ */
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // 動かせる軸。[いちばん近い/小さい, いちばん遠い/大きい, 1回ぶんの刻み]
@@ -63,6 +72,12 @@ const AXES = {
   side: [-SIDE_MAX, SIDE_MAX, SIDE_STEP],
 };
 
+/**
+ * @template {DecorAim | null} T
+ * @param {T} aim
+ * @param {'away' | 'side'} key
+ * @param {number} d
+ */
 function shift(aim, key, d) {
   if (!aim) return aim;
   const [lo, hi, step] = AXES[key];
@@ -71,6 +86,11 @@ function shift(aim, key, d) {
 }
 
 // 遠さを刻む。d は +1(遠く)か -1(近く)。帯の外へは出さない
+/**
+ * @template {DecorAim | null} T
+ * @param {T} aim
+ * @param {number} d
+ */
 export function aimNudge(aim, d) {
   return shift(aim, 'away', d);
 }
@@ -78,6 +98,11 @@ export function aimNudge(aim, d) {
 // 横へ刻む。d は +1(右)か -1(左)。**正面と直角に動かす** ──
 // 世界の東西ではなく、いま自分が向いている向きから見た左右
 // (振り向いてから押しても、画面の中では同じ側へ動く)。
+/**
+ * @template {DecorAim | null} T
+ * @param {T} aim
+ * @param {number} d
+ */
 export function aimSide(aim, d) {
   return shift(aim, 'side', d);
 }
@@ -87,6 +112,11 @@ export function aimSide(aim, d) {
 // **角度を足し引きしない。刻みの番号で数える。** 足していくと誤差が残って、
 // 24回まわしても 0 に戻らない(6.2831853071795845 で止まった。実測)。
 // 番号なら、ひとまわりでぴたりと元の向きに帰る。
+/**
+ * @template {DecorAim | null} T
+ * @param {T} aim
+ * @param {number} d
+ */
 export function aimTurn(aim, d) {
   if (!aim) return aim;
   const i = Math.round(aim.turn / TURN_STEP) + Math.sign(d);
@@ -97,6 +127,11 @@ export function aimTurn(aim, d) {
 //
 // **柄の無い品では何も起きない。** 貝がらや錨のように1つしか柄が無いものは、
 // 押しても変わらない ── ボタン自体も canLook で押せなくしてある。
+/**
+ * @template {DecorAim | null} T
+ * @param {T} aim
+ * @param {number} d
+ */
 export function aimLook(aim, d) {
   if (!aim) return aim;
   const n = lookCount(aim.id);
@@ -105,6 +140,7 @@ export function aimLook(aim, d) {
   return { ...aim, look: i };
 }
 
+/** @param {DecorAim | null} aim */
 export function canLook(aim) {
   return !!aim && lookCount(aim.id) > 1;
 }
@@ -119,6 +155,10 @@ export function canLook(aim) {
 // はじめ (cos, -sin) にしたら、「みぎ」で見本が**画面の左**へ動いた
 // (正面を向いて 中 195px → みぎ 103px。どの向きでも同じだった)。
 // 符号を逆にしたのがこれ ── side が + で画面の右。
+/**
+ * @param {DecorAim | null} aim
+ * @param {Place | null} at
+ */
 export function aimSpot(aim, at) {
   if (!aim || !at) return null;
   const side = aim.side ?? 0;
@@ -136,11 +176,19 @@ export function aimSpot(aim, at) {
 // **端の判定を2度書かない** ── 「押したら何か変わるか」を動かす関数自身に
 // 聞く。別に書くと、帯を動かしたときに片方だけ直して食い違う
 // (端ぴったりの誤差を吸う 1e-9 も要らなくなる)。
+/**
+ * @param {DecorAim | null} aim
+ * @param {number} d
+ */
 export function canNudge(aim, d) {
   if (!aim) return false;
   return aimNudge(aim, d).away !== aim.away;
 }
 
+/**
+ * @param {DecorAim | null} aim
+ * @param {number} d
+ */
 export function canSide(aim, d) {
   if (!aim) return false;
   return aimSide(aim, d).side !== (aim.side ?? 0);

@@ -1,3 +1,4 @@
+// @ts-check
 // 円卓の演出に要る計算。**THREE を使わない**ので、テストから読める。
 //
 // 絵を出すのは table.js(卓の上)と remote-view.js(座っている人)で、
@@ -6,6 +7,8 @@
 // **通信には何も足さない。** daifugo.js の viewFor が全員に配っている
 // counts / turn / passed / out / log だけで、演出は全部組み立てられる ──
 // 隠し情報を増やさずに済むし、みんなの画面で同じ演出が出る。
+
+/** @import { DfgLog, TableAct } from '../island.d.ts' */
 
 // ---- 届いた記録の差分 ----
 
@@ -16,7 +19,12 @@
 // 長いほうから試すこと ── 短いほうから見ると、同じ内容の記録
 // (別の周回の同じ人のパスなど)にたまたま合って、まだ見ていない
 // 出来事を見たことにしてしまう。
+/** @type {(keyof DfgLog)[]} */
 const LOG_KEYS = ['t', 'by', 'from', 'to', 'n', 'place', 'on', 'reason', 'forced'];
+/**
+ * @param {DfgLog | undefined} a
+ * @param {DfgLog | undefined} b
+ */
 function sameEntry(a, b) {
   if (!a || !b) return false;
   if (a.t !== b.t) return false;
@@ -27,6 +35,10 @@ function sameEntry(a, b) {
   return String(a.cards ?? '') === String(b.cards ?? '');
 }
 
+/**
+ * @param {DfgLog[] | null | undefined} prevLog
+ * @param {DfgLog[] | null | undefined} log
+ */
 export function newLogEntries(prevLog, log) {
   const b = log ?? [];
   const a = prevLog ?? [];
@@ -47,6 +59,10 @@ export function newLogEntries(prevLog, log) {
 // 残り時間の弧。n 本のうち何本を光らせるか。
 // **切り上げる** ── 切り捨てだと、残っているのに全部消えた瞬間ができて
 // 「もう時間切れ?」と見える。0 になるのは本当に 0 のときだけにする。
+/**
+ * @param {number} k
+ * @param {number} n
+ */
 export function arcSegments(k, n) {
   if (!(k > 0)) return 0;
   return Math.max(1, Math.min(n, Math.ceil(k * n)));
@@ -72,6 +88,7 @@ const X_SPAN = 1.15;
 
 // n 枚を扇に並べたときの、1枚ずつの角度と横ずれ。
 // 枚数が少ないときは広げず、多いときも FAN_SPREAD / X_SPAN に収める。
+/** @param {number} n */
 export function fanLayout(n) {
   const show = Math.max(0, Math.min(FAN_MAX, Math.round(n)));
   if (!show) return [];
@@ -91,7 +108,9 @@ export function fanLayout(n) {
 // 見た目の担当が知っていればよい形に均す。
 //
 // play/pass/out だけが「体の動き」で、ほかは場の演出。
+/** @param {DfgLog[] | null | undefined} entries */
 export function actsFrom(entries) {
+  /** @type {TableAct[]} */
   const out = [];
   for (const e of entries ?? []) {
     if (e.t === 'play') out.push({ kind: 'play', seat: e.by, cards: e.cards ?? [] });
@@ -102,10 +121,11 @@ export function actsFrom(entries) {
     else if (e.t === 'shibari') out.push({ kind: 'shibari' });
     else if (e.t === 'reverse') out.push({ kind: 'reverse', seat: e.by });
     else if (e.t === 'clear') out.push({ kind: 'clear', seat: e.by });
-    else if (e.t === 'foul' || e.t === 'retire') out.push({ kind: 'lose', seat: e.by });
+    else if (e.t === 'foul') out.push({ kind: 'lose', seat: e.by });
   }
   return out;
 }
 
 // しぐさの長さ(秒)。pose.js と table-fx.js で同じ数字を使う
+/** @type {Record<string, number>} */
 export const ACT_MS = { play: 0.85, pass: 0.70, win: 1.60, think: 0 };

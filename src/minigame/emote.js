@@ -1,3 +1,4 @@
+// @ts-check
 // エモート(その場でする短い身ぶり)の一覧。
 //
 // THREE を使わない。姿勢そのものは pose.js の emotePose が作る。
@@ -20,6 +21,7 @@ export const EMOTES = [
 
 const BY_ID = new Map(EMOTES.map((e) => [e.id, e]));
 
+/** @param {number} id */
 export function emoteById(id) {
   return BY_ID.get(id) ?? null;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // 棒人間の姿勢(関節の角度)の計算。
 //
 // THREE を使わず、数値だけを返す。walker.js がこれをメッシュに流し込む。
@@ -6,6 +7,8 @@
 // 入れた値がそのまま残り続ける ── 実際、海に落ちたあと足の開き(rootZ)を
 // 歩く姿勢が書き戻しておらず、上がってきても足が交差したままになっていた。
 // test/minigame.test.js が「全ての姿勢の項目が揃っていること」を見ている。
+
+/** @import { FishPoseInput, Pose, XYZ } from '../island.d.ts' */
 
 // s は各姿勢の中で左右の符号にも使っている名前なので、別名で取り込む
 import { s as sc, HIP_Y, THIGH, SHIN, SOLE_DROP, SOLE_AHEAD } from './scale.js';
@@ -45,12 +48,21 @@ export const LEG_LEN = sc(HIP_Y);
 // 上がる」で済ませようとしたが、靴が足首より前と下に付いているぶんが
 // 抜けていて、実機で測ると接地しているはずの足が 0.012 も上下していた。
 // 当てずっぽうをやめて、本物のつなぎ目をそのまま計算する。
+/**
+ * @param {number} y
+ * @param {number} z
+ * @param {number} a
+ */
 const rotX = (y, z, a) => ({
   y: y * Math.cos(a) - z * Math.sin(a),
   z: y * Math.sin(a) + z * Math.cos(a),
 });
 
 // 腰を原点としたときの足の裏。y は下が負、z は前が正。
+/**
+ * @param {number} rootX
+ * @param {number} knee
+ */
 export function solePos(rootX, knee) {
   const hip = rotX(-sc(THIGH), 0, rootX);
   const foot = rotX(-sc(SHIN) - sc(SOLE_DROP), sc(SOLE_AHEAD), rootX + knee);
@@ -58,6 +70,10 @@ export function solePos(rootX, knee) {
 }
 
 // 足の裏の、地面からの高さ(腰が LEG_LEN の高さにあるとして)
+/**
+ * @param {number} rootX
+ * @param {number} knee
+ */
 export const soleHeight = (rootX, knee) => LEG_LEN + solePos(rootX, knee).y;
 
 // 足が1歩で前後に動く距離。腰を ±LEG_SWING 振ったときの足先の移動量。
@@ -90,6 +106,7 @@ const RUN_SWING = 1.15;   // 全力での腰の振り(歩きは 0.78)
 const RUN_SLIP = 2.0;     // 全力での 1歩 ÷ 足の振れ幅(歩きは 1.8)
 
 // 駆け足の度合い。gait 1 で歩き、RUN_GAIT(motion.js)で全力。
+/** @param {number} gait */
 const runK = (gait) => Math.max(0, Math.min(1, (gait - 1) / (RUN_GAIT - 1)));
 
 // いまの脚の運び。歩きと駆け足のあいだを gait で混ぜる。
@@ -128,6 +145,10 @@ export const PHASE_PER_UNIT = Math.PI / STEP_DIST;
 // 地面すれすれを通り、どちらの足が接地しているのか決まらなくなる ──
 // 実測で、遅いと滑りが 32% から 100% に戻っていた。
 // 1歩の形は速さで変えず、速さは歩数が受け持つ。
+/**
+ * @param {number} t
+ * @param {number} s
+ */
 const kneeOf = (t, s) => Math.max(0, -Math.cos(t) * s) * 0.9;
 
 // 沈みをどれだけ効かせるか。1.0 で「点で見たときの足」がぴったり地面に着く。
@@ -143,6 +164,12 @@ export const BOB_KEEP = 0.7;
 // 歩き。手足を交互に振る。
 // **体は1歩ごとに沈む**(lift)── 脚を振ると足が浮くので、そのぶん下げないと
 // 宙に浮いて滑って見える。カメラは motion の座標を追っているので画面は揺れない。
+/**
+ * @param {number} phase
+ * @param {number} gait
+ * @param {number} facing
+ * @returns {Pose}
+ */
 export function walkPose(phase, gait, facing) {
   const t = phase;
   // **振り幅は速さで縮めない。** 縮めると、ゆっくり歩くほど歩幅だけが
@@ -185,6 +212,11 @@ export function walkPose(phase, gait, facing) {
 
 // 空中(ジャンプ)。上りは膝を抱えて縮み、下りは脚を伸ばして着地に備える。
 // vy の符号だけで上り下りが分かるので、それを -1〜1 に均して混ぜる。
+/**
+ * @param {number} vy
+ * @param {number} facing
+ * @returns {Pose}
+ */
 export function airPose(vy, facing) {
   const up = Math.max(-1, Math.min(1, vy / 2));  // +1 上昇 / -1 落下
   const tuck = Math.max(0, up);
@@ -216,6 +248,11 @@ export function airPose(vy, facing) {
 }
 
 // 海へ落ちていく途中。回りながら手足をじたばたさせる。
+/**
+ * @param {number} spin
+ * @param {number} facing
+ * @returns {Pose}
+ */
 export function tumblePose(spin, facing) {
   const t = spin * 2.4;
   return {
@@ -255,6 +292,12 @@ export const SINK_RIGHT = 0.55;
 
 // 水の中。もがくのをやめ、手足が水に押されて上へ流れる。
 // ゆっくりした周期だけで動かす ── 速い動きを混ぜると水の重さが消える。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} spin
+ * @returns {Pose}
+ */
 export function sinkPose(t, facing, spin) {
   return {
     group: JOINT(
@@ -298,6 +341,12 @@ export const CAST_RECOVER = 0.45;
 // 「投げていない」を表す進み具合。振り出しも戻りも終わったところより先。
 const NO_CAST = 1 + CAST_RECOVER + 1;
 
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {FishPoseInput} [k]
+ * @returns {Pose}
+ */
 export function fishPose(t, facing, k = {}) {
   const phase = k.phase ?? 'wait';
   const tension = Math.max(0, Math.min(1, k.tension ?? 0));
@@ -385,6 +434,7 @@ export function fishPose(t, facing, k = {}) {
 //
 // **アタリだけ短い。** 竿がぐっと入るのが「いま合わせろ」の合図なので、
 // なまらせると合図として弱くなる。飛んで見えない程度に留める。
+/** @type {Record<string, number>} */
 const FISH_BLEND = { bite: 0.07, default: 0.18 };
 // これ以下の段差しかないなら混ぜない(ラジアン ≒ 1.1°)。
 // **混ぜること自体にも動きがある** ── 重みの立ち上がりが素の動きに乗るので、
@@ -394,14 +444,22 @@ const FISH_GAP = 0.02;
 
 // 2つの姿勢の、いちばん大きい関節の差(ラジアン)。
 // 「段は変わったが姿勢はほとんど同じ」を見分けるのに使う。
+/**
+ * @param {Pose | null | undefined} a
+ * @param {Pose | null | undefined} b
+ */
 export function poseGap(a, b) {
   if (!a || !b) return Infinity;
   let g = Math.abs((a.lift ?? 0) - (b.lift ?? 0));
+  /**
+   * @param {XYZ} x
+   * @param {XYZ} y
+   */
   const j = (x, y) => {
     g = Math.max(g, Math.abs(x.x - y.x), Math.abs(x.z - y.z));
   };
   j(a.group, b.group); j(a.hips, b.hips); j(a.chest, b.chest); j(a.head, b.head);
-  for (const part of ['legs', 'arms']) {
+  for (const part of /** @type {const} */ (['legs', 'arms'])) {
     for (let i = 0; i < 2; i++) {
       const x = a[part][i]; const y = b[part][i];
       g = Math.max(g,
@@ -418,11 +476,23 @@ export function poseGap(a, b) {
 // 状態を持つのはここだけにして、walker.js は呼ぶだけにしてある
 // (THREE を読まないので node --test から直接試せる)。
 export function fishPoseBlender() {
-  let phase = null; let from = null; let last = null; let at = 0;
+  /** @type {string | null} */
+  let phase = null;
+  /** @type {Pose | null} */
+  let from = null;
+  /** @type {Pose | null} */
+  let last = null;
+  let at = 0;
   return {
     // 竿を出し直したとき(= 新しく釣り始めたとき)に呼ぶ。
     // 前回の釣りの終わりの姿勢から混ざらないように。
     reset() { phase = null; from = null; last = null; at = 0; },
+    /**
+     * @param {number} t
+     * @param {number} facing
+     * @param {FishPoseInput} [k]
+     * @returns {Pose}
+     */
     pose(t, facing, k = {}) {
       const now = fishPose(t, facing, k);
       const ph = k.phase ?? 'wait';
@@ -437,7 +507,7 @@ export function fishPoseBlender() {
         at = t; phase = ph;
       }
       const w = from ? (t - at) / (FISH_BLEND[ph] ?? FISH_BLEND.default) : 1;
-      last = w >= 1 ? now : blendPose(from, now, ease01(w));
+      last = !from || w >= 1 ? now : blendPose(from, now, ease01(w));
       return last;
     },
   };
@@ -458,14 +528,22 @@ const ROD_FOLD = 0.45;
 // そのときの歩く姿勢へ付いていく。
 //
 // 状態を持つのはここだけにして、walker.js は結果を流し込むだけにしてある。
+/** @param {number} dur */
 export function poseFade(dur) {
-  let from = null; let t = 0;
+  /** @type {Pose | null} */
+  let from = null;
+  let t = 0;
   return {
     get active() { return from != null; },
     // 0(始まったところ)〜1(寄せ終わり)。動いていなければ 1
     get k() { return from ? Math.min(1, t / dur) : 1; },
     // いま画面に出ている姿勢から始める。null なら何もしない
+    /** @param {Pose | null | undefined} pose */
     start(pose) { from = pose ?? null; t = 0; return from != null; },
+    /**
+     * @param {Pose} pose
+     * @param {number} dt
+     */
     step(pose, dt) {
       if (!from) return pose;
       t += dt;
@@ -480,9 +558,14 @@ export function rodOutro() {
   const fade = poseFade(ROD_OUT);
   return {
     get active() { return fade.active; },
+    /** @param {Pose | null | undefined} pose */
     start(pose) { return fade.start(pose); },
     // pose は戻す先(歩きの姿勢)。{ pose, rod, done } を返す。
     // rod は竿の大きさ(1 = そのまま / 0 = たたみ終わり)。
+    /**
+     * @param {Pose} pose
+     * @param {number} dt
+     */
     step(pose, dt) {
       if (!fade.active) return { pose, rod: 0, done: true };
       const out = fade.step(pose, dt);
@@ -499,6 +582,12 @@ export function rodOutro() {
 
 // draw は引き絞り(0〜1)。0 でも構えている(弓を前へ出している)ので、
 // 「持っているだけ」には見えない ── 弓は下げていると棒にしか見えない。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} [draw]
+ * @returns {Pose}
+ */
 export function aimPose(t, facing, draw = 0) {
   const k = Math.max(0, Math.min(1, draw));
   const sway = Math.sin(t * 1.1) * 0.02;       // 構えたままの呼吸
@@ -537,10 +626,20 @@ export function aimPose(t, facing, draw = 0) {
 // いる(hand-fan.js)ので、姿勢のほうは「その扇を両手で支える」形に寄せる。
 // 腕だけで扇の位置を決めようとすると、すがたごとに腕の長さが違うぶん
 // 手と札がずれる ── 扇を胸に固定して、手をそこへ持っていくほうが揃う。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} [hold]
+ * @returns {Pose}
+ */
 export function sitPose(t, facing, hold = 0) {
   const breathe = Math.sin(t * 1.5) * 0.025;
   const lean = Math.sin(t * 0.37) * 0.05;   // ときどき体を傾ける
   const h = Math.max(0, Math.min(1, hold));
+  /**
+   * @param {number} a
+   * @param {number} b
+   */
   const mix = (a, b) => a + (b - a) * h;
   return {
     group: JOINT(0, facing, 0),
@@ -578,9 +677,16 @@ export function sitPose(t, facing, hold = 0) {
 //
 // k は 0→1 で進む。どれも「出て、戻る」山形にするので、
 // 終わりに座り姿へそのまま戻る(つなぎの処理が要らない)。
+/** @param {number} k */
 const hump = (k) => Math.sin(Math.max(0, Math.min(1, k)) * Math.PI);
 
 // 札を出す。体を前に送り出して、両手を卓の上へ伸ばす。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} k
+ * @returns {Pose}
+ */
 export function sitPlayPose(t, facing, k) {
   const p = sitPose(t, facing, 1);
   const h = hump(k);
@@ -600,6 +706,12 @@ export function sitPlayPose(t, facing, k) {
 }
 
 // パス。体を引いて、両手を横へ開く(「無いよ」の形)。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} k
+ * @returns {Pose}
+ */
 export function sitPassPose(t, facing, k) {
   const p = sitPose(t, facing, 1);
   const h = hump(k);
@@ -618,6 +730,12 @@ export function sitPassPose(t, facing, k) {
 // 上がり。両手を挙げて万歳する。
 // **手札が無いので扇も無い。** 腕は真上まで(-π 近く)振り上げないと
 // 「前へならえ」にしか見えない(airPose と同じ理由)。
+/**
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} k
+ * @returns {Pose}
+ */
 export function sitWinPose(t, facing, k) {
   const p = sitPose(t, facing, 0);
   const kk = Math.max(0, Math.min(1, k));
@@ -657,6 +775,13 @@ export function restBlend() {
     get weight() { return k; },
     reset() { k = 0; },
     // walk: いまの歩きの姿勢 / moving: 歩いているか
+    /**
+     * @param {Pose} walk
+     * @param {number} facing
+     * @param {boolean} moving
+     * @param {number} dt
+     * @returns {Pose}
+     */
     pose(walk, facing, moving, dt) {
       const rate = moving ? -1 / REST_OUT : 1 / REST_IN;
       k = Math.max(0, Math.min(1, k + rate * dt));
@@ -668,6 +793,10 @@ export function restBlend() {
 // ---- エモート ----
 
 // 何もしていない立ち姿。エモートの出入りはここへ戻る。
+/**
+ * @param {number} facing
+ * @returns {Pose}
+ */
 export function standPose(facing) {
   return {
     group: JOINT(0, facing, 0),
@@ -685,18 +814,36 @@ export function standPose(facing) {
 // エモートの出入りをこれで滑らかにする ── 立ち姿からいきなり万歳の角度に
 // 飛ぶと、1フレームで腕がワープして「バグ」に見える。
 // 項目を全部たどるので、pose に項目を足しても直さなくてよい。
+/**
+ * @param {Pose} a
+ * @param {Pose} b
+ * @param {number} k
+ * @returns {Pose}
+ */
 export function blendPose(a, b, k) {
   // 端はそのまま返す。混ぜ算を通すと -2 が -1.9999999999999998 になって、
   // 「端では元の姿勢そのもの」という約束が丸め誤差で崩れる。
   if (!(k > 0)) return a;
   if (k >= 1) return b;
   const t = k;
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   const mix = (x, y) => x + (y - x) * t;
   // 向きだけは**最短回り**で混ぜる。生の差で混ぜると、±180° をまたぐときに
   // 長いほうへぐるっと回る。ほとんどの場面では両方に同じ向きが入っていて
   // 差が 0 なので効かないが、海に落ちて水に入る瞬間だけは
   // 転がっていた向きと沈む向きが 76° 離れている(実測)。
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   const mixAngle = (x, y) => mix(x, approachAngle(x, y, Infinity));
+  /**
+   * @param {XYZ} x
+   * @param {XYZ} y
+   */
   const joint = (x, y) => JOINT(mix(x.x, y.x), mixAngle(x.y, y.y), mix(x.z, y.z));
   return {
     // **体ぜんぶの向きは3軸とも最短回りで。** ここには際限なく増える角が
@@ -728,12 +875,19 @@ export function blendPose(a, b, k) {
 
 // 出入りの重み。始めと終わりの RAMP のあいだだけ、立ち姿と混ぜる。
 const RAMP = 0.14;
+/** @param {number} k */
 function rampWeight(k) {
   if (k <= 0 || k >= 1) return 0;
   return Math.min(1, Math.min(k, 1 - k) / RAMP);
 }
 
 // 腕の rootX は 0 で真下、-π/2 で前、-π で真上(pose.js 全体の約束)。
+/**
+ * @param {string} key
+ * @param {number} t
+ * @param {number} facing
+ * @returns {Pose}
+ */
 function rawEmotePose(key, t, facing) {
   const base = standPose(facing);
   switch (key) {
@@ -827,6 +981,13 @@ function rawEmotePose(key, t, facing) {
 
 // エモートの姿勢。t は始めてからの秒数、k は 0〜1 の進み具合。
 // 知らない key なら立ち姿(古い版の相手が新しい番号を送ってきたとき)。
+/**
+ * @param {string} key
+ * @param {number} t
+ * @param {number} facing
+ * @param {number} [k]
+ * @returns {Pose}
+ */
 export function emotePose(key, t, facing, k = 0.5) {
   const base = standPose(facing);
   return blendPose(base, rawEmotePose(key, t, facing), rampWeight(k));
@@ -835,8 +996,14 @@ export function emotePose(key, t, facing, k = 0.5) {
 // テストから使う: 姿勢が持つ項目の一覧(順序を揃えて比較できるように)。
 // 中身を決め打ちせず、そのまま辿る ── 項目を増やしたときに
 // ここを直し忘れて検査から漏れる、を防ぐため。
+/** @param {Pose} pose */
 export function poseKeys(pose) {
+  /** @type {string[]} */
   const keys = [];
+  /**
+   * @param {any} obj
+   * @param {string} prefix
+   */
   const walk = (obj, prefix) => {
     for (const k of Object.keys(obj).sort()) {
       const v = obj[k];

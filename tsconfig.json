@@ -13,5 +13,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src/*.d.ts", "src/*.js", "src/rules/**/*.js", "src/net/*.js", "src/ai/*.js", "src/ui/*.js", "server/*.js"]
+  "include": ["src/*.d.ts", "src/*.js", "src/rules/**/*.js", "src/net/*.js", "src/ai/*.js", "src/ui/*.js", "src/minigame/*.js", "src/minigame/meet/*.js", "server/*.js"]
 }

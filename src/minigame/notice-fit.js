@@ -1,3 +1,4 @@
+// @ts-check
 // 島の掲示板の寸法と、貼り紙のめくれかた。**THREE を使わない**ので
 // テストから直接読める(見た目は notice.js。ground.js と walk-mode.js の関係と同じ)。
 //

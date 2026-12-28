@@ -1,3 +1,4 @@
+// @ts-check
 // 島の飾り ── 買って、島に置くもの(設計書 §12)。
 //
 // **これだけは1つ買うと1つ置ける**(かぶりものや道具と違って「もう持って
@@ -14,6 +15,9 @@
 // 種ごとに覚えていたら二度と見られない。
 // 航海者たちの島だけは海の位置が種で変わるので、**陸でなくなった飾りは
 // 出さない**(消しはしない。次に陸の島へ行けばまた出る)。
+
+/** @import { Place, PlacedDecor, XZ } from '../island.d.ts' */
+/** @import { GameState } from '../types.d.ts' */
 
 import { s as sc } from './scale.js';
 import { hexCenter, tokenRadius } from '../terrain.js';
@@ -379,6 +383,7 @@ export const STOCK_MAX = 12;      // 1種類あたり、持てる数(置いた�
 // 飾りどうしの間隔。近すぎると重なって1つに見える
 export const DECOR_GAP = sc(0.34);
 
+/** @param {unknown} id */
 export function cleanDecorId(id) {
   return typeof id === 'string' && DECOR_BY_ID[id] ? id : null;
 }
@@ -397,26 +402,40 @@ export function cleanDecorId(id) {
 // 保存と通信には `v`(柄の番号)で乗る。**0 のときは書かない** ──
 // 古い保存と同じ形のままで、名簿も太らない。
 
+/** @param {string} id */
 export function looksOf(id) {
   const l = DECOR_BY_ID[id]?.looks;
   return Array.isArray(l) && l.length ? l : null;
 }
 
+/** @param {string} id */
 export function lookCount(id) {
   return looksOf(id)?.length ?? 1;
 }
 
 // 番号を正す。知らない品・範囲の外・数でないものは 0(はじめの柄)
+/**
+ * @param {string} id
+ * @param {unknown} v
+ */
 export function cleanLook(id, v) {
   const n = lookCount(id);
   const i = Math.trunc(Number(v));
   return Number.isFinite(i) && i > 0 && i < n ? i : 0;
 }
 
+/**
+ * @param {string} id
+ * @param {unknown} v
+ */
 export function lookOf(id, v) {
   return looksOf(id)?.[cleanLook(id, v)] ?? null;
 }
 
+/**
+ * @param {string} id
+ * @param {unknown} v
+ */
 export function lookName(id, v) {
   return lookOf(id, v)?.name ?? '';
 }
@@ -426,6 +445,11 @@ export function lookName(id, v) {
 // **邪魔になる場所を断る。** 受付・店・掲示板・櫓・釣り場・竜の巣は
 // 「そこへ行って何かする」場所なので、飾りで塞ぐと遊べなくなる。
 // 降り立つ輪も空けておく ── 島に降りた人がベンチに埋まる。
+/**
+ * @param {GameState} state
+ * @param {XZ | null} at
+ * @param {XZ[]} [placed]
+ */
 export function whyCannotPlace(state, at, placed = []) {
   if (!state?.board || !at) return '置けません';
   const ground = makeGround(state);
@@ -434,6 +458,11 @@ export function whyCannotPlace(state, at, placed = []) {
   if (placed.length >= DECOR_MAX) return `1つの島には${DECOR_MAX}個まで`;
 
   const home = spawnPoint(state);
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} r
+   */
   const near = (x, z, r) => Math.hypot(at.x - x, at.z - z) < r;
   // 受付(円卓)の広場と、降り立つ輪
   const plaza = state.mode === 'base' ? TABLE_CLEAR : DESK_CLEAR;
@@ -473,6 +502,10 @@ export function whyCannotPlace(state, at, placed = []) {
 
 // その島で実際に出す飾り。**陸でなくなったものは出さない**
 // (航海者たちの島は種によって海の位置が変わる)。消しはしない。
+/**
+ * @param {GameState} state
+ * @param {PlacedDecor[]} [placed]
+ */
 export function visibleDecor(state, placed = []) {
   if (!state?.board) return [];
   const ground = makeGround(state);
@@ -499,6 +532,7 @@ export const LAMP_FULL = 8;
 // **id で名指ししない。** はじめ `id === 'lamp'` と書いていたら、
 // たき火を足したときに「燃えているのに島が暗いまま」になった ──
 // 光るかどうかは表が持っている。
+/** @param {{ id: string }[] | null | undefined} placed */
 export function lampGlow(placed) {
   let n = 0;
   for (const d of placed ?? []) if (DECOR_BY_ID[d?.id]?.night) n += 1;
@@ -509,6 +543,10 @@ export function lampGlow(placed) {
 export const DECOR_REACH = sc(0.5);
 
 // いま立っている場所からいちばん近い飾り(手の届く範囲にあるものだけ)。
+/**
+ * @param {PlacedDecor[] | null | undefined} placed
+ * @param {XZ} at
+ */
 export function decorNear(placed, at) {
   let best = null;
   for (const d of placed ?? []) {
@@ -525,6 +563,7 @@ export function decorNear(placed, at) {
 // 自分がその中に立っていることになる(押し出されて飛ぶ)。
 export const PLACE_AHEAD = sc(0.62);
 
+/** @param {Place} at */
 export function placeSpot(at) {
   return {
     x: at.x + Math.sin(at.facing) * PLACE_AHEAD,

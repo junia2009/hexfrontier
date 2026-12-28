@@ -1,3 +1,4 @@
+// @ts-check
 // 散策部屋で配る「見た目の状態」。
 //
 // サーバー(server/walk-relay.js)とクライアント(remote.js / walk-mode.js)の

@@ -37,7 +37,7 @@ export type Raid = import('./minigame/archery.js').Raid;
 export interface RaidEvent { type: string; wave?: number; score?: number }
 
 /** 席の中身。人は部屋の名簿、CPU は集まりが配る名簿から引く */
-export interface SeatRow { seat: number; name: string | null; look: number; cpu?: boolean }
+export type SeatRow = import('./island.d.ts').RosterRow;
 
 /** 島を作った種と種類。同じ組なら誰の端末でも同じ島になる */
 export interface WalkIsland { seed: number; mode: Mode }

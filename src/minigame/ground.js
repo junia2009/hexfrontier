@@ -1,7 +1,11 @@
+// @ts-check
 // 島の「歩ける地面」の判定。
 //
 // THREE を使わない純粋な計算にしてあるので、node --test で検証できる
 // (盤の幾何を1つ間違えると、海の上を歩けたり島の真ん中に穴が空いたりする)。
+
+/** @import { FishingSpot, GroundAt, Obstacle, Place, TableSeat, WatchPost, XY, XZ } from '../island.d.ts' */
+/** @import { GameState } from '../types.d.ts' */
 
 import { LAYOUT } from '../rules/board.js';
 import { isLandHex } from '../rules/sea.js';
@@ -33,6 +37,10 @@ function hexMetrics() {
 }
 
 // 歩ける(=陸の)ヘックス。海に踏み出すと落ちる。
+/**
+ * @param {GameState} state
+ * @returns {{ hid: string, c: XY }[]}
+ */
 function landHexes(state) {
   const land = [];
   for (const hid of state.board.hexIds) {
@@ -49,11 +57,19 @@ function landHexes(state) {
 // その上に地形の起伏と数字トークンが載っている(terrain.js)。平らな
 // TILE_TOP に立たせていたころは、盛り上がったところで足が地面に埋まり、
 // トークンの上では膝まで潜っていた。
+/**
+ * @param {GameState} state
+ * @returns {GroundAt}
+ */
 export function makeGround(state) {
   const { R, inR, normals } = hexMetrics();
   const land = landHexes(state);
   // 円盤の大きさと厚みは盤の広さで決まる。毎フレーム測り直さない
   const token = { r: tokenRadius(state.board), top: tokenTop(state.board) };
+  /**
+   * @param {XY} p
+   * @param {XY} c
+   */
   const inside = (p, c) => {
     const dx = p.x - c.x;
     const dy = p.y - c.y;
@@ -106,6 +122,11 @@ export const TABLE_REACH = sc(0.56);
 
 // 円卓を囲む席。n 人を輪の上に等間隔で並べ、それぞれ卓のほうを向かせる。
 // **席0は手前(-z)**。島の中心から見て正面に人が座る。
+/**
+ * @param {XZ} center
+ * @param {number} n
+ * @returns {TableSeat[]}
+ */
 export function tableSeats(center, n) {
   const out = [];
   const total = Math.max(1, n);
@@ -133,6 +154,11 @@ const SPAWN_SEATS = 8;
 // 同じ一点に立つと、名札だけが重なって「誰も居ないのに名前がある」ように
 // 見えるので、入った時点で少し離しておく。
 // ずらした先が海なら中心のまま(小さい島で輪がはみ出すことがある)。
+/**
+ * @param {GameState} state
+ * @param {number | null} [seat]
+ * @returns {XY}
+ */
 export function spawnPoint(state, seat = null) {
   let best = null;
   for (const { c } of landHexes(state)) {
@@ -157,6 +183,10 @@ export function spawnPoint(state, seat = null) {
 // サーバーもクライアントもこの1本を通すこと ── 別々に求めると、
 // 画面では山に居る竜が、当たり判定では広場から飛んでくることになる。
 // 竜の居ない島では null。
+/**
+ * @param {GameState} state
+ * @returns {XY | null}
+ */
 export function nestPoint(state) {
   const hid = state?.dragon?.nestHex;
   if (hid == null) return null;
@@ -171,6 +201,10 @@ export function nestPoint(state) {
 // (中心から 1.73、隣のヘックスの中心までの距離)、広場に立っているだけで
 // 竜が起きたままになる。「自分の山に人が登ってきた」なら、島の形が
 // どうであれ同じ意味になる。
+/**
+ * @param {GameState} state
+ * @returns {string | null}
+ */
 export function nestHexOf(state) {
   return state?.dragon?.nestHex ?? null;
 }
@@ -178,6 +212,7 @@ export function nestHexOf(state) {
 // 大会の「主」がどこから現れるか(いまは竜だけ)。
 // 住んでいる場所があればそこ、無ければ島の中心。サーバーの primeMeet が
 // ここを通す ── 分岐を Durable Object の中に置くとテストから触れない。
+/** @param {GameState} state */
 export function meetHome(state) {
   return nestPoint(state) ?? spawnPoint(state);
 }
@@ -199,6 +234,7 @@ export const POST_DECK_R = 0.36;
 // (水面の高さと島の地面の高さの話なので、THREE のいらない計算)。
 export const PILE_DOWN = 0.10;   // 水面より下へ差し込む長さ
 
+/** @param {number | null | undefined} postY */
 export function pileDrop(postY) {
   return Math.max(0.12, (postY ?? TILE_TOP) - SEA_Y) + PILE_DOWN;
 }
@@ -209,6 +245,11 @@ export function pileDrop(postY) {
 // 板の上に立つと足が丸ごと板に埋まっていた(実測 3.5cm。報告された)。
 export const POST_DECK_H = 0.035;
 
+/**
+ * @param {XZ | null} post
+ * @param {number} x
+ * @param {number} z
+ */
 export function onPostDeck(post, x, z) {
   if (!post) return false;
   return Math.hypot(x - post.x, z - post.z) <= POST_DECK_R;
@@ -219,6 +260,10 @@ export function onPostDeck(post, x, z) {
 // 中心の地面 + 厚み で決めていたら、起伏の大きい島(実測で最大 6.7cm)で
 // 地面が板を突き抜けた。板は平らな一枚なので、高いところに合わせて載せ、
 // 低いほうは杭が支える(archery-fx.js の杭は水面下まで届いている)。
+/**
+ * @param {GameState} state
+ * @param {XZ} post
+ */
 export function postDeckTop(state, post) {
   const base = makeGround(state);
   let top = base(post.x, post.z).y;
@@ -234,6 +279,10 @@ export function postDeckTop(state, post) {
 // 島の地面に「射場の板」を重ねたもの。**歩く人・他の人・カメラは全部これを
 // 通す**(walk-mode.js)。makeGround そのものには足せない ── 櫓の場所を
 // 決める watchPost が makeGround を使っているので、輪になってしまう。
+/**
+ * @param {GameState} state
+ * @returns {GroundAt}
+ */
 export function makeWalkGround(state) {
   const base = makeGround(state);
   const post = ARCHERY_MODES.includes(state?.mode) ? watchPost(state) : null;
@@ -275,6 +324,10 @@ export const BOARD_CLEAR = sc(0.95);
 export const BOARD_AWAY = sc(1.7);
 const BOARD_ANGLE = Math.PI / 8;
 
+/**
+ * @param {GameState} state
+ * @returns {Place | null}
+ */
 export function boardPoint(state) {
   if (!state?.board) return null;
   const home = spawnPoint(state);
@@ -314,6 +367,11 @@ export const STORE_PROPS = [
 // **baseY は屋台の建つ地面の高さ**(タイル上面を 0 とした足の高さ)。
 // obstacles.js は「h が足より低い物は跳び越え中」として無視するので、
 // 盛り上がった地面に建てると、足すのを忘れた木箱(高さ 0.05)が消える。
+/**
+ * @param {Place | null} shop
+ * @param {number} [baseY]
+ * @returns {Obstacle[]}
+ */
 export function storeBlockers(shop, baseY = 0) {
   if (!shop) return [];
   const f = shop.facing ?? 0;
@@ -337,6 +395,12 @@ export function storeBlockers(shop, baseY = 0) {
 // skip は「もう何か建っているヘックス」。
 // 乱数は使わない ── 同じ島なら毎回同じ場所に建っていてほしい
 // (「あそこにある」が覚えられる)。
+/**
+ * @param {GameState} state
+ * @param {number} clear
+ * @param {string | null} [skip]
+ * @returns {{ d: number, c: XY, hid: string } | null}
+ */
 function plazaNeighbour(state, clear, skip = null) {
   const home = spawnPoint(state);
   const ground = makeGround(state);
@@ -357,11 +421,20 @@ function plazaNeighbour(state, clear, skip = null) {
 }
 
 // 建てたヘックスの中心を、広場を向いた点にする
+/**
+ * @param {GameState} state
+ * @param {{ c: XY }} hex
+ * @returns {Place}
+ */
 function facingPlaza(state, hex) {
   const home = spawnPoint(state);
   return { x: hex.c.x, z: hex.c.y, facing: Math.atan2(home.x - hex.c.x, home.y - hex.c.y) };
 }
 
+/**
+ * @param {GameState} state
+ * @returns {Place | null}
+ */
 export function shopPoint(state) {
   if (!state?.board) return null;
   const best = plazaNeighbour(state, SHOP_CLEAR);
@@ -387,9 +460,17 @@ export const SPOT_RADIUS = sc(0.42);
 
 // 港の桟橋ぎわの「釣り場」。盤の港(海岸の辺)から作る。
 // 戻り値の out* は沖へ向かう向き ── 立つ向きと、浮きを落とす先に使う。
+/**
+ * @param {GameState} state
+ * @returns {FishingSpot[]}
+ */
 export function fishingSpots(state) {
   const land = new Map(landHexes(state).map((t) => [t.hid, t.c]));
   const ground = makeGround(state);
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   const walkable = (x, z) => ground(x, z).ok;
   const spots = [];
   for (const port of state.board.ports ?? []) {
@@ -464,12 +545,22 @@ const OPEN_STEP = 0.25;
 //   3. そのうち、降り立つ場所からいちばん遠い浜(歩いて向かう先にする)
 // 乱数は使わない ── 同じ島なら毎回同じ場所に建っていてほしい
 // (「あの浜にある」が覚えられなくなる)。
+/**
+ * @param {GameState} state
+ * @returns {WatchPost | null}
+ */
 export function watchPost(state) {
   const land = new Map(landHexes(state).map((t) => [t.hid, t.c]));
   const ground = makeGround(state);
   const home = spawnPoint(state);
   const ports = new Set((state.board.ports ?? []).map((p) => p.edgeId));
   // 正面がどこまで海か
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} outX
+   * @param {number} outZ
+   */
   const openSea = (x, z, outX, outZ) => {
     for (let d = OPEN_STEP; d <= POST_OPEN_SEA; d += OPEN_STEP) {
       if (ground(x + outX * d, z + outZ * d).ok) return d;
@@ -483,6 +574,7 @@ export function watchPost(state) {
     const near = e.hexes.filter((hid) => land.has(hid));
     if (near.length !== 1) continue;
     const c = land.get(near[0]);
+    if (!c) continue;
     const dx = e.x - c.x;
     const dz = e.y - c.y;
     const len = Math.hypot(dx, dz) || 1;
@@ -501,6 +593,13 @@ export function watchPost(state) {
 }
 
 // いま立っている場所からいちばん近い釣り場(範囲外なら null)
+/**
+ * @param {FishingSpot[]} spots
+ * @param {number} x
+ * @param {number} z
+ * @param {number} [r]
+ * @returns {FishingSpot | null}
+ */
 export function spotNear(spots, x, z, r = SPOT_RADIUS) {
   let best = null;
   for (const s of spots) {

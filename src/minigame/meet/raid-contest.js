@@ -1,3 +1,4 @@
+// @ts-check
 // 蛮族を射る大会(都市と騎士の島の集まり)。トランスポート非依存。
 //
 // 浜の物見の櫓に立って、寄せる蛮族船を射る。制限時間のあいだに撃退した
@@ -12,6 +13,8 @@
 //   - 点は減らない(申告のたびに上書きするので、取りこぼしても追いつける)
 //   - 経過時間あたりの上限で頭を押さえる(桁違いの数字が並ばない)
 //   - 力尽きた(over)と申告したら、そこで凍結する
+
+/** @import { MeetOpts, MeetReply } from '../../island.d.ts' */
 
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { makeRng, rngNext } from '../../rng.js';
@@ -29,6 +32,10 @@ export const RATE_GRACE = 12;
 
 // その回の波を決める種。部屋の種と「何回目か」から作るので、
 // 同じ部屋で2回目を開いても同じ波にならない。
+/**
+ * @param {number} base
+ * @param {number} round
+ */
 export function waveSeed(base, round) {
   let s = makeRng(base);
   for (let i = 0; i < round; i++) [s] = rngNext(s);
@@ -36,6 +43,7 @@ export function waveSeed(base, round) {
 }
 
 export class RaidContest extends MeetCore {
+  /** @param {MeetOpts} [opts] */
   constructor(opts = {}) {
     super({ ms: RAID_MS, ...opts });
     this.kind = 'raid';
@@ -47,10 +55,12 @@ export class RaidContest extends MeetCore {
   _score() { return { score: 0, wave: 1, over: false }; }
 
   // 島の種。room-do が部屋から渡す(サーバーは盤を持たない)
+  /** @param {unknown} seed */
   setSeed(seed) {
     this.base = makeRng(Number(seed) || 1);
   }
 
+  /** @param {number} now */
   _onStart(now) {
     this.seed = waveSeed(this.base, this.round);
     this.startedAt = now;
@@ -60,6 +70,12 @@ export class RaidContest extends MeetCore {
 
   // score は「その回のいまの合計」。増分ではなく合計を送ってもらうので、
   // 1通落ちても次の申告で追いつく(矢が当たるたびに送るので落ちやすい)。
+  /**
+   * @param {number} seat
+   * @param {{ score?: unknown, wave?: unknown, over?: unknown }} [opts]
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   report(seat, { score, wave, over } = {}, now = Date.now()) {
     // 走っていないときの申告は黙って捨てる。**エラーにしない** ── 端末の
     // Raid とサーバーの締め切りは 1 tick ずれるので、最後の1本が当たった
@@ -86,6 +102,7 @@ export class RaidContest extends MeetCore {
 
   // 櫓に着いた CPU の点を伸ばす。**申告の口(report)をそのまま通す**ので、
   // 1秒あたりの上限(MAX_RATE)も人と同じに掛かる。
+  /** @param {number} now */
   _cpuPlay(now) {
     if (this.phase !== 'running') return;
     for (const seat of this.cpus) {
@@ -94,6 +111,13 @@ export class RaidContest extends MeetCore {
     }
   }
 
+  /**
+   * @param {number} seat
+   * @param {string} what
+   * @param {any} msg
+   * @param {number} [now]
+   * @returns {MeetReply}
+   */
   command(seat, what, msg, now = Date.now()) {
     if (what === 'report') return this.report(seat, msg, now);
     return super.command(seat, what, msg, now);
@@ -117,6 +141,7 @@ export class RaidContest extends MeetCore {
     return { ...super.toJSON(), base: this.base, seed: this.seed, startedAt: this.startedAt };
   }
 
+  /** @param {any} o */
   static fromJSON(o) {
     const c = new RaidContest({ ms: o?.ms ?? RAID_MS })._load(o);
     c.base = makeRng(Number(o?.base) || 1);

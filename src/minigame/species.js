@@ -1,3 +1,4 @@
+// @ts-check
 // 島を歩く「すがた」の一覧。
 //
 // THREE を使わない。実際のメッシュは body.js がこの表を読んで組み立てる。
@@ -19,6 +20,15 @@
 // 実際、頭を 0.105 → 0.112 にしたときに、頭を上書きしている
 // ひつじ・かえる・ドラゴン・きつねだけ頭が 9% 小さいままになった。
 
+/**
+ * すがた。parts は付ける部品、props は体つきの差し替え(body.js が読む)
+ * @typedef {{
+ *   id: number, key: string, label: string, icon: string, fur: boolean,
+ *   accent?: number, face?: number, props?: Record<string, any>, parts: Record<string, any>,
+ *   top?: number,
+ * }} Species
+ * @type {Species[]}
+ */
 export const SPECIES = [
   {
     id: 1,
@@ -138,16 +148,18 @@ const BY_KEY = new Map(SPECIES.map((s) => [s.key, s]));
 
 // 知らない番号は「ひと」に落とす。古い版の相手が新しい番号を送ってきても、
 // 姿が消えるより、とりあえず立っているほうがよい。
-/** @param {unknown} id @returns {typeof SPECIES[number]} */
+/** @param {number | null | undefined} id @returns {Species} */
 export function speciesById(id) {
-  return BY_ID.get(id) ?? BY_ID.get(DEFAULT_SPECIES);
+  return BY_ID.get(id ?? DEFAULT_SPECIES) ?? SPECIES[0];
 }
 
+/** @param {string} key */
 export function speciesByKey(key) {
   return BY_KEY.get(key) ?? null;
 }
 
 // 通信に乗せる前に丸める。範囲外・でたらめは既定のすがたに。
+/** @param {unknown} id */
 export function cleanSpecies(id) {
   const n = Math.round(Number(id));
   return Number.isFinite(n) && BY_ID.has(n) ? n : DEFAULT_SPECIES;
