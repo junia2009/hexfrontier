@@ -1,3 +1,4 @@
+// @ts-check
 // 島の飾りの見た目。**置き場所と値段は decor.js**(THREE を使わない表)で、
 // ここはそれをメッシュにするだけ ── hats.js と body.js の関係と同じ。
 //
@@ -8,7 +9,10 @@
 // 無ければ今までの色にする ── 柄を持たない品(たき火・錨など)も、
 // 柄を足す前の保存も、そのまま同じ絵になる。
 
+/** @import { DecorMade, DecorSize } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { DECOR_BY_ID, lookOf } from './decor.js';
 
 const WOOD = 0x8a5a32;
@@ -32,6 +36,7 @@ const STONE = 0x9aa0a6;
 // 自前で板を回す手は使えない。絵は1枚きりを全部の灯りで使い回す。
 //
 // depthWrite は切るが **depthTest は残す** ── 手前の丘に光がしみ出さない。
+/** @type {THREE.CanvasTexture | null} */
 let HALO_TEX = null;
 
 function haloTexture() {
@@ -41,7 +46,7 @@ function haloTexture() {
   const cv = document.createElement('canvas');
   cv.width = N;
   cv.height = N;
-  const g = cv.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
   const grad = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
   // **中心を白く、外をすっと 0 へ。** 途中を早めに落とすと「芯のある光」に
   // なる(等間隔に落とすと、ただの白い円盤に見える)
@@ -56,6 +61,11 @@ function haloTexture() {
 }
 
 // r は光の届く半径、base はいちばん濃いときの濃さ
+/**
+ * @param {number} r
+ * @param {number} color
+ * @param {number} [base]
+ */
 function makeHalo(r, color, base = 0.6) {
   const map = haloTexture();
   if (!map) return null;
@@ -74,12 +84,21 @@ function makeHalo(r, color, base = 0.6) {
 }
 
 // 夜の濃さ(と、ゆらぎ)を当てる。昼は丸ごと消す
+/**
+ * @param {THREE.Sprite | null | undefined} halo
+ * @param {number} k
+ */
 function fadeHalo(halo, k) {
   if (!halo) return;
   halo.visible = k > 0.02;
   if (halo.visible) halo.material.opacity = halo.userData.halo * k;
 }
 
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function bench(d, k) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: k?.wood ?? WOOD, roughness: 0.85 });
@@ -107,6 +126,11 @@ function bench(d, k) {
   return { group: g, lamp: null };
 }
 
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function lamp(d, k) {
   const g = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: k?.stone ?? STONE, roughness: 0.95 });
@@ -137,11 +161,18 @@ function lamp(d, k) {
   g.add(roof);
   // **火袋より大きな光の輪。** 光る面が小さすぎて、離れると点いて見えなかった
   const halo = makeHalo(d.h * 1.15, k?.fire ?? 0xffe9b0, 0.55);
-  halo.position.y = d.h * 0.73;
-  g.add(halo);
+  if (halo) {
+    halo.position.y = d.h * 0.73;
+    g.add(halo);
+  }
   return { group: g, lamp: box.material, halo };
 }
 
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function flag(d, k) {
   const g = new THREE.Group();
   const dark = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.8 });
@@ -162,6 +193,11 @@ function flag(d, k) {
   return { group: g, lamp: null };
 }
 
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function planter(d, k) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.9 });
@@ -204,6 +240,11 @@ function planter(d, k) {
 // どれも「地面から h の高さに収まる」ことだけ守れば、当たり判定と噛み合う。
 
 // 大きなキノコ。低くて丸いので、並べても景色を塞がない
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function shroom(d, k) {
   const g = new THREE.Group();
   const stalk = new THREE.Mesh(
@@ -236,6 +277,11 @@ function shroom(d, k) {
 
 // たき火。**夜だけ燃える** ── 昼は消し炭と石だけが残る。
 // 炎は揺らす(揺れがないと、赤い三角が刺さっているだけに見える)
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function fire(d, k) {
   const g = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: k?.stone ?? 0x8b8f95, roughness: 1 });
@@ -269,12 +315,19 @@ function fire(d, k) {
   g.add(flame);
   // 焚き火は光の輪も大きい。**ゆらぎは炎と合わせる**(別々に揺れると嘘くさい)
   const halo = makeHalo(d.h * 2.2, k?.flame ?? 0xffb03a, 0.7);
-  halo.position.y = d.h * 0.55;
-  g.add(halo);
+  if (halo) {
+    halo.position.y = d.h * 0.55;
+    g.add(halo);
+  }
   return { group: g, lamp: flame.material, flame, halo };
 }
 
 // 井戸。石積み + 屋根 + つるべ
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function well(d, k) {
   const g = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: k?.stone ?? STONE, roughness: 0.95 });
@@ -320,6 +373,11 @@ function well(d, k) {
 }
 
 // 石像。island の古い顔。**正面を向かせる**ので facing が効く
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function statue(d, k) {
   const g = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: k?.stone ?? 0x8d8579, roughness: 1 });
@@ -356,6 +414,11 @@ function statue(d, k) {
 }
 
 // こいのぼり。竿に吹き流しを3つ。**なびく**(update で揺らす)
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function koi(d, k) {
   const g = new THREE.Group();
   const dark = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.85 });
@@ -389,6 +452,11 @@ function koi(d, k) {
 }
 
 // 鳥居。島でいちばん高い目印
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function torii(d, k) {
   const g = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color: k?.paint ?? 0xc4432f, roughness: 0.8 });
@@ -438,6 +506,11 @@ function torii(d, k) {
 // **島には灰色の石が転がっている。** はじめ半球をクリーム色で潰して
 // 置いたら、遠目にはその石と見分けが付かなかった(実測の絵で気づいた)。
 // 桃色にして、**筋の入った扇**にする ── 形と色の両方で石と違えておく。
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function shell(d, k) {
   const g = new THREE.Group();
   const pale = new THREE.MeshStandardMaterial({ color: k?.pale ?? 0xffd3c8, roughness: 0.45 });
@@ -464,6 +537,11 @@ function shell(d, k) {
 }
 
 // 丸太の柵。**幅のある、ただ1つの飾り** ── 並べて道や庭を囲うためのもの
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function fence(d, k) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: k?.wood ?? WOOD, roughness: 0.9 });
@@ -491,6 +569,11 @@ function fence(d, k) {
 }
 
 // 錨。浜に立てかける
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function anchor(d, k) {
   const g = new THREE.Group();
   const iron = new THREE.MeshStandardMaterial({
@@ -544,6 +627,11 @@ function anchor(d, k) {
 }
 
 // 桜の木。**島の緑のなかで、ここだけ色が変わる**
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function sakura(d, k) {
   const g = new THREE.Group();
   const bark = new THREE.MeshStandardMaterial({ color: 0x6b4a3a, roughness: 0.95 });
@@ -579,6 +667,11 @@ function sakura(d, k) {
 }
 
 // 風車。**羽根が回る** ── 遠くからでも動いているのが分かる
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function mill(d, k) {
   const g = new THREE.Group();
   const wall = new THREE.MeshStandardMaterial({ color: k?.wall ?? 0xe6dcc8, roughness: 0.95 });
@@ -626,6 +719,11 @@ function mill(d, k) {
 }
 
 // 灯台。**島でいちばん高い。夜は明かりが回る**
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function beacon(d, k) {
   const g = new THREE.Group();
   const white = new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.9 });
@@ -679,13 +777,20 @@ function beacon(d, k) {
   // 灯室のまわり。**回る板に合わせて強弱をつける**ので、
   // 遠くからは灯台が明滅して見える(灯台らしさはここで出る)
   const halo = makeHalo(d.r * 3.2, 0xfff0c4, 0.65);
-  halo.position.y = d.h * 0.83;
-  g.add(halo);
+  if (halo) {
+    halo.position.y = d.h * 0.83;
+    g.add(halo);
+  }
   return { group: g, lamp: lampMat, spin, halo };
 }
 
 // サボテン。**砂漠に似合うものが1つも無かった。**
 // 柱と腕、とげ、柄によっては花
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function cactus(d, k) {
   const g = new THREE.Group();
   const skin = new THREE.MeshStandardMaterial({ color: k?.body ?? 0x4f8f52, roughness: 0.9 });
@@ -746,6 +851,11 @@ function cactus(d, k) {
 }
 
 // パラソル。**縞にする** ── 無地だとキノコと見分けが付かない
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function parasol(d, k) {
   const g = new THREE.Group();
   const pole = new THREE.Mesh(
@@ -783,6 +893,11 @@ function parasol(d, k) {
 }
 
 // 笹。細い稈を数本と、葉。**並べると竹やぶになる**
+/**
+ * @param {DecorSize} d
+ * @param {Record<string, any> | null} k
+ * @returns {DecorMade}
+ */
 function bamboo(d, k) {
   const g = new THREE.Group();
   const stalk = new THREE.MeshStandardMaterial({ color: k?.stalk ?? 0x7fa83f, roughness: 0.85 });
@@ -824,6 +939,7 @@ function bamboo(d, k) {
   return { group: g, lamp: null };
 }
 
+/** @type {Record<string, (d: DecorSize, k: Record<string, any> | null) => DecorMade>} */
 const BUILD = {
   bench, lamp, flag, planter, shroom, fire, well, statue, koi, torii,
   shell, fence, anchor, sakura, mill, beacon,
@@ -831,6 +947,11 @@ const BUILD = {
 };
 
 // 1つぶん。x/z は盤の座標、groundY はその場所の地面の高さ。
+/**
+ * @param {THREE.Scene} scene
+ * @param {{ id: string, v?: number, x: number, z: number, facing?: number }} spec
+ * @param {number} groundY
+ */
 export function makeDecor(scene, spec, groundY) {
   const d = DECOR_BY_ID[spec?.id];
   if (!d) return null;
@@ -885,13 +1006,7 @@ export function makeDecor(scene, spec, groundY) {
     },
     dispose() {
       g.removeFromParent();
-      g.traverse((o) => {
-        // **Sprite の geometry は捨てない。** three が全 Sprite で1つを
-        // 使い回しているので、1つ捨てると他の光の輪まで道連れになる
-        if (!o.isSprite) o.geometry?.dispose?.();
-        const m = o.material;
-        if (m) (Array.isArray(m) ? m : [m]).forEach((q) => q.dispose?.());
-      });
+      disposeTree(g);
     },
   };
 }

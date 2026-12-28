@@ -32,9 +32,8 @@ export type Progress = ReturnType<typeof import('./progress.js').emptyProgress>;
 export type Walk = import('./minigame/walk-mode.js').WalkMode;
 export type Board3D = import('./render3d/board3d.js').Board3D;
 
-/** 弓の射ち合い1回ぶんと、その最中の出来事 */
+/** 弓の射ち合い1回ぶん(最中の出来事は island.d.ts の RaidEvent) */
 export type Raid = import('./minigame/archery.js').Raid;
-export interface RaidEvent { type: string; wave?: number; score?: number }
 
 /** 席の中身。人は部屋の名簿、CPU は集まりが配る名簿から引く */
 export type SeatRow = import('./island.d.ts').RosterRow;

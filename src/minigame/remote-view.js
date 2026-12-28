@@ -1,3 +1,4 @@
+// @ts-check
 // 散策部屋で「他の人」を描く。
 //
 // 位置は remote.js が補間した結果を受け取るだけ。ここは見た目の担当で、
@@ -6,7 +7,10 @@
 // 姿勢は自分と同じ pose.js を通す。applyPose(walker.js)を共有しているので、
 // 項目を足したときに「相手だけ足が交差する」ようなずれが起きない。
 
+/** @import { GroundAt, RemoteBody, RemotePerson, Species } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { makeWalker, setHat, walkerHeight } from './body.js';
 import { applyPose, plantFeet } from './walker.js';
 import {
@@ -29,6 +33,7 @@ export const WALK_COLORS = [
 
 // 名札は頭の少し上。背丈はすがたによって違う(角やもこもこで伸びる)ので、
 // 決め打ちにしない ── 固定値だと、背の高い子の名札が頭にめり込む。
+/** @param {Species} sp */
 const nameY = (sp) => walkerHeight(sp) + 0.13;
 // 名札の高さ(ワールド座標)。棒人間の身長の 2 割ほど。
 // 一度これを 0.26 にしたら、近づいたとき画面の半分を名札が占めて
@@ -36,16 +41,20 @@ const nameY = (sp) => walkerHeight(sp) + 0.13;
 const NAME_H = 0.17;
 
 // 名札。名前は変わらないので、席ごとに1枚だけ作って使い回す。
+/**
+ * @param {string} text
+ * @param {number} y
+ */
 function makeNameTag(text, y) {
   const pad = 12;
   const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
   const font = 'bold 40px system-ui, sans-serif';
   ctx.font = font;
   const w = Math.ceil(ctx.measureText(text).width) + pad * 2;
   canvas.width = Math.max(64, w);
   canvas.height = 64;
-  const c = canvas.getContext('2d');
+  const c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
   c.font = font;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -76,11 +85,15 @@ function makeNameTag(text, y) {
 // 絵文字は目立つので、名札より一回り大きいだけで十分に読める。
 const BUBBLE_H = 0.2;
 
+/**
+ * @param {string} icon
+ * @param {number} y
+ */
 function makeBubble(icon, y) {
   const canvas = document.createElement('canvas');
   canvas.width = 96;
   canvas.height = 96;
-  const c = canvas.getContext('2d');
+  const c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
   c.fillStyle = 'rgba(255, 255, 255, 0.94)';
   c.beginPath();
   c.arc(48, 48, 44, 0, Math.PI * 2);
@@ -130,22 +143,33 @@ export const NAME_SCALE_TABLE = 0.55;
 
 export class RemoteView {
   // groundAt(x, z) → { y }。相手の足を地面に合わせるのに使う
+  /**
+   * @param {THREE.Scene} scene
+   * @param {GroundAt} groundAt
+   */
   constructor(scene, groundAt) {
     this.scene = scene;
     this.groundAt = groundAt;
+    /** @type {Map<number, RemoteBody>} */
     this.people = new Map();   // seat -> { parts, tag, name, sp, phase, spin, t, y }
     this.nameScale = 1;
+    /** @type {number | null} */
     this.turnSeat = null;      // 円卓でいま手番の席(自分なら null のまま)
+    /** @type {Record<number, number> | null} */
     this.hands = null;         // 席 → 手札の枚数(円卓に着いている間だけ)
     this.box = new THREE.Box3(); // 靴の下端を測る入れ物(plantFeet で使い回す)
   }
 
   // 円卓のしぐさを1つ始める(出す/パス/上がり)。
   // 知らない kind は落とす ── 場の演出(革命など)は体を動かさない。
+  /**
+   * @param {number | undefined} seat
+   * @param {string} kind
+   */
   startAct(seat, kind) {
     const ms = ACT_MS[kind];
     if (!ms) return;
-    const e = this.people.get(seat);
+    const e = seat == null ? null : this.people.get(seat);
     if (!e) return;
     e.act = kind;
     e.actT = 0;
@@ -154,12 +178,17 @@ export class RemoteView {
 
   // 円卓の手札枚数。**枚数だけ**で中身は受け取らない(隠し情報)。
   // null を渡すと扇を片付ける(卓が終わったとき)。
+  /** @param {Record<number, number> | null} counts */
   setHandCounts(counts) {
     this.hands = counts ?? null;
   }
 
   // 扇を出す/しまう。要るときだけ作る ── 島を歩いているだけの人に
   // 10 枚ぶんの板を持たせても、1枚も見えない。
+  /**
+   * @param {RemoteBody} e
+   * @param {number} n
+   */
   _handFan(e, n) {
     if (n > 0 && !e.fan) {
       e.fan = makeHandFan();
@@ -172,11 +201,17 @@ export class RemoteView {
   }
 
   // 円卓の手番。頭の上に矢印を出す席を1つだけ選ぶ。
+  /** @param {number | null} seat */
   setTurnSeat(seat) {
     this.turnSeat = seat ?? null;
   }
 
   // 矢印を出す/しまう。上下にゆっくり弾ませる
+  /**
+   * @param {RemoteBody} e
+   * @param {boolean} on
+   * @param {number} t
+   */
   _turnMark(e, on, t) {
     if (on && !e.mark) {
       e.mark = makeTurnMark();
@@ -197,17 +232,25 @@ export class RemoteView {
   // 名札の大きさを変える。円卓に着いている間だけ小さくする(上の説明)。
   // すでに出ている名札にもその場で効かせる ── 座ったあとに来た人だけ
   // 大きい、では揃わない。
+  /** @param {number} k */
   setNameScale(k) {
     this.nameScale = k > 0 ? k : 1;
     for (const e of this.people.values()) this._sizeTag(e);
   }
 
+  /** @param {RemoteBody} e */
   _sizeTag(e) {
     if (!e.tag) return;
     e.tag.scale.set(e.tagW * this.nameScale, NAME_H * this.nameScale, 1);
     e.tag.position.y = nameY(e.sp) - (1 - this.nameScale) * NAME_H * 0.5;
   }
 
+  /**
+   * @param {number} seat
+   * @param {string | null | undefined} name
+   * @param {number | null | undefined} look
+   * @param {string | null} [hat]
+   */
   _make(seat, name, look, hat = null) {
     const sp = speciesById(look ?? DEFAULT_SPECIES);
     const parts = makeWalker(WALK_COLORS[seat % WALK_COLORS.length], sp);
@@ -215,6 +258,7 @@ export class RemoteView {
     this.scene.add(parts.group);
     const tag = name ? makeNameTag(name, nameY(sp)) : null;
     if (tag) parts.group.add(tag);
+    /** @type {RemoteBody} */
     const e = {
       parts, tag, tagW: tag?.userData.w ?? 0, name: name ?? null, sp, look: sp.id,
       hat: hat ?? null,
@@ -232,6 +276,10 @@ export class RemoteView {
   }
 
   // people: remote.js の sample() が返したもの
+  /**
+   * @param {number} dt
+   * @param {RemotePerson[]} people
+   */
   update(dt, people) {
     const seen = new Set();
     for (const p of people) {
@@ -341,6 +389,10 @@ export class RemoteView {
   }
 
   // 吹き出しを掛け替える。0 なら外す。
+  /**
+   * @param {RemoteBody} e
+   * @param {number} id
+   */
   _setBubble(e, id) {
     if (e.bubble) {
       e.bubble.removeFromParent();
@@ -353,14 +405,13 @@ export class RemoteView {
     e.parts.group.add(e.bubble);
   }
 
+  /**
+   * @param {number} seat
+   * @param {RemoteBody} e
+   */
   _remove(seat, e) {
     e.parts.group.removeFromParent();
-    e.parts.group.traverse((o) => {
-      o.geometry?.dispose?.();
-      if (o.material) {
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-      }
-    });
+    disposeTree(e.parts.group);
     this.people.delete(seat);
   }
 
@@ -369,6 +420,7 @@ export class RemoteView {
   }
 }
 
+/** @param {THREE.Sprite} sprite */
 function disposeSprite(sprite) {
   sprite.material.map?.dispose();
   sprite.material.dispose();

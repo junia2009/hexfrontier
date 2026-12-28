@@ -17,6 +17,7 @@
     "three": "^0.185.1"
   },
   "devDependencies": {
+    "@types/three": "^0.185.4",
     "typescript": "^7.1.2",
     "wrangler": "^4.114.0"
   }

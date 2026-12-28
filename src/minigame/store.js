@@ -1,3 +1,4 @@
+// @ts-check
 // 島の店(屋台)と、そこに立つ店番。
 //
 // **店は島の上に建てる。** 画面の上のアイコンから開く形にしていたが、
@@ -11,6 +12,7 @@
 // (desk.js と同じ流儀)。ぶつかる大きさと近づける距離は ground.js。
 
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { WALK_SCALE, s as sc } from './scale.js';
 import { makeSignFace } from './desk.js';
 import { STORE_PROPS } from './ground.js';
@@ -36,6 +38,13 @@ const KEEPER_BACK = 0.20;  // 店番はカウンターのこれだけ奥に立�
 // 日よけの縞。赤と生成りを交互に張って、遠目にも「店」と分かるようにする
 const AWNING = [0xe25c3c, 0xf3e6cf];
 
+/**
+ * @param {THREE.Scene} scene
+ * @param {number} x
+ * @param {number} z
+ * @param {number} groundY
+ * @param {number} [facing]
+ */
 export function makeStore(scene, x, z, groundY, facing = 0) {
   const g = new THREE.Group();
   g.position.set(x, groundY, z);
@@ -168,6 +177,11 @@ export function makeStore(scene, x, z, groundY, facing = 0) {
     group: g,
     keeper: keeper.group,
     // near: 客が目の前にいるか。night: 夜の濃さ(0〜1)
+    /**
+     * @param {number} dt
+     * @param {number} t
+     * @param {{ near?: boolean, night?: number }} [opts]
+     */
     update(dt, t, { near = false, night = 0 } = {}) {
       if (near && !wasNear) waveT = WAVE_SEC;   // 寄ってきたら「いらっしゃい」
       wasNear = near;
@@ -185,12 +199,7 @@ export function makeStore(scene, x, z, groundY, facing = 0) {
     dispose() {
       for (const root of [g, keeper.group]) {
         root.removeFromParent();
-        root.traverse((o) => {
-          o.geometry?.dispose?.();
-          if (o.material) {
-            (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-          }
-        });
+        disposeTree(root);
       }
     },
   };

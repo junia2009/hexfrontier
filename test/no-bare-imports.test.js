@@ -20,8 +20,12 @@ const ROOT = resolve(HERE, '..');
 // 変数を渡す動的 import は拾えないが、このリポジトリでは使っていない。
 const SPEC = /(?:^|[\s;])(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|(?:^|[\s;])import\s*['"]([^'"]+)['"]/g;
 
+// 型の注釈(JSDoc)の中の import(...) は実行されないので、先に外す。
+// 外さないと .d.ts まで辿って、開発用の型の three を「使っている」と数える。
+const JSDOC = /\/\*\*[\s\S]*?\*\//g;
+
 function importsOf(file) {
-  const src = readFileSync(file, 'utf8');
+  const src = readFileSync(file, 'utf8').replace(JSDOC, '');
   const out = [];
   for (const m of src.matchAll(SPEC)) out.push(m[1] ?? m[2] ?? m[3]);
   return out;

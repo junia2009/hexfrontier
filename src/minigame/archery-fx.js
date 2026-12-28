@@ -1,9 +1,14 @@
+// @ts-check
 // 「蛮族を射る」の見た目。進行は archery.js が決めていて、ここは映すだけ。
 //
 // 盤にある物をそのまま借りる ── 蛮族船と見張り塔は board3d が対戦用に
 // 持っているので、作り直さない(見た目が2種類に分かれない)。
 
+/** @import { Raid } from './archery.js' */
+/** @import { DeckPost, Mat, RaidEvent } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { makeTower, makeBarbarianShip } from '../render3d/board3d.js';
 import { POST_DECK_R, POST_DECK_H, pileDrop } from './ground.js';
 import { RANGE_PROPS } from './archery.js';
@@ -102,6 +107,7 @@ function makeArrow() {
 //
 // **海のほうには何も置かない。** 弓を構える高さは地面から 0.11 しかなく、
 // そこから撃ち下ろすので、正面に置いた物は低くても射線を塞ぐ。
+/** @param {DeckPost} post */
 function makeRange(post) {
   const g = new THREE.Group();
   const plank = new THREE.MeshStandardMaterial({ color: 0x8a6a44, roughness: 0.9 });
@@ -154,7 +160,15 @@ function makeRange(post) {
   const drop = pileDrop(post.y);
   // **上端と下端から中心と長さを出す口を1つにする。** 別々に書いたら、
   // 舫い杭だけ中心を間違えて、下端が水面の 5cm 上で止まっていた。
+  /** @param {number} topY */
   const stand = (topY) => ({ len: topY + drop, y: (topY - drop) / 2 });
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} [topY]
+   * @param {number} [r]
+   * @param {Mat} [mat]
+   */
   const pile = (x, z, topY = 0, r = 0.03, mat = dark) => {
     const s2 = stand(topY);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.15, s2.len, 6), mat);
@@ -177,15 +191,13 @@ function makeRange(post) {
   return g;
 }
 
-function dispose(root) {
-  root.traverse((o) => {
-    o.geometry?.dispose?.();
-    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-  });
-}
-
 export class ArcheryFx {
   // post: { x, z, y, outX, outZ } 櫓の場所。塔はここに建てる
+  /**
+   * @param {THREE.Scene} scene
+   * @param {DeckPost} post
+   * @param {number} [towerColor]
+   */
   constructor(scene, post, towerColor = 0xd9d3c4) {
     this.scene = scene;
     this.post = post;
@@ -209,13 +221,21 @@ export class ArcheryFx {
     this.range.position.set(post.x, post.y, post.z);
     scene.add(this.range);
 
+    /** @type {Map<number, THREE.Object3D>} */
     this.ships = new Map();   // id -> mesh
+    /** @type {Map<number, THREE.Object3D>} */
     this.foes = new Map();
+    /** @type {Map<number, THREE.Object3D>} */
     this.arrows = new Map();
+    /** @type {{ m: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>, t: number }[]} */
     this.splashes = [];       // 沈んだ跡・倒れた跡(短い演出)
   }
 
   // 進行(archery.js の Raid)を1フレームぶん映す
+  /**
+   * @param {Raid} raid
+   * @param {number} t
+   */
   update(raid, t) {
     this._sync(raid.ships, this.ships, () => {
       const m = makeBarbarianShip();
@@ -247,6 +267,7 @@ export class ArcheryFx {
   }
 
   // 当たった/降りたの合図(archery.js の events)
+  /** @param {RaidEvent[]} events */
   onEvents(events) {
     for (const e of events) {
       if (e.type === 'sink') this._splash(e.x, this.post.y - 0.24, e.z, 0.30, 0x9fd4e8);
@@ -254,6 +275,13 @@ export class ArcheryFx {
     }
   }
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   * @param {number} r
+   * @param {number} color
+   */
   _splash(x, y, z, r, color) {
     const m = new THREE.Mesh(
       new THREE.SphereGeometry(r, 8, 6),
@@ -265,12 +293,13 @@ export class ArcheryFx {
     this.splashes.push({ m, t: 0 });
   }
 
+  /** @param {number} t */
   _tickSplash(t) {
     const keep = [];
     for (const s of this.splashes) {
       s.t += 1 / 60;
       const k = s.t / 0.45;
-      if (k >= 1) { s.m.removeFromParent(); dispose(s.m); continue; }
+      if (k >= 1) { s.m.removeFromParent(); disposeTree(s.m); continue; }
       s.m.scale.setScalar(0.3 + k * 1.1);
       s.m.material.opacity = 0.7 * (1 - k);
       keep.push(s);
@@ -280,6 +309,13 @@ export class ArcheryFx {
 
   // 進行の配列と、置いてあるメッシュを突き合わせる。
   // 増えたら作り、減ったら捨てる ── 毎フレーム作り直すと、船が瞬く。
+  /**
+   * @template {{ id: number }} T
+   * @param {T[]} list
+   * @param {Map<number, THREE.Object3D>} map
+   * @param {(item: T) => THREE.Object3D} make
+   * @param {(mesh: THREE.Object3D, item: T) => void} place
+   */
   _sync(list, map, make, place) {
     const alive = new Set();
     for (const item of list) {
@@ -291,7 +327,7 @@ export class ArcheryFx {
     for (const [id, m] of map) {
       if (alive.has(id)) continue;
       m.removeFromParent();
-      dispose(m);
+      disposeTree(m);
       map.delete(id);
     }
   }
@@ -299,23 +335,25 @@ export class ArcheryFx {
   // 撃つのをやめた。櫓は残して、船と蛮族と矢だけ片付ける
   reset() {
     for (const map of [this.ships, this.foes, this.arrows]) {
-      for (const m of map.values()) { m.removeFromParent(); dispose(m); }
+      for (const m of map.values()) { m.removeFromParent(); disposeTree(m); }
       map.clear();
     }
-    for (const s of this.splashes) { s.m.removeFromParent(); dispose(s.m); }
+    for (const s of this.splashes) { s.m.removeFromParent(); disposeTree(s.m); }
     this.splashes = [];
   }
 
+  /**
+   */
   dispose() {
     this.tower.removeFromParent();
-    dispose(this.tower);
+    disposeTree(this.tower);
     this.range.removeFromParent();
-    dispose(this.range);
+    disposeTree(this.range);
     for (const map of [this.ships, this.foes, this.arrows]) {
-      for (const m of map.values()) { m.removeFromParent(); dispose(m); }
+      for (const m of map.values()) { m.removeFromParent(); disposeTree(m); }
       map.clear();
     }
-    for (const s of this.splashes) { s.m.removeFromParent(); dispose(s.m); }
+    for (const s of this.splashes) { s.m.removeFromParent(); disposeTree(s.m); }
     this.splashes = [];
   }
 }

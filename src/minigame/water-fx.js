@@ -1,8 +1,11 @@
+// @ts-check
 // 海に落ちたときの演出(水しぶき・泡・水中の色)。
 //
 // 見た目だけの持ち物なので、ここは THREE を使ってよい(テストは walk-mode の
 // 呼び出し側ではなく motion.js 側で押さえている)。
 // 乱数は Math.random() を使う ── 演出のみで、盤面の再現性には関わらない。
+
+/** @import { XYZ } from '../island.d.ts' */
 
 import * as THREE from 'three';
 
@@ -13,17 +16,30 @@ const FOAM = 0xdff2ff;
 const WATER_FOG = new THREE.Color(0x0b3d5c);
 const DEEP_FOG = new THREE.Color(0x03172b);
 
+/**
+ * @param {number} a
+ * @param {number} b
+ */
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+/**
+ * 水しぶき1つ。t は生まれてからの秒数、life で消える
+ * @typedef {{ m: THREE.Mesh, mat: THREE.MeshBasicMaterial, t: number, life: number }} Bit
+ */
+
 export class WaterFx {
+  /** @param {THREE.Scene} scene */
   constructor(scene) {
     this.scene = scene;
     this.group = new THREE.Group();
     this.group.renderOrder = 2;
     scene.add(this.group);
 
+    /** @type {(Bit & { to: number })[]} */
     this.rings = [];
+    /** @type {(Bit & { v: XYZ })[]} */
     this.drops = [];
+    /** @type {(Bit & { rise: number, wob: number, amp: number })[]} */
     this.bubbles = [];
     this.bubbleT = 0;
 
@@ -35,6 +51,10 @@ export class WaterFx {
   }
 
   // 着水。広がる波紋と、跳ね上がるしぶき。
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   splash(x, z) {
     for (let i = 0; i < 3; i++) {
       const mat = new THREE.MeshBasicMaterial({
@@ -66,6 +86,12 @@ export class WaterFx {
   }
 
   // 沈んでいる間、体から泡が立ちのぼる
+  /**
+   * @param {number} dt
+   * @param {number} x
+   * @param {number} y
+   * @param {number} z
+   */
   _emitBubbles(dt, x, y, z) {
     this.bubbleT -= dt;
     if (this.bubbleT > 0) return;
@@ -84,6 +110,10 @@ export class WaterFx {
   }
 
   // walker が水中にいる間だけ pos を渡す(いなければ null)
+  /**
+   * @param {number} dt
+   * @param {XYZ | null} waterPos
+   */
   update(dt, waterPos) {
     if (waterPos) this._emitBubbles(dt, waterPos.x, waterPos.y, waterPos.z);
 
@@ -124,6 +154,10 @@ export class WaterFx {
     });
   }
 
+  /**
+   * @param {THREE.Mesh} mesh
+   * @param {THREE.Material} mat
+   */
   _drop(mesh, mat) {
     this.group.remove(mesh);
     mat.dispose();
@@ -132,14 +166,22 @@ export class WaterFx {
   // カメラが水面より下にいる度合い(0〜1)を返す。
   // 幅を広く取ると、霧が薄いまま潜った状態が続き、水面の向こうに
   // 空が黒く抜けて見える。短く切って一気に水中へ移す。
+  /** @param {number} camY */
   static submersion(camY) {
     return Math.max(0, Math.min(1, (SEA_Y - camY) / 0.18));
   }
 
   // 霧・背景・水面を「水の中」の見え方へ寄せる。
   // u: 潜り具合(0〜1)、depth: 棒人間の深さ(深いほど暗く)
+  /**
+   * @param {THREE.Scene} scene
+   * @param {THREE.Mesh<THREE.BufferGeometry, THREE.Material> | null} seaMesh
+   * @param {number} u
+   * @param {number} depth
+   * @param {{ near: number, far: number }} saved
+   */
   static applyUnderwater(scene, seaMesh, u, depth, saved) {
-    const fog = scene.fog;
+    const fog = /** @type {THREE.Fog | null} */ (scene.fog);
     if (!fog) return;
     if (u <= 0.001) {
       // 元に戻す(_tickSky が毎フレーム書くので、色はそのままでよい)
@@ -150,7 +192,7 @@ export class WaterFx {
     }
     const target = WATER_FOG.clone().lerp(DEEP_FOG, Math.min(1, depth / 1.9));
     fog.color.lerp(target, u);
-    scene.background.lerp(target, u);
+    /** @type {THREE.Color} */ (scene.background).lerp(target, u);
     // 水中は視界が利かない。近く・濃くして水の重さを出す
     fog.near = saved.near + (0.4 - saved.near) * u;
     fog.far = saved.far + (7.5 - saved.far) * u;

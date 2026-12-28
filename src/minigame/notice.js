@@ -1,3 +1,4 @@
+// @ts-check
 // 島の掲示板(見た目)。中身は quests.js、置き場所は ground.js の boardPoint。
 //
 // 形は「掲示板」そのものにする ── 上に**見出しの板**、その下に**貼り紙を
@@ -8,6 +9,7 @@
 // 受付も店も隠れる(はじめは背丈の 1.7 倍あって、広場を塞いでいた)。
 
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { WALK_SCALE } from './scale.js';
 import { makeSignFace } from './desk.js';
 import {
@@ -15,6 +17,13 @@ import {
   POST_BURY, POST_H, POST_TOP,
 } from './notice-fit.js';
 
+/**
+ * @param {THREE.Scene} scene
+ * @param {number} x
+ * @param {number} z
+ * @param {number} groundY
+ * @param {number} [facing]
+ */
 export function makeNoticeBoard(scene, x, z, groundY, facing = 0) {
   const g = new THREE.Group();
   g.position.set(x, groundY, z);
@@ -89,11 +98,7 @@ export function makeNoticeBoard(scene, x, z, groundY, facing = 0) {
     group: g,
     dispose() {
       g.removeFromParent();
-      g.traverse((o) => {
-        o.geometry?.dispose?.();
-        const m = o.material;
-        if (m) (Array.isArray(m) ? m : [m]).forEach((q) => q.dispose?.());
-      });
+      disposeTree(g);
     },
   };
 }

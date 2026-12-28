@@ -1,3 +1,4 @@
+// @ts-check
 // 円卓(大富豪の島)。みんなで囲んで座るための家具。
 //
 // 受付の台(desk.js)の代わりに島の中心へ据える。**台と同じ扱い**にして
@@ -13,6 +14,7 @@
 // 卓の上の札は「いま何が出ているか」が遠目に分かればよいので、小さくてよい。
 
 import * as THREE from 'three';
+import { disposeTree, materialsOf } from './dispose.js';
 import { WALK_SCALE, HIP_Y } from './scale.js';
 import { TABLE_RADIUS, SEAT_R, tableSeats } from './ground.js';
 import { makeSignFace } from './desk.js';
@@ -46,17 +48,20 @@ const CLOCK_FROM = 0.45;
 // RingGeometry は XY 平面で、θ=0 が +X。寝かせる(X 回り −90°)と
 // θ=0 が +X のまま、θ=+90° が −Z になる。席の方角 a は (sin a, cos a) なので
 // θ = a − π/2 が同じ向き。
+/** @param {number} a */
 const thetaFor = (a) => a - Math.PI / 2;
 
 // 札の絵を canvas に描いて板に貼る(フォントも画像も積まずに済む。
 // desk.js の看板と同じやり方)。同じ札は作り直さないので溜めておく。
+/** @type {Map<number, THREE.CanvasTexture>} */
 const faceCache = new Map();
+/** @param {number} c */
 function cardFace(c) {
   if (faceCache.has(c)) return faceCache.get(c);
   const canvas = document.createElement('canvas');
   canvas.width = 96;
   canvas.height = 136;
-  const g = canvas.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
   g.fillStyle = isJoker(c) ? '#2b3b52' : '#fdfaf3';
   g.fillRect(0, 0, 96, 136);
   g.strokeStyle = isJoker(c) ? '#4a5f7d' : '#d8cdb8';
@@ -82,6 +87,14 @@ function cardFace(c) {
   return tex;
 }
 
+/**
+ * @param {THREE.Scene} scene
+ * @param {number} x
+ * @param {number} z
+ * @param {number} groundY
+ * @param {{ sign: string[] }} meet
+ * @param {number} [seats]
+ */
 export function makeTable(scene, x, z, groundY, meet, seats = 6) {
   const g = new THREE.Group();
   g.position.set(x, groundY, z);
@@ -240,7 +253,7 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
   const clearField = () => {
     for (const gone of [...fieldFlat.children]) {
       fieldFlat.remove(gone);
-      gone.material?.dispose?.();
+      for (const m of materialsOf(gone)) m.dispose();
     }
   };
 
@@ -256,6 +269,7 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
     // 看板を出す/隠す。**隠すのは座っている本人の画面だけ** ──
     // 一人称の目の高さでは、卓のまん中から伸びる柱がまともに視界を塞ぐ。
     // 相手の画面では出たままなので、世界から消えるわけではない。
+    /** @param {boolean} on */
     setSignVisible(on) { signPost.visible = !!on; },
     // 手番の印。angle は席の方角(ground.js の tableSeats の angle)、
     // remain01 は考える時間の残り(1 → 0)。angle が null なら消す。
@@ -263,6 +277,11 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
     // **形を作り直すのは変わったときだけ。** 残り時間は毎フレーム動くので、
     // 素直に作り直すと1秒に 60 回 RingGeometry を捨てることになる。
     // 見た目の刻みは 24 段しかないので、その段が変わったときだけでよい。
+    /**
+     * @param {number | null} angle
+     * @param {number} [remain01]
+     * @param {number} [t]
+     */
     setTurn(angle, remain01 = 0, t = 0) {
       const on = angle != null;
       turnArc.visible = on;
@@ -290,6 +309,7 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
     // seatAngle は見る人の席の角度 ── **札の上をその人と反対側へ向ける**ので、
     // どこに座っていても自分から見て正しい向きで読める。
     // 毎フレーム呼ぶ。着地・掃き出し・閃光を進める
+    /** @param {number} dt */
     update(dt) {
       if (flashT >= 0) {
         flashT += dt;
@@ -314,11 +334,16 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
       fieldGroup.scale.setScalar(1 + (1 - k) * 0.22);
     },
     // 役が出た合図。色だけ変えて、同じ閃光を使い回す
+    /** @param {number} [color] */
     flash(color = 0xffffff) {
       flashMat.color.setHex(color);
       flashT = 0;
       flash.visible = true;
     },
+    /**
+     * @param {number[]} [cards]
+     * @param {number} [seatAngle]
+     */
     setField(cards = [], seatAngle = Math.PI) {
       fieldGroup.rotation.y = seatAngle + Math.PI;
       const n = cards.length;
@@ -343,12 +368,7 @@ export function makeTable(scene, x, z, groundY, meet, seats = 6) {
     dispose() {
       cardGeo.dispose();
       g.removeFromParent();
-      g.traverse((o) => {
-        o.geometry?.dispose?.();
-        if (o.material) {
-          (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-        }
-      });
+      disposeTree(g);
     },
   };
 }

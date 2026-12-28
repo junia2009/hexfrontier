@@ -1,3 +1,4 @@
+// @ts-check
 // 島を歩く人(ミニゲーム)
 //
 // 動きは素直な歩行アニメーションだけ。手足を交互に振り、わずかに上下する。
@@ -12,7 +13,10 @@
 // 動きの計算そのものは motion.js に置いてある(THREE 抜きでテストするため)。
 // このファイルは「その結果をメッシュに反映する」だけ。
 
+/** @import { BlockAt, FishPoseInput, GroundAt, Pose, Species, Stick, WalkStep, WalkerParts } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { WalkerMotion, WALK_SPEED, RUN_GAIT, MAX_DT } from './motion.js';
 import {
   walkPose, airPose, tumblePose, sinkPose, aimPose, sitPose, emotePose,
@@ -29,18 +33,25 @@ export { makeWalker };
 //
 // 自分の体(Walker)と、散策部屋で描く他の人(remote-view.js)の両方が通る。
 // 2か所に書くと、片方だけ項目を足したときに静かにずれる。
+/**
+ * @param {WalkerParts} parts
+ * @param {Pose} pose
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ */
 export function applyPose(parts, pose, x, y, z) {
   // lift は歩きの上下動(腰の沈み)。足を地面に着けるために要る。
   // **カメラは motion の座標を追っている**ので、ここで体を上下させても
   // 画面は揺れない(walk-mode.js の「カメラは足元の座標を追う」)。
   parts.group.position.set(x, y + (pose.lift ?? 0), z);
-  for (const part of ['group', 'hips', 'chest', 'head']) {
+  for (const part of /** @type {const} */ (['group', 'hips', 'chest', 'head'])) {
     const a = pose[part];
     parts[part].rotation.set(a.x, a.y, a.z);
   }
   parts.mouth.smile.visible = pose.mouth.open < 0.5;
   parts.mouth.open.visible = pose.mouth.open >= 0.5;
-  for (const part of ['legs', 'arms']) {
+  for (const part of /** @type {const} */ (['legs', 'arms'])) {
     pose[part].forEach((limb, i) => {
       parts[part][i].root.rotation.x = limb.rootX;
       parts[part][i].root.rotation.z = limb.rootZ;
@@ -66,6 +77,11 @@ export function applyPose(parts, pose, x, y, z) {
 // **先に行列を作り直すこと。** Box3.setFromObject は渡した物の行列しか
 // 更新せず親はそのままなので、描画前に呼ぶと**1コマ前の体**を測る
 // ── 実際それで、測った値が体の高さに関わらず動かなくなっていた。
+/**
+ * @param {WalkerParts} parts
+ * @param {number} y
+ * @param {THREE.Box3} box
+ */
 export function plantFeet(parts, y, box) {
   parts.group.updateWorldMatrix(false, true);
   let low = null;
@@ -86,6 +102,14 @@ export class Walker {
   // groundAt(x, z) → { y, ok }。ok が false なら「そこは地面でない」
   // blockAt: 盤の上の物にめり込ませないための関数(obstacles.js)
   // species: species.js の1つ(省略すると「ひと」)
+  /**
+   * @param {THREE.Scene} scene
+   * @param {GroundAt} groundAt
+   * @param {number} color
+   * @param {BlockAt | null} [blockAt]
+   * @param {Species | null} [species]
+   * @param {string | null} [hat]
+   */
   constructor(scene, groundAt, color, blockAt = null, species = null, hat = null) {
     this.scene = scene;
     this.color = color;
@@ -97,6 +121,7 @@ export class Walker {
     this.motion = new WalkerMotion(groundAt, blockAt);
     this.phase = 0;       // 歩行サイクル
     this.fishPose = fishPoseBlender();   // 釣りの段をつなぐ(pose.js)
+    /** @type {Pose | null} */
     this.lastPose = null;         // 直前に当てた姿勢(戻しの始点に使う)
     this.outro = rodOutro();      // 竿をしまう途中のつなぎ(pose.js)
     this.rest = restBlend();      // 止まったら足をそろえる(pose.js)
@@ -113,6 +138,7 @@ export class Walker {
   // 居場所も動きも motion が持っているので、作り直すのはメッシュだけ ──
   // 次のフレームの _apply が今の姿勢をそのまま流し込むので、
   // 歩いている途中で替えても足が揃わなくなることはない。
+  /** @param {Species} species */
   setSpecies(species) {
     if (species === this.species) return;
     // 竿や弓を出したまま替えても消えない
@@ -134,6 +160,7 @@ export class Walker {
 
   // かぶりものを替える。**体は作り直さない** ── 歩いている最中に替えても
   // 姿勢が飛ばないように、帽子だけ載せ替える(body.js の setHat)。
+  /** @param {string | null | undefined} hat */
   setHat(hat) {
     const id = hat ?? null;
     if (id === this.hat) return;
@@ -147,6 +174,10 @@ export class Walker {
   get facing() { return this.motion.facing; }
   get falling() { return this.motion.falling; }
 
+  /**
+   * @param {number} x
+   * @param {number} z
+   */
   setPosition(x, z) {
     this.motion.setPosition(x, z);
     this.phase = 0;
@@ -162,6 +193,7 @@ export class Walker {
   //
   // **しまうときは、すぐには消さない。** 釣りの構えから立ち姿へ戻る
   // ROD_OUT 秒のあいだ竿を持たせたまま腕を下ろし、下ろしきる手前でたたむ。
+  /** @param {boolean} on */
   setRod(on) {
     const rod = this.parts.rod.group;
     if (on) {
@@ -179,6 +211,10 @@ export class Walker {
 
   // 釣りの姿勢だけを当てる。歩きの update とは排他(釣り中は動かない)。
   // t は経過秒、k は fishing.js の view() から作った { phase, tension, ... }。
+  /**
+   * @param {number} t
+   * @param {FishPoseInput} k
+   */
   fish(t, k) {
     this.phase = 0;
     const g = this.motion.groundAt(this.pos.x, this.pos.z);
@@ -189,6 +225,7 @@ export class Walker {
   }
 
   // 弓を出す/しまう
+  /** @param {boolean} on */
   setBow(on) {
     this.parts.bow.group.visible = !!on;
     if (!on) this.parts.bow.draw(0);
@@ -196,6 +233,10 @@ export class Walker {
 
   // 弓を構えた姿勢。釣りと同じで、構えている間は歩かせない。
   // draw は引き絞り(0〜1)。弦と番えた矢もここで引く。
+  /**
+   * @param {number} t
+   * @param {number} draw
+   */
   aim(t, draw) {
     this.phase = 0;
     this.parts.bow.draw(draw);
@@ -207,11 +248,13 @@ export class Walker {
   // 自分の体を出す/隠す。一人称のカメラ(円卓)で使う ──
   // 目の位置から見ると自分の頭が視界を埋めるので、そのときだけ消す。
   // 相手の画面には位置が中継されて別に描かれるので、消えるのは自分だけ。
+  /** @param {boolean} on */
   setVisible(on) {
     this.parts.group.visible = !!on;
   }
 
   // 円卓に着いて座る。歩きと同じで、座っている間は動かさない
+  /** @param {number} t */
   sit(t) {
     this.phase = 0;
     const g = this.motion.groundAt(this.pos.x, this.pos.z);
@@ -220,12 +263,18 @@ export class Walker {
   }
 
   // 弓を持つ手の世界座標(矢はここから出す)
+  /** @param {THREE.Vector3} out */
   bowHand(out) {
     return this.parts.bow.group.getWorldPosition(out);
   }
 
   // エモートの姿勢を当てる。歩きの update を回したあとに上書きして使う
   // ── 重力や地面の追従は update に任せ、見た目だけ差し替える。
+  /**
+   * @param {string} key
+   * @param {number} t
+   * @param {number} k
+   */
   emote(key, t, k) {
     this.phase = 0;
     const g = this.motion.groundAt(this.pos.x, this.pos.z);
@@ -234,11 +283,18 @@ export class Walker {
   }
 
   // 竿先の世界座標(糸をここから垂らす)
+  /** @param {THREE.Vector3} out */
   rodTip(out) {
     return this.parts.rod.tip.getWorldPosition(out);
   }
 
   // input: { x, y } — 画面基準の入力(-1〜1)。camYaw はカメラの向き(ラジアン)
+  /**
+   * @param {number} dt
+   * @param {Stick} input
+   * @param {number} camYaw
+   * @returns {WalkStep}
+   */
   update(dt, input, camYaw) {
     const m = this.motion;
     // 戻しの時計は update でだけ進める ── 戻している間は歩きの姿勢を
@@ -286,6 +342,11 @@ export class Walker {
     return stepped ? { ...r, stepped: true, gait } : r;
   }
 
+  /**
+   * @param {Pose} pose
+   * @param {number} y
+   * @param {boolean} [plant]
+   */
   _apply(pose, y, plant = false) {
     this.lastPose = this._unfish(pose);
     applyPose(this.parts, this.lastPose, this.pos.x, y, this.pos.z);
@@ -293,6 +354,7 @@ export class Walker {
   }
 
   // 足の裏を地面にそろえる(plantFeet)。歩き・立ち止まりのときだけ。
+  /** @param {number} y */
   _plant(y) { plantFeet(this.parts, y, this._box); }
 
   // 両足の靴の、いちばん低い点(世界座標)。E2E の確認に使う。
@@ -308,6 +370,7 @@ export class Walker {
   }
 
   // 竿をしまっている最中なら、釣りの姿勢から混ぜて返す。
+  /** @param {Pose} pose */
   _unfish(pose) {
     if (!this.outro.active) return pose;
     const r = this.outro.step(pose, this.outroDt);
@@ -319,9 +382,6 @@ export class Walker {
 
   dispose() {
     this.parts.group.removeFromParent();
-    this.parts.group.traverse((o) => {
-      o.geometry?.dispose?.();
-      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-    });
+    disposeTree(this.parts.group);
   }
 }

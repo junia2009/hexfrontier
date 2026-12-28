@@ -1,3 +1,4 @@
+// @ts-check
 // 丸太乗りの見た目。でっかい丸太を1本、海に半分沈めて浮かべる。
 //
 // 当たり判定は logroll.js が持っていて、ここは**それを映すだけ**。
@@ -24,6 +25,8 @@
 //   spin.rotation.y = φ は θ を φ だけ進めるので、丸太自身の角 a0 の点を
 //   時刻 t に a0 + turn へ持っていくには φ = -turn。
 
+/** @import { Anchor, Course } from '../island.d.ts' */
+
 import * as THREE from 'three';
 import {
   DRUM_AXIS, DRUM_LEN, DRUM_R, HOLE_ARC, toWorld, turnOf,
@@ -48,6 +51,11 @@ const BARK = 0x6b4423;      // 木肌
 const WOOD = 0x9a6a3c;      // 木口(切り口)
 
 // 角 a の弧を描く円柱を1つ作る(a1 < a2)。θ = π - a なので向きは逆になる
+/**
+ * @param {number} a1
+ * @param {number} a2
+ * @param {number} len
+ */
 function arcGeo(a1, a2, len) {
   return new THREE.CylinderGeometry(
     DRAW_R, DRAW_R, len,
@@ -57,12 +65,18 @@ function arcGeo(a1, a2, len) {
 }
 
 // 丸太を海に浮かべる。course / anchor は logroll.js のもの。
+/**
+ * @param {THREE.Scene} scene
+ * @param {Course} course
+ * @param {Anchor} anchor
+ */
 export function makeDrum(scene, course, anchor) {
   const group = new THREE.Group();
   const bark = new THREE.MeshStandardMaterial({
     color: BARK, roughness: 0.95, flatShading: true,
   });
   const wood = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85 });
+  /** @type {THREE.BufferGeometry[]} */
   const geos = [];
 
   const root = new THREE.Group();
@@ -135,6 +149,7 @@ export function makeDrum(scene, course, anchor) {
     // t は丸太が回りはじめてからの秒数(logroll.js の rollTime)。
     // **判定と同じ t を渡すこと** ── 別々に数えると、見えている切れ目と
     // 抜ける切れ目がずれて、何もないところで落ちる。
+    /** @param {number} t */
     setTime(t) { spin.rotation.y = -turnOf(course, t); },
     dispose() {
       group.removeFromParent();

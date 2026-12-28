@@ -180,7 +180,7 @@ src/
 │   └── admin-panel.js   # 管理者の隠し口の画面(中身は admin.js)
 ├── types.d.ts           # 盤・手・通信の形(型の定義だけ。実行されない)
 ├── app.d.ts             # main.js の窓口 app と、画面側の形(同上)
-├── island.d.ts          # 島の中身の形: 地形・姿勢・集まり・大富豪(同上)
+├── island.d.ts          # 島の中身の形: 地形・姿勢・集まり・大富豪・立体(同上)
 ├── typed.js             # キーの型を落とさない Object.entries / keys
 ├── shell.js             # ゲームの外側(版の確認・Service Worker・ページのズーム抑止)
 ├── debug-hooks.js       # window.hexDebug(E2E とデバッグ用)
@@ -192,6 +192,7 @@ src/
 │   └── driver.js        # 再生エンジン(字幕・指カーソル・一時停止/速度)。ブラウザ専用
 ├── minigame/            # 島を歩く(下の「ミニゲーム」の節)
 │   ├── walk-mode.js     # 島を歩くモード(Board3D のシーンに相乗り)。すべての入口
+│   ├── dispose.js       # 使い終わった立体の後始末(disposeTree)
 │   ├── ground.js        # 歩ける地面・受付・櫓の場所(THREE 非依存 = テスト可能)
 │   ├── obstacles.js     # 盤の上の物(木・山・建物…)の当たり判定
 │   ├── motion.js        # 歩き・跳び・落下の計算(THREE 非依存)

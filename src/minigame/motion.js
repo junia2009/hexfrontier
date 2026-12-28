@@ -135,6 +135,7 @@ export class WalkerMotion {
     // 逃げ切って勝負が決まらなくなった)。logroll.js の ROLL_ACCEL。
     this.accel = ACCEL;
     // 駆け足。null にすると入らない(丸太の上など、別の速さで動く場面)
+    /** @type {number | null} */
     this.runSpeed = RUN_SPEED;
     this.runHold = 0;      // 全倒しを続けている時間
     this.running = false;
@@ -249,7 +250,7 @@ export class WalkerMotion {
     this.runHold = this.runSpeed && this.grounded && mag > RUN_STICK
       ? this.runHold + step : 0;
     this.running = this.runHold >= RUN_DELAY;
-    const speed = this.running ? this.runSpeed : this.speed;
+    const speed = this.running && this.runSpeed ? this.runSpeed : this.speed;
     let wantX = 0;
     let wantZ = 0;
     if (mag > 0.06) {

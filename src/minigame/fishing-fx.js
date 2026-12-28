@@ -1,9 +1,13 @@
+// @ts-check
 // 釣りの見た目。糸・浮き・波紋と、釣れたものを掲げるところ。
 //
 // 進行そのものは fishing.js(THREE を知らない)。ここはその view() を
 // 受け取って描くだけで、ゲームの判断はしない。
 
+/** @import { FishView } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { WALK_SCALE, s as sc } from './scale.js';
 
 const LINE_COLOR = 0xdfefff;
@@ -21,6 +25,10 @@ const SEG = 12;   // 糸の分割数(たるみを曲線で見せるため)
 
 export class FishingFx {
   // seaY: 水面の高さ。浮きはここに浮く
+  /**
+   * @param {THREE.Scene} scene
+   * @param {number} seaY
+   */
   constructor(scene, seaY) {
     this.scene = scene;
     this.seaY = seaY;
@@ -79,6 +87,13 @@ export class FishingFx {
   // **浮きをそこへ置くのはここではない。** 置いてしまうと、まだ振りかぶって
   // いるのに浮きだけ沖に着いていて、糸だけがあとから伸びることになる。
   // 飛んでいく途中は update が castK に沿って運ぶ。
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} dirX
+   * @param {number} dirZ
+   * @param {number} [dist]
+   */
   cast(x, z, dirX, dirZ, dist = CAST_DIST) {
     this.landing.set(x + dirX * dist, this.seaY, z + dirZ * dist);
     this.float.position.copy(this.landing);
@@ -100,6 +115,12 @@ export class FishingFx {
 
   // v: fishing.js の view()。tip: 竿先の世界座標。
   // castK は投げている途中の進み具合(0〜1)で、そのあいだ浮きが飛んでいく。
+  /**
+   * @param {number} dt
+   * @param {FishView} v
+   * @param {THREE.Vector3} tip
+   * @param {number} [castK]
+   */
   update(dt, v, tip, castK = 1) {
     this.t += dt;
     if (!this.float.visible) return;
@@ -157,6 +178,12 @@ export class FishingFx {
   // 糸を張り具合に応じて垂らす。張っているほどまっすぐになる。
   // **終点は浮きそのもの。** 飛んでいる途中は浮きのほうが動いている
   // (update)ので、ここで重ねて castK を掛けると二重に縮む。
+  /**
+   * @param {THREE.Vector3} tip
+   * @param {THREE.Vector3} end
+   * @param {FishView} v
+   * @param {number} castK
+   */
   _drawLine(tip, end, v, castK) {
     const pos = this.line.geometry.attributes.position;
     // たるみだけは投げ終わるまで抑える(飛んでいる間はぴんと張る)
@@ -176,14 +203,7 @@ export class FishingFx {
   dispose() {
     for (const o of [this.float, this.line, this.ring]) {
       o.removeFromParent();
-      o.traverse?.((c) => {
-        c.geometry?.dispose?.();
-        if (c.material) {
-          (Array.isArray(c.material) ? c.material : [c.material]).forEach((m) => m.dispose?.());
-        }
-      });
-      o.geometry?.dispose?.();
-      o.material?.dispose?.();
+      disposeTree(o);
     }
   }
 }

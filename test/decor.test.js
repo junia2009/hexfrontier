@@ -533,9 +533,10 @@ test('灯り: 火のともる品には、光の輪が付いている', () => {
 // 片付けで捨てると、島に残っているほかの光の輪まで道連れになる。
 test('灯り: 片付けで Sprite の geometry を捨てない', () => {
   const fx = readFileSync(new URL('../src/minigame/decor-fx.js', import.meta.url), 'utf8');
-  const at = fx.indexOf('dispose()');
-  assert.ok(at > 0, 'dispose が見つからない(探し方が壊れている)');
-  const body = fx.slice(at, at + 420);
-  assert.match(body, /if \(!o\.isSprite\) o\.geometry\?\.dispose/,
+  // 飾りの片付けは、島で共通の disposeTree(dispose.js)を通る
+  assert.match(fx, /dispose\(\) \{\s*g\.removeFromParent\(\);\s*disposeTree\(g\);/,
+    '飾りの片付けが disposeTree を通っていない');
+  const tree = readFileSync(new URL('../src/minigame/dispose.js', import.meta.url), 'utf8');
+  assert.match(tree, /if \(!\(o instanceof THREE\.Sprite\)\)[^\n]*geometry\?\.dispose/,
     'Sprite の geometry を捨てている ── 共有物なので、ほかの光の輪が消える');
 });

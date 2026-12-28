@@ -1,3 +1,4 @@
+// @ts-check
 // 島の中心に立つ「集まりの受付」。
 //
 // 何の受付が立つかは島の種類で決まる(minigame/meets.js)。看板の文言は
@@ -11,6 +12,7 @@
 // ここは見た目と「近いかどうか」だけ。
 
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { WALK_SCALE } from './scale.js';
 import { drawSign, signCanvasSize } from './sign-art.js';
 
@@ -31,12 +33,17 @@ const DEPTH = 0.10;
 // そのぶん字が横(または縦)に伸びる ── 掲示板の見出し(4:1)に
 // 2:1 の canvas を貼っていて、字がちょうど2倍に伸びていた。
 // 描くのは sign-art.js(THREE も DOM も知らないのでテストできる)。
+/**
+ * @param {string[]} opts
+ * @param {number} w
+ * @param {number} h
+ */
 export function makeSignFace([big, small], w, h) {
   const size = signCanvasSize(w, h);
   const canvas = document.createElement('canvas');
   canvas.width = size.w;
   canvas.height = size.h;
-  drawSign(canvas.getContext('2d'), [big, small]);
+  drawSign(/** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')), [big, small]);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   // 看板は斜めから見ることが多い。異方性フィルタが無いと、そこで一気に潰れる
@@ -45,6 +52,13 @@ export function makeSignFace([big, small], w, h) {
   return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 });
 }
 
+/**
+ * @param {THREE.Scene} scene
+ * @param {number} x
+ * @param {number} z
+ * @param {number} groundY
+ * @param {{ sign: string[] }} meet
+ */
 export function makeDesk(scene, x, z, groundY, meet) {
   const g = new THREE.Group();
   g.position.set(x, groundY, z);
@@ -106,12 +120,7 @@ export function makeDesk(scene, x, z, groundY, meet) {
     group: g,
     dispose() {
       g.removeFromParent();
-      g.traverse((o) => {
-        o.geometry?.dispose?.();
-        if (o.material) {
-          (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-        }
-      });
+      disposeTree(g);
     },
   };
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // 棒人間の見た目(メッシュの組み立て)。
 //
 // 寸法は下の PROPS にまとめてある。ここを差し替えれば体型が変わるので、
@@ -7,7 +8,10 @@
 //   group → hips → (torso, chest, legs[].root → knee)
 //   chest → (head, eyes, mouth, arms[].root → knee)
 
+/** @import { BodyProps, Mat, Species, WalkerParts } from '../island.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree } from './dispose.js';
 import { speciesById, DEFAULT_SPECIES } from './species.js';
 import { HAT_BY_ID } from './hats.js';
 import {
@@ -35,11 +39,17 @@ const BLUSH = 0xff8f9e;   // ほっぺ
 // 見た目で決めたいので、どちらも sRGB を指定して読む。
 const _c = new THREE.Color();
 const _t = { h: 0, s: 0, l: 0 };
+/** @param {number} hex */
 function lightness(hex) {
   return _c.setHex(hex, THREE.SRGBColorSpace).getHSL(_t, THREE.SRGBColorSpace).l;
 }
 // k だけ白(または黒)へ寄せた色。dir を渡さなければ元の明るさから自動で決める。
 const DARK = 0.45;   // これより暗い色は「明るく」、明るい色は「暗く」ずらす
+/**
+ * @param {number} hex
+ * @param {number} k
+ * @param {number} [dir]
+ */
 function tone(hex, k, dir = 0) {
   const up = dir !== 0 ? dir > 0 : lightness(hex) < DARK;
   const c = new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
@@ -101,6 +111,14 @@ export const CUTE = {
 // 既定値ではなく ?? で受けること ── 既定値は undefined にしか効かないので、
 // 「靴下なし」を null で渡されると材質が null のメッシュができて、
 // 描画時に material.visible を読んだところで落ちる。
+/**
+ * @param {Mat} mat
+ * @param {number} upper
+ * @param {number} lower
+ * @param {number} thick
+ * @param {THREE.Object3D | null} end
+ * @param {Mat | null} [lowMat]
+ */
 function makeLimb(mat, upper, lower, thick, end, lowMat) {
   const low = lowMat ?? mat;
   const root = new THREE.Group();
@@ -138,8 +156,15 @@ function makeLimb(mat, upper, lower, thick, end, lowMat) {
 // **見た目だけ** 板にする(肘の玉と手を作らず、上下を重ねて1枚に見せる)。
 // 横に薄く前後に広い。真横から見ると広く、後ろから見ると細い ── 本物と同じで、
 // 遊ぶときの背面の画では体の脇にすっと沿う。
+/**
+ * @param {Mat} mat
+ * @param {number} upper
+ * @param {number} lower
+ * @param {number} thick
+ */
 function makeFlipper(mat, upper, lower, thick) {
   const root = new THREE.Group();
+  /** @param {THREE.Mesh} m */
   const flat = (m) => { m.scale.set(0.40, 1, 1.55); m.castShadow = true; return m; };
   const up = flat(new THREE.Mesh(new THREE.CapsuleGeometry(thick, upper, 6, 14), mat));
   up.position.y = -upper / 2;
@@ -168,6 +193,10 @@ function makeFlipper(mat, upper, lower, thick) {
 // その潰した向きが回転で上下になるため。式のとおり s.r で置くと、
 // ペンギンだけ他のすがたより 0.008 ぶん地面に沈む。
 const SHOE_FLAT = 0.78;
+/**
+ * @param {Mat} mat
+ * @param {BodyProps['shoe']} s
+ */
 function makeWebFoot(mat, s) {
   const g = new THREE.Group();
   const flatY = 0.42;                 // 潰し具合
@@ -198,6 +227,14 @@ function makeWebFoot(mat, s) {
 // rimMat を渡すと、黒目のうしろに一回り大きい明るい縁を敷く。
 // 暗い顔(ひつじの黒い顔・紺のペンギン)では黒目が顔に溶けて、
 // 顔のどこに目があるのか分からなくなる ── 縁があれば暗い顔でも目が立つ。
+/**
+ * @param {number} sx
+ * @param {{ r: number, x: number, y: number, z: number }} e
+ * @param {BodyProps['shine']} sh
+ * @param {THREE.Material} shineMat
+ * @param {THREE.Material} eyeMat
+ * @param {THREE.Material | null} rimMat
+ */
 function makeEye(sx, e, sh, shineMat, eyeMat, rimMat) {
   const g = new THREE.Group();
   if (rimMat) {
@@ -210,6 +247,11 @@ function makeEye(sx, e, sh, shineMat, eyeMat, rimMat) {
   ball.scale.set(0.9, 1, 0.66);
   g.add(ball);
   // 黒目の表面(z = r*0.66)より前に置いて、めり込ませず光の玉として見せる
+  /**
+   * @param {number} r
+   * @param {number} x
+   * @param {number} y
+   */
   const spark = (r, x, y) => {
     const m = new THREE.Mesh(new THREE.SphereGeometry(e.r * r, 8, 8), shineMat);
     m.position.set(sx * e.r * x, e.r * y, e.r * 0.42);
@@ -222,6 +264,12 @@ function makeEye(sx, e, sh, shineMat, eyeMat, rimMat) {
 
 // ほっぺ。頭に少しだけ食い込ませて、レンズのように覗かせる。
 // 透けさせない ── 暗い顔(ひつじ・ペンギン)だと透かしたピンクが濁って消える。
+/**
+ * @param {number} sx
+ * @param {BodyProps['blush']} b
+ * @param {number} r
+ * @param {Mat} mat
+ */
 function makeBlush(sx, b, r, mat) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r * b.r, 12, 10), mat);
   m.scale.set(1, 0.66, 0.34);
@@ -231,6 +279,10 @@ function makeBlush(sx, b, r, mat) {
 
 // 口。ふだんはにっこり、驚いたら「お」の口。
 // 2つ作って切り替える(小さく映るので、形が変わったほうが分かりやすい)。
+/**
+ * @param {THREE.Material} mat
+ * @param {{ r: number, tube: number, y: number, z: number }} m
+ */
 function makeMouth(mat, m) {
   const smile = new THREE.Mesh(
     new THREE.TorusGeometry(m.r, m.tube, 6, 16, Math.PI), mat,
@@ -245,6 +297,7 @@ function makeMouth(mat, m) {
 
 // 釣り竿。手のさきから腕の延長(-Y)へ伸ばすので、腕の角度がそのまま竿の角度になる。
 // 先端に空の目印を置いてある ── 糸はそこから垂らす(fishing-fx.js)。
+/** @param {BodyProps['rod']} r */
 function makeRod(r) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.8 });
@@ -277,6 +330,7 @@ function makeRod(r) {
 // 弓。手のさきに、腕と直交する向きで持たせる。
 // 弦は引き絞ると V 字にへこむので、真ん中の1点を上下の端とつないだ
 // 3点の折れ線で作る(draw() でその1点だけ動かす)。
+/** @param {BodyProps['bow']} b */
 function makeBow(b) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a32, roughness: 0.75 });
@@ -310,6 +364,7 @@ function makeBow(b) {
   g.add(arrow);
 
   // 引き絞り(0〜1)。弦と矢を後ろへ引く
+  /** @param {number} k */
   const draw = (k) => {
     const back = -b.r * 0.85 * Math.max(0, Math.min(1, k));
     pts[1].z = back;
@@ -322,6 +377,10 @@ function makeBow(b) {
 }
 
 // ミトンの手。指は作らない ── 小さく映るので、丸いほうが可愛く見える。
+/**
+ * @param {Mat} mat
+ * @param {number} r
+ */
 function makeHand(mat, r) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 12), mat);
   m.scale.set(1, 0.9, 0.95);
@@ -330,6 +389,10 @@ function makeHand(mat, r) {
 }
 
 // 大きめの靴。横倒しのカプセルで、つま先が前(+Z)へ出る。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps['shoe']} s
+ */
 function makeShoe(mat, s) {
   const g = new THREE.Group();
   const m = new THREE.Mesh(new THREE.CapsuleGeometry(s.r, s.len, 6, 14), mat);
@@ -352,6 +415,13 @@ function makeShoe(mat, s) {
 // 生やしていたので、並べると同じ生きものに見えていた ── ねこは小さくて
 // 丸っこく、きつねは顔幅ほどもある大きな三角、と輪郭から変える。
 // tipMat を渡すと先を染める(きつねの黒い耳先)。
+/**
+ * @param {Mat} furMat
+ * @param {Mat} accMat
+ * @param {Mat | null} tipMat
+ * @param {string} kind
+ * @param {BodyProps} p
+ */
 function makeEars(furMat, accMat, tipMat, kind, p) {
   const g = new THREE.Group();
   const r = p.headR;
@@ -407,6 +477,14 @@ function makeEars(furMat, accMat, tipMat, kind, p) {
 // 細いカプセルを1本生やすと、背中に管が貼り付いているようにしか見えなかった
 // (背面のスクリーンショットでねこのしっぽが「ファスナー」に見えた)ので、
 // 太さと曲がりを付ける ── ねこは根元から先へ反らせ、きつねは玉を重ねて房にする。
+/**
+ * @param {Mat} furMat
+ * @param {Mat} accMat
+ * @param {Mat} pawMat
+ * @param {string} kind
+ * @param {BodyProps} p
+ * @param {number} [flushZ]
+ */
 function makeTail(furMat, accMat, pawMat, kind, p, flushZ) {
   const g = new THREE.Group();
   const len = kind === 'fox' ? 0.13 : kind === 'dragon' ? 0.14 : kind === 'cat' ? 0.135 : 0.105;
@@ -511,6 +589,10 @@ function makeTail(furMat, accMat, pawMat, kind, p, flushZ) {
 // お腹と同じクリーム色にしていたら、紺の顔の上でほとんど見えなかった。
 // **顔に無い色**(橙)で、大きめに作る。
 const BEAK = 0xf6a13a;
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeBeak(mat, p) {
   const g = new THREE.Group();
   const r = p.headR;
@@ -528,6 +610,10 @@ function makeBeak(mat, p) {
 // 白い顔(ペンギン)。頭の前下半分を明るく抜く。
 // 黒い球に目と嘴を貼っただけでは、顔がどこまでか分からない ──
 // 明るい面を作ると「黒い帽子をかぶった白い顔」になって一気にペンギンになる。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeMask(mat, p) {
   const r = p.headR;
   const m = new THREE.Mesh(new THREE.SphereGeometry(r * 0.66, 18, 14), mat);
@@ -540,6 +626,12 @@ function makeMask(mat, p) {
 // 鼻先。頭の前へ少しだけ出す(ねこ・くま・きつね・ドラゴン)
 // 鼻先。**明るい色で作る** ── 体と同じ色にすると、暗い目が暗い顔に埋もれて
 // 表情がまったく読めなかった。顔に明るい面を1つ作るだけで顔らしくなる。
+/**
+ * @param {Mat} furMat
+ * @param {Mat} accMat
+ * @param {Mat} noseMat
+ * @param {BodyProps} p
+ */
 function makeSnout(furMat, accMat, noseMat, p) {
   const g = new THREE.Group();
   const m = new THREE.Mesh(new THREE.SphereGeometry(p.headR * 0.32, 12, 10), accMat);
@@ -555,6 +647,12 @@ function makeSnout(furMat, accMat, noseMat, p) {
 // 長い鼻面(きつね)。
 // 丸い鼻先を付けると、ねこ・くまとまったく同じ顔になる。きつねは
 // **前へ突き出た細い鼻面**が一目で分かる形なので、円錐で作る。
+/**
+ * @param {Mat} furMat
+ * @param {Mat} accMat
+ * @param {Mat} noseMat
+ * @param {BodyProps} p
+ */
 function makeMuzzle(furMat, accMat, noseMat, p) {
   const g = new THREE.Group();
   const r = p.headR;
@@ -586,6 +684,10 @@ function makeMuzzle(furMat, accMat, noseMat, p) {
 // 最初は球を外へ出して「房」にしたが、頬に袋を貼り付けたようにしか
 // 見えなかった。**ほっぺと同じで、頭に埋めてレンズのように覗かせる**のが
 // 正しい ── 出っ張りではなく面の色で、きつねの細い顔が締まる。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeRuff(mat, p) {
   const g = new THREE.Group();
   const r = p.headR;
@@ -604,6 +706,10 @@ function makeRuff(mat, p) {
 // ひげ(ねこ)。細い棒を左右3本ずつ。
 // 形を足さずに「ねこらしさ」を出せる数少ない部品で、
 // これがあるかないかでぎつねとの区別がいちばんはっきりする。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeWhiskers(mat, p) {
   const g = new THREE.Group();
   const r = p.headR;
@@ -640,6 +746,13 @@ function makeWhiskers(mat, p) {
 const FACE_H = 58;    // 正面からこの左右角までが顔(度)
 const FACE_UP = 40;   // 顔の穴の上端(度)
 const FACE_DOWN = -42;
+/**
+ * @param {Mat} mat
+ * @param {number[][]} rings
+ * @param {number} dist
+ * @param {number} size
+ * @param {boolean} faceHole
+ */
 function shell(mat, rings, dist, size, faceHole) {
   const g = new THREE.Group();
   const geo = new THREE.SphereGeometry(size, 12, 10);   // 使い回す
@@ -661,6 +774,10 @@ function shell(mat, rings, dist, size, faceHole) {
   return g;
 }
 
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeFluff(mat, p) {
   const r = p.headR;
   return shell(
@@ -672,6 +789,10 @@ function makeFluff(mat, p) {
 
 // 胴のもこもこ(ひつじ)。頭だけ毛だと、毛糸の帽子をかぶった人に見える。
 // 顔の穴は要らないので、ぐるり全部を埋める。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeWool(mat, p) {
   const g = shell(
     mat,
@@ -688,6 +809,10 @@ function makeWool(mat, p) {
 // 角(ドラゴン)。後ろへ長く反らせる。
 // 短い円錐を2本立てただけだと、後ろから見て「ねこの耳」と見分けが
 // つかなかった ── 角は「長さと後ろへの反り」で角に見える。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeHorns(mat, p) {
   const g = new THREE.Group();
   for (const sx of [-1, 1]) {
@@ -720,6 +845,11 @@ function makeHorns(mat, p) {
 
 // 翼(ドラゴン)。背中に畳んだ翼を張る。
 // 遊ぶときのカメラは背中側なので、いちばん目に入るのがここ。
+/**
+ * @param {Mat} furMat
+ * @param {Mat} accMat
+ * @param {BodyProps} p
+ */
 function makeWings(furMat, accMat, p) {
   const g = new THREE.Group();
   // 小さいと「肩に付いた飾り」にしか見えない。胴の3倍ほどまで伸ばす。
@@ -760,6 +890,10 @@ function makeWings(furMat, accMat, p) {
 }
 
 // 背びれ(ドラゴン)。胴の背中側に三角を並べる
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ */
 function makeSpikes(mat, p) {
   const g = new THREE.Group();
   for (let i = 0; i < 4; i += 1) {
@@ -776,6 +910,11 @@ function makeSpikes(mat, p) {
 
 // お腹。胴の前に平たい球を貼る。k は大きさ(ペンギン・かえるは大きく、
 // ほかの動物は控えめに「縫いぐるみの当て布」くらい)。
+/**
+ * @param {Mat} mat
+ * @param {BodyProps} p
+ * @param {number} [k]
+ */
 function makeBelly(mat, p, k = 0.82) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(p.bodyR * k, 16, 14), mat);
   // 縦長にすると「盾」の形になって当て布に見えない。ほぼ丸く、少し横広に。
@@ -788,14 +927,20 @@ function makeBelly(mat, p, k = 0.82) {
 //
 // 動物(fur)は体ぜんぶがその人の色になり、ひとだけ服に色が付く。
 // こうすると「赤いねこ」「青いねこ」で誰が誰か分かりつつ、種類も分かる。
+/**
+ * @param {number} [color]
+ * @param {Species | null} [species]
+ */
 export function makeWalker(color = CLOTH, species = speciesById(DEFAULT_SPECIES)) {
   const sp = species ?? speciesById(DEFAULT_SPECIES);
+  /** @type {BodyProps} */
   const p = { ...CUTE, ...(sp.props ?? {}) };
   const parts = sp.parts ?? {};
 
   const g = new THREE.Group();
   // roughness を少し下げてある ── 0.75 だと光がまったく回らず、
   // どの向きから見ても同じ明るさの「塗り面」になってしまう。
+  /** @param {number} c */
   const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.02 });
   // 動物は顔も手足も体の色。ひとは肌色のまま
   const skin = mat(sp.fur ? color : SKIN);
@@ -950,7 +1095,9 @@ export function makeWalker(color = CLOTH, species = speciesById(DEFAULT_SPECIES)
   // この入れ物の子なので、まとめて同じ率で縮む。
   // applyPose は位置と回転しか触らないので、この scale は消えない。
   g.scale.setScalar(WALK_SCALE);
-  return { group: g, hips, chest, head, mouth, arms, legs, rod, bow, hat: null };
+  return { group: g, hips, chest, head, mouth, arms, legs, rod, bow,
+    hat: /** @type {THREE.Group | null} */ (null),
+  };
 }
 
 // ---- かぶりもの(店で買う見た目の品。表は hats.js)----
@@ -967,9 +1114,15 @@ export function makeWalker(color = CLOTH, species = speciesById(DEFAULT_SPECIES)
 // **すがたの出っぱり(species.js の top)は足さない。** 耳や角のぶん
 // 持ち上げていたころ、耳の高いきつねとドラゴンだけ帽子が頭から浮いていた。
 // 耳や角は帽子を突き抜けてよい ── 突き抜けを避けようとすると必ず浮く。
+/**
+ * @param {string | null} hatId
+ * @param {BodyProps} p
+ */
 export function makeHat(hatId, p) {
-  const h = HAT_BY_ID[hatId];
+  const h = HAT_BY_ID[hatId ?? ''];
   if (!h) return null;
+  // 形ごとに要る寸法が違う。その形に無いものは使われない
+  const { brim: wide = 0, crown: tall = 0, petals = 0, spikes = 0 } = h;
   const g = new THREE.Group();
   const r = p.headR;
   const main = new THREE.MeshStandardMaterial({ color: h.color, roughness: 0.85 });
@@ -979,16 +1132,16 @@ export function makeHat(hatId, p) {
     // つば。厚み 0.06r で、下端が 0 に来るように置く
     const brimH = 0.06;
     const brim = new THREE.Mesh(
-      new THREE.CylinderGeometry(r * h.brim, r * h.brim, r * brimH, 20), main,
+      new THREE.CylinderGeometry(r * wide, r * wide, r * brimH, 20), main,
     );
     brim.position.y = r * (brimH / 2);
     brim.castShadow = true;
     g.add(brim);
     if (h.kind === 'brim') {
       const crown = new THREE.Mesh(
-        new THREE.CylinderGeometry(r * 0.82, r * 0.98, r * h.crown, 16), main,
+        new THREE.CylinderGeometry(r * 0.82, r * 0.98, r * tall, 16), main,
       );
-      crown.position.y = r * (brimH + h.crown / 2);
+      crown.position.y = r * (brimH + tall / 2);
       crown.castShadow = true;
       g.add(crown);
       // リボン。麦わらの山の根元に巻く
@@ -998,14 +1151,14 @@ export function makeHat(hatId, p) {
       band.position.y = r * (brimH + 0.1);
       g.add(band);
     } else {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(r * 0.95, r * h.crown, 16), main);
-      cone.position.y = r * (brimH + h.crown / 2);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r * 0.95, r * tall, 16), main);
+      cone.position.y = r * (brimH + tall / 2);
       cone.rotation.z = -0.12;          // 少し傾けると生きた形に見える
       cone.castShadow = true;
       g.add(cone);
       // 先の星。小さな八面体で足りる
       const star = new THREE.Mesh(new THREE.OctahedronGeometry(r * 0.19), acc);
-      star.position.set(r * -0.2, r * (brimH + h.crown), 0);
+      star.position.set(r * -0.2, r * (brimH + tall), 0);
       g.add(star);
     }
   } else if (h.kind === 'wreath') {
@@ -1015,8 +1168,8 @@ export function makeHat(hatId, p) {
     ring.rotation.x = Math.PI / 2;
     ring.position.y = r * tube;
     g.add(ring);
-    for (let i = 0; i < h.petals; i += 1) {
-      const a = (i / h.petals) * Math.PI * 2;
+    for (let i = 0; i < petals; i += 1) {
+      const a = (i / petals) * Math.PI * 2;
       const f = new THREE.Mesh(new THREE.SphereGeometry(r * 0.16, 8, 6), acc);
       f.scale.y = 0.6;
       f.position.set(Math.cos(a) * r * 0.92, r * (tube + 0.06), Math.sin(a) * r * 0.92);
@@ -1031,8 +1184,8 @@ export function makeHat(hatId, p) {
     band.position.y = r * (bandH / 2);
     band.castShadow = true;
     g.add(band);
-    for (let i = 0; i < h.spikes; i += 1) {
-      const a = (i / h.spikes) * Math.PI * 2;
+    for (let i = 0; i < spikes; i += 1) {
+      const a = (i / spikes) * Math.PI * 2;
       const sp = new THREE.Mesh(new THREE.ConeGeometry(r * 0.2, r * 0.5, 5), main);
       sp.position.set(Math.cos(a) * ring, r * (bandH + 0.25), Math.sin(a) * ring);
       sp.castShadow = true;
@@ -1049,14 +1202,15 @@ export function makeHat(hatId, p) {
 
 // 頭のかぶりものを取り替える。**作り直すのは帽子だけ** ── すがたごと
 // 作り直すと、歩いている最中に替えたときに姿勢が1コマ飛ぶ。
+/**
+ * @param {WalkerParts} parts
+ * @param {string | null} hatId
+ * @param {Species | null} [species]
+ */
 export function setHat(parts, hatId, species = null) {
   if (parts.hat) {
     parts.hat.removeFromParent();
-    parts.hat.traverse((o) => {
-      o.geometry?.dispose?.();
-      const m = o.material;
-      if (m) (Array.isArray(m) ? m : [m]).forEach((q) => q.dispose?.());
-    });
+    disposeTree(parts.hat);
     parts.hat = null;
   }
   const sp = species ?? speciesById(DEFAULT_SPECIES);

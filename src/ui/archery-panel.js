@@ -4,7 +4,8 @@
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
-/** @import { App, Raid, RaidEvent } from '../app.d.ts' */
+/** @import { App, Raid } from '../app.d.ts' */
+/** @import { RaidEvent } from '../island.d.ts' */
 /** @import { ContestView } from '../types.d.ts' */
 
 import { achievementById } from '../achievements.js';

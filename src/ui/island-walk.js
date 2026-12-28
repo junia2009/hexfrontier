@@ -132,7 +132,7 @@ export function createIslandWalk(app) {
     walk.onStep = (terrain, motion, vary, gait) => {
       // ゆっくり歩けば小さくなる。その匙加減も footsteps.js が持つ
       // (層が3つあるので、呼ぶ側で1層だけ弄ると音の釣り合いが崩れる)
-      const tone = stepSound(terrain, motion, vary, gait);
+      const tone = stepSound(terrain ?? '', motion, vary, gait);
       app.sfx.play('step', { sound: tone });
       stepLog?.push({ terrain, motion, gait: +(gait ?? 1).toFixed(2), at: performance.now() });
     };
@@ -237,7 +237,7 @@ export function createIslandWalk(app) {
   }
 
   // 足音の記録(E2E 用)。ふだんは null で、何も溜めない
-  /** @type {{ terrain: string, motion: string, gait: number, at: number }[] | null} */
+  /** @type {{ terrain: string | null, motion: string, gait: number, at: number }[] | null} */
   let stepLog = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let walkNoteTimer;

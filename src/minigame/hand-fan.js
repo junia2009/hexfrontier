@@ -1,3 +1,4 @@
+// @ts-check
 // 手札の扇。円卓に着いている人が胸の前に持つ、裏向きの札。
 //
 // **枚数が体に出ているのが大事**で、中身は出さない ── 何を持っているかは
@@ -16,13 +17,14 @@ const CARD_W = 0.056;
 const CARD_H = 0.072;
 
 // 裏模様。1枚だけ作って全員で使う
+/** @type {THREE.CanvasTexture | null} */
 let backTex = null;
 function cardBack() {
   if (backTex) return backTex;
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 90;
-  const c = canvas.getContext('2d');
+  const c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
   c.fillStyle = '#2f4f7a';
   c.fillRect(0, 0, 64, 90);
   c.strokeStyle = '#f3ead6';
@@ -42,7 +44,9 @@ function cardBack() {
   return backTex;
 }
 
+/** @type {THREE.PlaneGeometry | null} */
 let fanGeo = null;
+/** @type {THREE.MeshStandardMaterial | null} */
 let fanMat = null;
 
 // 胸に付ける扇。setCount(n) で枚数を変える。
@@ -57,6 +61,7 @@ export function makeHandFan() {
     });
   }
   const group = new THREE.Group();
+  /** @type {THREE.Group[]} */
   const pivots = [];
   for (let i = 0; i < FAN_MAX; i += 1) {
     const pivot = new THREE.Group();
@@ -71,6 +76,7 @@ export function makeHandFan() {
 
   return {
     group,
+    /** @param {number} n */
     setCount(n) {
       const lay = fanLayout(n);
       group.visible = lay.length > 0;

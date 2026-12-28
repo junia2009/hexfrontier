@@ -31,7 +31,7 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
 
 ルール・通信・CPU(`src/rules/` `src/net/` `server/` `src/ai/` と `actions.js` `state.js` `rng.js`)と、
 画面の操作(`src/ui/` `main.js` `ui-sync.js` `ui-highlights.js` `ui-confirm.js` `board-click.js`
-`input.js`)、島の計算(`src/minigame/` のうち three.js を読まないもの)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
+`input.js`)、島(`src/minigame/`)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
 形の定義だけを `src/types.d.ts`(盤・手・通信・入力)と `src/app.d.ts`(main.js の窓口 `app`)、
 `src/island.d.ts`(島の地形・姿勢・集まり・大富豪)に
 置く(実行されるコードは無い)。
@@ -44,6 +44,9 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
   キーの型を落とさない `Object.entries` は `entriesOf`(`src/typed.js`)
 - 切り出した画面に口を足したら、`main.js` の `const app` と `src/app.d.ts` の `App` の両方に書く。
   ダイアログの中身は `dialogOf(app.ui, '種類')` で取り出す(違うダイアログなら null)
+- three.js の型は `@types/three`(開発用。配信はしない)。`three` を上げたら版をそろえる。
+  2D の描画先は `/** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'))` と書く。
+  島の立体の後始末は `disposeTree`(`src/minigame/dispose.js`)を通す
 - 検査は `server.yml` で回る。`npm test` は node_modules 無しで動かす決まりなので混ぜない
 
 ## 変更時の検証フロー

@@ -1,3 +1,4 @@
+// @ts-check
 // 「島を歩く」モード。
 //
 // 対戦用に作った島(Board3D のシーン)にそのまま相乗りする。海も空も木も港も
@@ -5,7 +6,12 @@
 // レンダラーと requestAnimationFrame は Board3D のものを使う
 // (WebGL コンテキストを2つ持つとモバイルで重すぎるため)。
 
+/** @import { Board3D } from '../app.d.ts' */
+/** @import { Anchor, DeckPost, FishEvent, FishView, FishingSpot, Ground, GroundAt, Mat, Obstacle, Place, PlacedDecor, RaidEvent, RollRun, RosterRow, Step, TableAct, TableSeat, XZ } from '../island.d.ts' */
+/** @import { GameState } from '../types.d.ts' */
+
 import * as THREE from 'three';
+import { disposeTree, materialsOf } from './dispose.js';
 import { makeDrum } from './logroll-fx.js';
 import {
   ROLL_WALK, ROLL_ACCEL, courseGround, makeCourse, rollTime, startSpots,
@@ -47,17 +53,9 @@ import { makeDragon } from '../render3d/board3d.js';
 import { WALK_SCALE, s as sc } from './scale.js';
 
 // シーンから外した物の後片付け。持ち物を辿って全部捨てる
-function disposeTree(root) {
-  root.traverse((o) => {
-    o.geometry?.dispose?.();
-    if (o.material) {
-      (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose?.());
-    }
-  });
-}
-
 // 暗転は沈みきる手前から。早くから暗くすると、せっかくの水中が見えない。
 const VEIL_FROM = 0.72; // 沈む深さのこの割合を過ぎたら暗くしはじめる
+/** @param {number} depth */
 function sinkVeil(depth) {
   const total = WATER_Y - SINK_DEPTH;
   const k = (depth / total - VEIL_FROM) / (1 - VEIL_FROM);
@@ -68,6 +66,11 @@ function sinkVeil(depth) {
 // 取り込んでいる ── ここで 0.26 と書き写していたら、import を足した拍子に
 // 二重宣言で島が開かなくなった(テストは THREE を読めないので気づけない)。
 
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} k
+ */
 const lerp = (a, b, k) => a + (b - a) * k;
 
 // 巣で眠る竜の翼(makeDragon の肩と手首。左右対称なので y と z は片側ぶん)。
@@ -185,12 +188,23 @@ const BLOCK_MAX_RADIUS = 0.5;  // これより大きい物は地形そのもの(
 // 何が障害物かを名前で列挙すると、飾りを足すたびに漏れる。
 // 「タイルより十分高くて、タイルより小さい物」= 立体物、という
 // 見たままの規則で拾う(実測して決めた値は上の定数)。
+/**
+ * 盤の物から拾った柱。obj は片付けるときに隠す本体
+ * @typedef {Obstacle & { obj?: THREE.Object3D }} WalkObstacle
+ */
+
+/**
+ * @param {Board3D} b
+ * @returns {WalkObstacle[]}
+ */
 function collectObstacles(b) {
+  /** @type {WalkObstacle[]} */
   const list = [];
   const box = new THREE.Box3();
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
 
+  /** @param {THREE.Object3D | null | undefined} obj */
   const scan = (obj) => {
     if (!obj || obj.visible === false) return;
     box.setFromObject(obj);
@@ -213,14 +227,16 @@ function collectObstacles(b) {
   return list;
 }
 
+/** @typedef {NonNullable<ReturnType<typeof makeDecor>>} DecorFx */
+
 export class WalkMode {
   // fishSeed: 釣りの乱数。対戦の state.rng は絶対に使わない
   // (回すとオンライン対戦で全員の乱数列がずれる)。
   // seat: 散策部屋での自分の席(1人で歩くときは null)。色分けに使う
   // look: すがた(species.js の番号)
   /**
-   * @param {any} board3d
-   * @param {any} state
+   * @param {Board3D} board3d
+   * @param {GameState} state
    * @param {number} [fishSeed]
    * @param {number | null} [seat]
    * @param {number} [look]
@@ -239,8 +255,10 @@ export class WalkMode {
     // 板は海へせり出しているので、陸のヘックスだけで見ていると
     // 見えている床を踏み抜けて落ちる。
     this.islandGround = makeWalkGround(state);
+    /** @type {RollRun | null} */
     this.roll = null;      // { course, anchor, at } 回っている丸太(無ければ null)
     this.rollT = 0;        // 丸太が回りはじめてからの秒数
+    /** @type {GroundAt} */
     this.ground = (x, z) => {
       if (this.rollAt) {
         const g = this.rollAt(x, z);
@@ -248,12 +266,15 @@ export class WalkMode {
       }
       return this.islandGround(x, z);
     };
+    /** @type {((x: number, z: number) => Ground | null) | null} */
     this.rollAt = null;    // 丸太の地面(その時刻ぶん)
     // 港の看板は「盤を上から見たときの目印」の大きさで作られている。
     // 棒人間を縮めたぶんカメラも寄るので、そのままだと隣に立った看板が
     // 画面を埋めて、竿も浮きも見えなくなる。歩いている間だけ小さくする。
     // 障害物を拾う前に縮めるので、ぶつかる大きさも一緒に小さくなる。
+    /** @type {{ o: THREE.Object3D, vis: boolean }[]} */
     this.clearedObjs = [];   // 受付の広場のために隠した木や岩
+    /** @type {{ o: THREE.Object3D, scale: THREE.Vector3 }[]} */
     this.signs = [];
     board3d.staticGroup.traverse((o) => {
       if (!o.userData?.portSign) return;
@@ -267,11 +288,16 @@ export class WalkMode {
     // 島の種類ごとに何が開かれるかが違い、何も無い島には受付も立たない
     // (一覧は minigame/meets.js。サーバーも同じ表で弾く)。
     this.meet = meetFor(state.mode);
+    /** @type {XZ | null} */
     this.deskAt = null;
+    /** @type {{ dispose(): void } | null} */
     this.desk = null;
     // 円卓を囲んで遊ぶ島(大富豪)だけ、受付の台の代わりに卓を据える。
     // 近づくとパネルが開くところは台と同じなので、deskAt はどちらでも使う。
+    /** @type {ReturnType<typeof makeTable> | null} */
+    this.table = null;       // 大富豪の円卓(机のときは null のまま)
     this.roundTable = this.meet?.id === 'daifugo';
+    /** @type {TableSeat | null} */
     this.tableSeatAt = null;   // 座っている席の場所(座っている間だけ)
     if (this.meet) {
       // 席ごとの立ち位置は中心から輪の上へずらしてあるので、卓とは重ならない
@@ -284,9 +310,7 @@ export class WalkMode {
       const { kept, cleared } = clearAround(this.obstacles, this.deskAt, clearR);
       this.obstacles = kept;
       // ぶつからないものが見えていると「すり抜けた」に見えるので、隠す
-      this.clearedObjs = cleared.map((o) => ({ o: o.obj, vis: o.obj?.visible }))
-        .filter((e) => e.o);
-      for (const e of this.clearedObjs) e.o.visible = false;
+      this._hideAll(cleared);
       // 盗賊(ドラゴンの島では竜)と商人は、盤を上から見たときの目印として
       // 大きく作ってある。collectObstacles の「タイルより小さい物」に
       // 引っかからないので、広場を片付けても残ってしまう ── 広場のまん中に
@@ -298,9 +322,11 @@ export class WalkMode {
         big.visible = false;
       }
       const groundY = this.ground(home.x, home.y).y;
-      this.desk = this.roundTable
-        ? makeTable(board3d.scene, home.x, home.y, groundY, this.meet, WALK_SEATS)
-        : makeDesk(board3d.scene, home.x, home.y, groundY, this.meet);
+      if (this.roundTable) {
+        this.table = makeTable(board3d.scene, home.x, home.y, groundY, this.meet, WALK_SEATS);
+      }
+      this.desk = this.table
+        ?? makeDesk(board3d.scene, home.x, home.y, groundY, this.meet);
       // 台(卓)にもぶつかるようにする。collectObstacles はシーンを見て
       // 集めるので、あとから足したものは自分で入れる必要がある。
       this.obstacles.push({
@@ -313,6 +339,7 @@ export class WalkMode {
     // 「ドラゴンから逃げろ」の竜。居場所を決めるのはサーバー(dragon-hunt.js)で、
     // ここは届いた場所へ滑らかに寄せて描くだけ ── 各自で動かすと、端末ごとに
     // 違う場所に竜がいて「当たった/当たってない」で揉める。
+    /** @type {{ mesh: THREE.Group, x: number, z: number, a: number, tx: number, tz: number, ta: number } | null} */
     this.hunt = null;        // { mesh, x, z, a, tx, tz, ta }
 
     // 巣に棲んでいる竜。**盤の駒として既にそこに立っている**ので、
@@ -333,24 +360,27 @@ export class WalkMode {
       pos: this.nestMesh.position.clone(),
       rotY: this.nestMesh.rotation.y,
       head: { ...(this.nestMesh.userData.headRest ?? { x: 0, y: 0 }) },
-      wingX: (this.nestMesh.userData.wings ?? []).map((w) => w.rotation.x),
-      wingY: (this.nestMesh.userData.wings ?? []).map((w) => w.rotation.y),
-      wingZ: (this.nestMesh.userData.wings ?? []).map((w) => w.rotation.z),
-      handZ: (this.nestMesh.userData.wingHands ?? []).map((h) => h.rotation.z),
+      wingX: (this.nestMesh.userData.wings ?? []).map((/** @type {THREE.Object3D} */ w) => w.rotation.x),
+      wingY: (this.nestMesh.userData.wings ?? []).map((/** @type {THREE.Object3D} */ w) => w.rotation.y),
+      wingZ: (this.nestMesh.userData.wings ?? []).map((/** @type {THREE.Object3D} */ w) => w.rotation.z),
+      handZ: (this.nestMesh.userData.wingHands ?? []).map((/** @type {THREE.Object3D} */ h) => h.rotation.z),
       eyes: (this.nestMesh.userData.eyes ?? [])
-        .map((e) => ({ y: e.scale.y, color: e.material.color.clone() })),
+        .map((/** @type {THREE.Mesh<any, Mat>} */ e) => ({ y: e.scale.y, color: e.material.color.clone() })),
       ember: this.nestMesh.userData.ember?.material.opacity ?? null,
     } : null;
     // 物見の櫓(蛮族を射る)。開く島だけ建てる ── 建っていない島では
     // postAt が null なので、そもそも近づけない(受付と同じ考え方)。
+    /** @type {DeckPost | null} */
     this.postAt = null;
+    /** @type {ArcheryFx | null} */
     this.archeryFx = null;
+    /** @type {Raid | null} */
     this.raid = null;         // 射っている間だけ Raid が入る
     this.atPost = false;
     /** @type {((near: boolean) => void) | null} */
     this.onPost = null;       // 櫓のそばに来た/離れた
     // 射っている最中の出来事・浜を破られた・矢を放った
-    /** @type {((e: any) => void) | null} */
+    /** @type {((e: RaidEvent) => void) | null} */
     this.onRaidEvent = null;
     /** @type {((lives: number) => void) | null} */
     this.onRaidHurt = null;
@@ -361,6 +391,7 @@ export class WalkMode {
     this.aimT = 0;
     this.sitT = 0;            // 円卓に着いてからの秒数(座り姿勢のゆらぎ)
     // 円卓の手番。main.js が setTableTurn で流し込む
+    /** @type {number | null} */
     this.turnAngle = null;    // 手番の席の方角(卓の中心から)
     this.turnRemain = 0;      // 考える時間の残り(0〜1)
     if (ARCHERY_MODES.includes(state.mode)) {
@@ -377,11 +408,7 @@ export class WalkMode {
         // なくなる(実際そうなっていた)。的が見えないのは腕前の話ではない。
         const cut = clearAround(this.obstacles, { x: p.x, z: p.z }, POST_CLEAR);
         this.obstacles = cut.kept;
-        for (const o of cut.cleared) {
-          if (!o.obj) continue;
-          this.clearedObjs.push({ o: o.obj, vis: o.obj.visible });
-          o.obj.visible = false;
-        }
+        this._hideAll(cut.cleared);
         this.archeryFx = new ArcheryFx(board3d.scene, this.postAt);
         // 櫓にもぶつかる。collectObstacles はシーンを見て集めるので、
         // あとから建てたものは自分で入れる
@@ -405,7 +432,9 @@ export class WalkMode {
     // 受付の隣に屋台を建てて、店番を立たせる。**歩いて行って話しかける**
     // ので、画面の上に店のボタンは置かない(ground.js の shopPoint)。
     const shop = shopPoint(state);
+    /** @type {XZ | null} */
     this.shopAt = null;
+    /** @type {ReturnType<typeof makeStore> | null} */
     this.store = null;
     this.atShop = false;
     /** @type {((near: boolean) => void) | null} */
@@ -415,11 +444,7 @@ export class WalkMode {
       // 受付と同じで、まわりの木や岩は片付ける(屋台に木が刺さらないように)
       const cut = clearAround(this.obstacles, this.shopAt, SHOP_CLEAR);
       this.obstacles = cut.kept;
-      for (const o of cut.cleared) {
-        if (!o.obj) continue;
-        this.clearedObjs.push({ o: o.obj, vis: o.obj.visible });
-        o.obj.visible = false;
-      }
+      this._hideAll(cut.cleared);
       const shopY = this.ground(shop.x, shop.z).y;
       this.store = makeStore(board3d.scene, shop.x, shop.z, shopY, shop.facing);
       // 屋台にもぶつかる(あとから建てたものは自分で入れる)。
@@ -434,7 +459,9 @@ export class WalkMode {
     // ヘックスの中心、数字トークンの円盤の上に、広場を向いて建つ。
     // 歩いて行って読む ── 画面の上にボタンは置かない。
     const notice = boardPoint(state);
+    /** @type {XZ | null} */
     this.boardAt = null;
+    /** @type {ReturnType<typeof makeNoticeBoard> | null} */
     this.notice = null;
     this.atBoard = false;
     /** @type {((near: boolean) => void) | null} */
@@ -443,11 +470,7 @@ export class WalkMode {
       this.boardAt = { x: notice.x, z: notice.z };
       const cut = clearAround(this.obstacles, this.boardAt, BOARD_CLEAR);
       this.obstacles = cut.kept;
-      for (const o of cut.cleared) {
-        if (!o.obj) continue;
-        this.clearedObjs.push({ o: o.obj, vis: o.obj.visible });
-        o.obj.visible = false;
-      }
+      this._hideAll(cut.cleared);
       const noticeY = this.ground(notice.x, notice.z).y;
       this.notice = makeNoticeBoard(board3d.scene, notice.x, notice.z, noticeY, notice.facing);
       this.obstacles.push({
@@ -458,12 +481,21 @@ export class WalkMode {
     // ここまでに集めた障害物が「島そのもの」。飾りは置いたり拾ったりで
     // 増減するので、別に持って、変わるたびに当たり判定を組み直す(_rebuildBlocker)
     this.baseObstacles = this.obstacles;
+    /** @type {{ spec: PlacedDecor, fx: DecorFx }[]} */
     this.decor = [];          // [{ spec, fx }] 島に置いてある飾り
+    /** @type {PlacedDecor | null} */
     this.atDecor = null;      // 手の届くところにある飾り(拾える)
-    /** @type {((hit: any) => void) | null} */
+    /** @type {((hit: PlacedDecor | null) => void) | null} */
     this.onDecor = null;      // それが変わったときに呼ぶ
+    // そのとき手の届いていた飾り。undefined は「まだ見ていない」で、
+    // 最初の1コマで必ず onDecor に知らせる(null だと知らせない)
+    /** @type {string | null | undefined} */
+    this._decorId = undefined;
+    /** @type {DecorFx | null} */
     this.ghost = null;        // 置く前の見本(半透明)。setGhost / moveGhost
+    /** @type {string | null} */
     this.ghostId = null;
+    /** @type {boolean | null} */
     this.ghostOk = null;
     /** @type {(() => void) | null} */
     this.onAim = null;        // 見本を動かすときに呼ぶ(main.js)
@@ -484,10 +516,19 @@ export class WalkMode {
 
     // 釣り。港のそばに立つと竿を出せる
     this.spots = fishingSpots(state);
+    /** @type {FishingSpot | null} */
     this.spot = null;        // いま近くにある釣り場
+    /** @type {Fishing | null} */
     this.fishing = null;     // 釣っている間だけ Fishing が入る
+    /** @type {Place | null} */
+    this.fishTo = null;      // 寄っていく先
+    this.fishSettleT = 0;    // 寄りはじめてからの秒数
+    /** @type {Place | null} */
     this.fishFrom = null;    // 釣り場へ寄っている間だけ入る(_settleToSpot)
+    this._tip = new THREE.Vector3();   // 竿先(毎コマ使い回す)
+    /** @type {{ yaw: number, flat: number, up: number } | null} */
     this.fishCam = null;     // 釣りのカメラの極座標(_placeFishCamera)
+    /** @type {(XZ & { t: number }) | null} */
     this.aimOut = null;      // 釣りをやめた直後、見る先を戻している間だけ入る
     this.fishSeed = fishSeed;
     // 店で買ったもの。main.js が applyOwned で流し込む(shop.js が持ち主)
@@ -499,11 +540,11 @@ export class WalkMode {
     this.contestFishing = false;
     this.fishT = 0;
     this.ffx = new FishingFx(board3d.scene, SEA_Y);
-    /** @type {((spot: any) => void) | null} */
+    /** @type {((spot: FishingSpot | null) => void) | null} */
     this.onSpot = null;      // 釣り場に入った/出た
-    /** @type {((v: any) => void) | null} */
+    /** @type {((v: FishView) => void) | null} */
     this.onFishStep = null;  // 毎フレームの状態(HUD 用)
-    /** @type {((name: string) => void) | null} */
+    /** @type {((name: FishEvent) => void) | null} */
     this.onFishEvent = null; // 'bite' / 'burst' / 'landed' / 'lost'
 
     this.paused = false;     // 図鑑を開いている間は時間を止める
@@ -523,18 +564,31 @@ export class WalkMode {
     this.onRespawn = null;
     /** @type {(() => void) | null} */
     this.onDrumFall = null;   // 丸太乗りで足元が抜けた(= その回は負け)
+    /** @type {ReturnType<typeof makeDrum> | null} */
+    this.drum = null;         // 見える丸太
+    this.tableTotal = 1;      // 円卓の席の数
+    // 円卓・弓のあいだだけ変える画角と見下ろし。戻す値を控えておく
+    /** @type {number | null} */
+    this.camPitchSaved = null;
+    /** @type {number | null} */
+    this.camFovSaved = null;
+    /** @type {number | null} */
+    this.camFov = null;
+    /** @type {XZ | null} */
     this.rollShore = null;    // 落ちた人が戻る岸
     this.drumOut = false;     // その回はもう落ちている
     this.wasOnDrum = false;   // 前のフレームで丸太に乗っていたか
+    /** @type {(() => void) | null} */
     this.onJump = null;
     /** @type {(() => void) | null} */
     this.onSplash = null;
     /** @type {((depth: number) => void) | null} */
     this.onSink = null;    // 沈み具合(0〜1)。画面を暗くするのに使う
     // 足音: (地形, 'walk'|'jump'|'land', 揺らぎ -1〜1, 歩く速さ 0〜1)
-    /** @type {((terrain: string, motion: string, vary: number, gait: number) => void) | null} */
+    /** @type {((terrain: string | null, motion: string, vary: number, gait: number) => void) | null} */
     this.onStep = null;
     // 足元の地形。state をずっと抱えずに、見るところだけ切り出しておく
+    /** @param {string} hid */
     this.terrainAt = (hid) => state.board.hexes[hid]?.terrain ?? null;
     this.fx = new WaterFx(board3d.scene);
 
@@ -544,29 +598,34 @@ export class WalkMode {
     /** @type {((p: number[]) => void) | null} */
     this.onPos = null;       // 自分の位置を送る口(main.js が繋ぐ)
     this._sendAt = 0;
+    /** @type {number[] | null} */
     this._sent = null;
     // エモート。出している間だけ { id, key, ms, t } が入る
+    /** @type {{ id: number, key: string, ms: number, t: number } | null} */
     this.emote = null;
+    /** @type {((e: ReturnType<typeof emoteById>) => void) | null} */
     this.onEmote = null;     // 出し始め・終わりの知らせ(HUD 用)
 
     // カメラと操作を借りるので、元の状態を覚えておいて出るときに戻す
+    // 盤の霧は距離で効くもの(Fog)
+    const fog = /** @type {THREE.Fog | null} */ (board3d.scene.fog);
     this.saved = {
       pos: board3d.camera.position.clone(),
       target: board3d.controls.target.clone(),
       near: board3d.camera.near,
       fov: board3d.camera.fov,
       controls: board3d.controls.enabled,
-      fog: board3d.scene.fog ? board3d.scene.fog.near : null,
-      fogFar: board3d.scene.fog ? board3d.scene.fog.far : null,
+      fog: fog ? fog.near : null,
+      fogFar: fog ? fog.far : null,
     };
     board3d.controls.enabled = false;
     board3d.camera.near = 0.02;      // 寄るので手前を切らないように
     board3d.camera.fov = 60;         // 歩きは画角を広めに
     board3d.camera.updateProjectionMatrix();
-    if (board3d.scene.fog) {
+    if (fog) {
       // 地面すれすれから見るので、霧は遠くへ逃がす
-      board3d.scene.fog.near = 8;
-      board3d.scene.fog.far = 90;
+      fog.near = 8;
+      fog.far = 90;
     }
     // 水中の霧はここから寄せる(歩いているときの値が基準)
     this.savedFog = { near: 8, far: 90 };
@@ -580,7 +639,17 @@ export class WalkMode {
     // (board3d.js の SHADOW_BOX_WALK)。
     this.b.setShadowFocus(() => this.walker.pos);
 
-    this.b.onFrame = (t) => this._frame(t);
+    this.b.onFrame = (/** @type {number} */ t) => this._frame(t);
+  }
+
+  // 広場・店・掲示板・射場にかかる木や岩を隠す。出るとき(dispose)に戻す
+  /** @param {WalkObstacle[]} cleared */
+  _hideAll(cleared) {
+    for (const { obj } of cleared) {
+      if (!obj) continue;
+      this.clearedObjs.push({ o: obj, vis: obj.visible });
+      obj.visible = false;
+    }
   }
 
   // ---- ドラゴンから逃げろ ----
@@ -588,6 +657,7 @@ export class WalkMode {
   // サーバーから届いた竜の居場所。null で仕舞う。
   // 届くのは 10 回/秒なので、そのまま置くとカクつく。目標として持っておいて
   // 毎フレーム寄せる(棒人間の補間と同じ考え方)。
+  /** @param {{ x: number, z: number, a: number } | null} d */
   setDragon(d) {
     if (!d) {
       if (this.hunt) { this.b.scene.remove(this.hunt.mesh); disposeTree(this.hunt.mesh); }
@@ -608,6 +678,10 @@ export class WalkMode {
   }
 
   // 竜を1フレーム進める(位置を寄せて、翼を羽ばたかせる)
+  /**
+   * @param {number} dt
+   * @param {number} t
+   */
   _dragonFrame(dt, t) {
     const h = this.hunt;
     if (!h) return;
@@ -646,9 +720,14 @@ export class WalkMode {
   // ので、**その後**に呼ばれるここで上書きする(順番は board3d.js の loop)。
   // 大会が始まって竜が飛んでいる間は、こちらの竜は仕舞う ── 同じ1匹なので、
   // 巣にも空にも居ると2匹になる。
+  /**
+   * @param {number} dt
+   * @param {number} t
+   */
   _nestFrame(dt, t) {
     const m = this.nestMesh;
-    if (!m) return;
+    const rest0 = this.nestRest;
+    if (!m || !rest0) return;
     if (this.hunt) { m.visible = false; return; }
     m.visible = true;
 
@@ -666,8 +745,8 @@ export class WalkMode {
     // 横へ流れていってしまう。島に入ったときの場所に留める ──
     // 巣の中心ではなく**盤が置いた場所**に留めること(盤は駒が見やすいように
     // 少し手前へずらして置いている。中心へ寄せると見た目が変わる)。
-    m.position.x = this.nestRest.pos.x;
-    m.position.z = this.nestRest.pos.z;
+    m.position.x = rest0.pos.x;
+    m.position.z = rest0.pos.z;
     // 息づかい。眠っているときはゆっくり深く、起きると浅く速くなる
     const breath = Math.sin(t / (1800 - k * 900)) * (0.014 - k * 0.006);
     m.position.y = this.ground(m.position.x, m.position.z).y + breath;
@@ -780,12 +859,14 @@ export class WalkMode {
   // main.js の仕事 ── ここは自分の見た目だけを替える。
   // 店で買ったもの。次に投げるぶんから効く(投げている最中は変えない)。
   // 竿を手放した(別端末で進めた)場合は、投げ先も港へ戻す。
+  /** @param {{ deepRod?: boolean, lantern?: boolean }} [owned] */
   setOwned(owned = {}) {
     this.owned = { deepRod: !!owned.deepRod, lantern: !!owned.lantern };
     if (!this.owned.deepRod) this.castDeep = false;
   }
 
   // 釣り大会の最中か。開いている場所と時刻を閉じる口(fishGates)
+  /** @param {boolean} on */
   setContestFishing(on) {
     this.contestFishing = !!on;
     if (this.contestFishing) this.castDeep = false;
@@ -819,12 +900,14 @@ export class WalkMode {
     });
   }
 
+  /** @param {number} id */
   setLook(id) {
     this.species = speciesById(id);
     this.walker.setSpecies(this.species);
   }
 
   // かぶりもの(店で買う見た目の品)。持ち物の画面から選び直せる
+  /** @param {string | null | undefined} id */
   setHat(id) {
     this.walker.setHat(id ?? null);
   }
@@ -834,6 +917,10 @@ export class WalkMode {
   // **並べ直しは丸ごと作り直す。** 置く/拾うはめったに起きないので、
   // 差分を取るより、同じ1本の道を毎回通すほうが食い違わない。
   // list は自分のぶんと、散策部屋の相手のぶんを合わせたもの(main.js)。
+  /**
+   * @param {PlacedDecor[]} list
+   * @param {GameState} state
+   */
   setDecor(list, state) {
     for (const d of this.decor) d.fx.dispose();
     this.decor = [];
@@ -873,6 +960,10 @@ export class WalkMode {
   // ぶつかると、置きたい場所へ自分が近づけなくなる。
   // **柄も見分ける。** id だけで覚えていると、柄を送っても見本が作り直されず、
   // 「柄を変えたのに見本は前の色のまま、置いたら変わる」になる
+  /**
+   * @param {string | null} id
+   * @param {number} [v]
+   */
   setGhost(id, v = 0) {
     const key = id ? `${id}:${v}` : null;
     if (this.ghostId === key) return;
@@ -881,8 +972,7 @@ export class WalkMode {
     const fx = makeDecor(this.b.scene, { id, v, x: 0, z: 0, facing: 0 }, 0);
     if (!fx) return;
     fx.group.traverse((o) => {
-      if (!o.material) return;
-      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      for (const m of materialsOf(o)) {
         m.transparent = true;
         m.opacity = 0.45;
         m.depthWrite = false;   // 半透明どうしが黒く抜けるのを避ける
@@ -894,6 +984,10 @@ export class WalkMode {
   }
 
   // 見本を動かす。ok が false なら赤く濁らせる(そこには置けない)
+  /**
+   * @param {(XZ & { facing?: number }) | null} spot
+   * @param {boolean} [ok]
+   */
   moveGhost(spot, ok = true) {
     if (!this.ghost || !spot) return;
     const g = this.ghost.group;
@@ -902,8 +996,7 @@ export class WalkMode {
     if (this.ghostOk === ok) return;       // 色は変わったときだけ塗り直す
     this.ghostOk = ok;
     g.traverse((o) => {
-      if (!o.material) return;
-      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      for (const m of /** @type {Mat[]} */ (materialsOf(o))) {
         if (!m.color) continue;
         if (m.userData.baseColor == null) m.userData.baseColor = m.color.getHex();
         m.color.setHex(ok ? m.userData.baseColor : 0xd8523c);
@@ -919,6 +1012,10 @@ export class WalkMode {
     this.ghostOk = null;
   }
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   setStick(x, y) {
     this.input.x = x;
     this.input.y = y;
@@ -928,6 +1025,7 @@ export class WalkMode {
 
   // その場でする短い身ぶり。動かすと途中でやめる(歩きながらは出さない)。
   // 釣っている間は出せない ── 竿を持ったまま万歳すると腕が竿ごと回る。
+  /** @param {number} id */
   playEmote(id) {
     if (this.fishing || this.walker.falling) return false;
     const e = emoteById(id);
@@ -945,6 +1043,11 @@ export class WalkMode {
 
   // エモートを1フレーム進める。まだ続いているなら true。
   // 動いた・跳んだ・落ちたら取り消す ── 歩きながら固まった姿勢で滑ると怖い。
+  /**
+   * @param {number} dt
+   * @param {boolean} moving
+   * @param {Step} r
+   */
   _emoteFrame(dt, moving, r) {
     if (!this.emote) return false;
     if (moving || !r?.grounded || r?.falling) { this.stopEmote(); return false; }
@@ -955,6 +1058,10 @@ export class WalkMode {
     return true;
   }
 
+  /**
+   * @param {string} code
+   * @param {boolean} down
+   */
   setKey(code, down) {
     if (down) {
       // 押しっぱなしで跳び続けないよう、押した瞬間だけ拾う
@@ -972,6 +1079,7 @@ export class WalkMode {
 
   // 図鑑などを開いている間は時間を止める。
   // 止めないと、パネルの裏でアタリが来て、見えないまま逃げられる。
+  /** @param {boolean} on */
   setPaused(on) {
     this.paused = !!on;
     if (this.paused) {
@@ -1013,12 +1121,13 @@ export class WalkMode {
   // 押した場所から釣り場の足場へ、向きごと寄せる(_fishFrame から毎フレーム)。
   // 両端で速度が 0 になる曲線(smoothstep)で詰めるので、寄り始めにも
   // 着いた瞬間にも段差が出ない。
+  /** @param {number} dt */
   _settleToSpot(dt) {
     const f = this.fishFrom;
-    if (!f) return;
+    const t = this.fishTo;
+    if (!f || !t) return;
     this.fishSettleT = Math.min(FISH_SETTLE, this.fishSettleT + dt);
     const e = ease01(this.fishSettleT / FISH_SETTLE);
-    const t = this.fishTo;
     // setPosition は足元の高さも合わせ直す(motion.js の snapFoot)ので、
     // 段差のある足場へ寄っても浮かない。
     this.walker.setPosition(f.x + (t.x - f.x) * e, f.z + (t.z - f.z) * e);
@@ -1053,6 +1162,7 @@ export class WalkMode {
     return this.fishing ? this.fishing.hook() : false;
   }
 
+  /** @param {boolean} on */
   setReeling(on) {
     this.fishing?.setReeling(on);
   }
@@ -1074,11 +1184,16 @@ export class WalkMode {
   }
 
   // カメラを回す(画面の右半分のドラッグ / マウスドラッグ)
+  /**
+   * @param {number} dx
+   * @param {number} dy
+   */
   orbit(dx, dy) {
     this.camYaw -= dx * 0.006;
     this.camPitch = Math.max(0.05, Math.min(0.9, this.camPitch + dy * 0.004));
   }
 
+  /** @param {number} d */
   zoom(d) {
     this.camDist = Math.max(sc(1.2), Math.min(sc(5), this.camDist + d));
   }
@@ -1092,6 +1207,7 @@ export class WalkMode {
     return { x, y };
   }
 
+  /** @param {number} t */
   _frame(t) {
     // フレーム落ちしても飛ばないように上限を切る。歩く側と同じ値を使う
     // (片方だけ刻むと、低フレームで「本人はゆっくり・カメラだけ瞬間移動」
@@ -1113,7 +1229,7 @@ export class WalkMode {
     this._nestFrame(dt, t);
     // 円卓の演出(場に出た札の着地)。**座っていなくても進める** ──
     // 卓は島の真ん中にあって、立って眺めていても見えている。
-    this.desk?.update?.(dt);
+    this.table?.update(dt);
     // 店番。夜はランタンが灯る(board3d が空の時刻を持っている)
     this.store?.update(dt, t, { near: this.atShop, night: this.b?.nightNow?.() ?? 0 });
     // 灯りは夜だけともる(board3d と同じ「いま夜か」を読む)。
@@ -1253,7 +1369,7 @@ export class WalkMode {
     // 霧・背景・水面は _tickSky が毎フレーム書き直すので、その後(= ここ)で
     // 上書きする。カメラが水面より下にある間だけ効く。
     WaterFx.applyUnderwater(
-      this.b.scene, this.b.seaMesh,
+      this.b.scene, this.b.seaMesh ?? null,
       WaterFx.submersion(this.b.camera.position.y),
       r?.depth ?? 0, this.savedFog,
     );
@@ -1266,6 +1382,10 @@ export class WalkMode {
   // 円卓の i 番目の席へ座る。**位置と向きはみんな同じ式で決める**ので、
   // 各自が自分を座らせるだけで、相手の画面にも同じ場所に座って見える
   // (位置は散策部屋の中継でそのまま流れる)。
+  /**
+   * @param {number} index
+   * @param {number} total
+   */
   sitAtTable(index, total) {
     if (!this.deskAt || !this.roundTable) return false;
     const spot = tableSeats(this.deskAt, total)[Math.max(0, index) % Math.max(1, total)];
@@ -1288,7 +1408,7 @@ export class WalkMode {
     // どちらも目の高さで正面に来て、視界をまるごと塞ぐ ──
     // **消えるのは自分の画面だけ**で、相手の画面には座った姿も看板も出ている。
     this.walker.setVisible(false);
-    this.desk?.setSignVisible?.(false);
+    this.table?.setSignVisible(false);
     // 向かいの人は目と鼻の先。名札はそのままだと画面の上を埋める
     this.remoteView.setNameScale(NAME_SCALE_TABLE);
     this._placeTableCamera();
@@ -1313,19 +1433,20 @@ export class WalkMode {
 
   // 卓の上に出ている札を並べ直す(円卓の島だけ)。
   // 向きは座っている席に合わせる ── 座っていなければ手前の席の向き。
+  /** @param {number[] | null | undefined} cards */
   setTableField(cards) {
-    this.desk?.setField?.(cards ?? [], this.tableSeatAt?.angle ?? Math.PI);
+    this.table?.setField(cards ?? [], this.tableSeatAt?.angle ?? Math.PI);
   }
 
   standUp() {
     if (!this.tableSeatAt) return;
     this.setTableField([]);
     this.remoteView.setHandCounts(null);
-    this.desk?.setTurn?.(null);
+    this.table?.setTurn(null);
     this.turnAngle = null;
     this.tableSeatAt = null;
     this.walker.setVisible(true);
-    this.desk?.setSignVisible?.(true);
+    this.table?.setSignVisible(true);
     this.remoteView.setNameScale(1);
     if (this.camPitchSaved != null) {
       this.camPitch = this.camPitchSaved;
@@ -1343,16 +1464,18 @@ export class WalkMode {
   //   mine: それが自分か
   //   remain01: 考える時間の残り(1 → 0)
   // 円卓で起きたこと。体のしぐさと、卓の閃光に振り分ける。
+  /** @param {TableAct[] | null | undefined} acts */
   setTableActs(acts) {
     for (const a of acts ?? []) {
       this.remoteView.startAct(a.seat, a.kind);
-      if (a.kind === 'kakumei') this.desk?.flash?.(0xb06ef0);
-      else if (a.kind === 'clear') this.desk?.flash?.(0xffd97d);
-      else if (a.kind === 'win') this.desk?.flash?.(0xfff0c0);
+      if (a.kind === 'kakumei') this.table?.flash(0xb06ef0);
+      else if (a.kind === 'clear') this.table?.flash(0xffd97d);
+      else if (a.kind === 'win') this.table?.flash(0xfff0c0);
     }
   }
 
   // 円卓の手札枚数(席 → 枚数)。相手の体に扇として出る。
+  /** @param {Record<number, number>} counts */
   setTableHands(counts) {
     this.remoteView.setHandCounts(counts);
   }
@@ -1366,7 +1489,7 @@ export class WalkMode {
   setTableTurn(seatIndex, mine, remain01 = 0, turnSeat = null) {
     // 頭の上の矢印は remote-view の担当(座っている相手にだけ出る)
     this.remoteView.setTurnSeat(mine ? null : turnSeat);
-    if (!this.tableSeatAt || seatIndex == null) {
+    if (!this.tableSeatAt || !this.deskAt || seatIndex == null) {
       this.turnAngle = null;
       this.turnRemain = 0;
       return;
@@ -1378,10 +1501,14 @@ export class WalkMode {
   }
 
   // 座っている間のフレーム。歩きの計算はしない(その場に腰かけたまま)
+  /**
+   * @param {number} dt
+   * @param {number} t
+   */
   _sitFrame(dt, t) {
     this.sitT += dt;
     this.walker.sit(this.sitT);
-    this.desk?.setTurn?.(this.turnAngle, this.turnRemain, t / 1000);
+    this.table?.setTurn(this.turnAngle, this.turnRemain, t / 1000);
     this._placeTableCamera();
   }
 
@@ -1390,6 +1517,7 @@ export class WalkMode {
   get isAiming() { return this.raid != null; }
 
   // 櫓のそばで弓を構える。始めると蛮族船が寄せてくる
+  /** @param {number} [seed] */
   startArchery(seed = Date.now() >>> 0) {
     if (this.raid || !this.postAt || this.fishing) return false;
     this.raid = new Raid(seed, this.postAt, SEA_Y);
@@ -1427,6 +1555,7 @@ export class WalkMode {
   }
 
   // 弓を引く/放つ。押している間 true、離したら false で放つ
+  /** @param {boolean} on */
   setDrawing(on) {
     if (!this.raid || this.raid.over) return;
     if (on) {
@@ -1446,12 +1575,13 @@ export class WalkMode {
   // 画面の中心が指している海の上の点。照準はここに合っている。
   // カメラの前向きを水面まで伸ばす ── 上を向いていて水面に当たらないときは、
   // 届く限界の距離を返す(そこへ向けて撃てば、いちばん遠くへ飛ぶ)。
+  /** @param {THREE.Vector3} [out] */
   aimPoint(out = new THREE.Vector3()) {
     const cam = this.b.camera;
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
     const from = cam.position;
-    const far = arrowReach(1, this.postAt.y + BOW_Y, SEA_Y);
+    const far = arrowReach(1, (this.postAt?.y ?? TILE_TOP) + BOW_Y, SEA_Y);
     if (dir.y < -1e-4) {
       const t = (SEA_Y - from.y) / dir.y;
       if (t > 0 && t < far * 3) return out.copy(from).addScaledVector(dir, t);
@@ -1464,6 +1594,7 @@ export class WalkMode {
   // 構えたカメラは狭いので、視界の外から寄せてきた船に気づけない
   // ── 「どこに現れているか分からない」の答えがこれ。
   // 戻り値は画面の画素(main.js がそのまま置く)。
+  /** @param {number} [limit] */
   offScreenTargets(limit = 4) {
     const r = this.raid;
     const cam = this.b.camera;
@@ -1507,12 +1638,14 @@ export class WalkMode {
   }
 
   // 矢を出す点(弓を持つ手のあたり)
+  /** @param {THREE.Vector3} [out] */
   bowPoint(out = new THREE.Vector3()) {
     const w = this.walker.pos;
     return out.set(w.x, this.ground(w.x, w.z).y + BOW_Y, w.z);
   }
 
   _loose() {
+    if (!this.raid) return;
     const from = this.bowPoint(new THREE.Vector3());
     const to = this.aimPoint(new THREE.Vector3());
     const power = Math.min(1, this.drawT / DRAW_FULL);
@@ -1524,10 +1657,15 @@ export class WalkMode {
   }
 
   // 射っている間のフレーム。歩きの計算はしない(その場に構えたまま)。
+  /**
+   * @param {number} dt
+   * @param {number} t
+   */
   _archeryFrame(dt, t) {
     this.aimT += dt;
     if (this.drawing) this.drawT += dt;
     const r = this.raid;
+    if (!r) return;
     const before = r.lives;
     r.update(dt);
     const events = r.takeEvents();
@@ -1542,10 +1680,12 @@ export class WalkMode {
   }
 
   // 釣っている間のフレーム。歩きの計算はしない(その場に立ったまま)。
+  /** @param {number} dt */
   _fishFrame(dt) {
     this.fishT += dt;
     this._settleToSpot(dt);   // 足場へ寄る(始めた直後だけ)
     const f = this.fishing;
+    if (!f) return;
     for (const e of f.update(dt)) this.onFishEvent?.(e);
 
     const v = f.view();
@@ -1561,7 +1701,7 @@ export class WalkMode {
       phase: v.phase, tension: v.tension, reeling: f.reeling,
       burst: v.burst, cast: swingK,
     });
-    this.walker.rodTip(this._tip ??= new THREE.Vector3());
+    this.walker.rodTip(this._tip);
     this.ffx.update(dt, v, this._tip, castK);
     this.onFishStep?.(v);
 
@@ -1578,6 +1718,11 @@ export class WalkMode {
   // すぐそばを通ってしまい、そのあいだ景色が振り回される
   // (寄り始めの位置の差が大きいほど視線の回り方が速くなるため)。
   // 極座標で寄せれば、距離を保ったまま本人のまわりを回り込む。
+  /**
+   * @param {number} dt
+   * @param {FishView} v
+   * @param {number} [castK]
+   */
   _placeFishCamera(dt, v, castK = 1) {
     const cam = this.b.camera;
     const w = this.walker.pos;
@@ -1627,6 +1772,12 @@ export class WalkMode {
     );
   }
 
+  /**
+   * @param {number} dt
+   * @param {boolean} snap
+   * @param {number} [closer]
+   * @param {number} [side]
+   */
   _placeCamera(dt, snap, closer = 0, side = 0) {
     const cam = this.b.camera;
     // 追うのは「足元の位置」。描画上のモデル位置を追うと、
@@ -1695,6 +1846,10 @@ export class WalkMode {
   // いま立っているヘックスの地形(HUD に出す)
   // 足音を1つ鳴らす。地面の種類はここで見て、音そのものは外に任せる。
   // gait は歩く速さ(0〜1)。ゆっくり歩けば小さい音になる。
+  /**
+   * @param {string} motion
+   * @param {number} [gait]
+   */
   _step(motion, gait = 1) {
     if (!this.onStep) return;
     const g = this.ground(this.walker.pos.x, this.walker.pos.z);
@@ -1705,11 +1860,13 @@ export class WalkMode {
   }
 
   // ヘックスの中心(E2E で「このタイルの上に立たせる」のに使う)
+  /** @param {string} hid */
   hexCenter(hid) {
     const c = hexCenter(hid);
     return c ? { x: c.x, z: c.y } : null;
   }
 
+  /** @param {GameState} state */
   standingOn(state) {
     const g = this.ground(this.walker.pos.x, this.walker.pos.z);
     if (!g.hexId) return null;
@@ -1718,10 +1875,14 @@ export class WalkMode {
   }
 
   // 相手を動かし、自分の位置を送る。1人で歩いているときは何もしない。
+  /**
+   * @param {number} dt
+   * @param {number} t
+   */
   _netFrame(dt, t) {
     if (this.seat != null) {
       const p = this._posPacket(t);
-      if (p) this.onPos(p);
+      if (p) this.onPos?.(p);
     }
     // 弓を構えている間は相手を描かない。**同じ櫓に全員が立つ**ので、
     // そのままだと相手の体と名札が射線の真ん中を塞ぐ。船はひとりずつ
@@ -1735,6 +1896,7 @@ export class WalkMode {
 
   // その回の丸太を組む。info が null なら片付ける。
   // seed と anchor は集まりが配るもの(logroll-contest.js)。
+  /** @param {{ seed?: number, anchor?: Anchor | null, elapsed?: number } | null | undefined} info */
   setLogRoll(info) {
     if (!info?.seed || !info?.anchor) return this.clearLogRoll();
     if (this.roll && this.roll.seed === info.seed) {
@@ -1780,12 +1942,15 @@ export class WalkMode {
 
   // 届いた経過時間へ合わせる。**小さなずれは直さない** ── 毎秒つつくと
   // 丸太がガクつく。大きくずれたときだけ入れ直す。
+  /** @param {number | null | undefined} elapsed */
   _syncRollClock(elapsed) {
     if (elapsed == null || !this.roll) return;
     if (Math.abs(elapsed - this.roll.elapsed) > 300) this.roll.elapsed = elapsed;
   }
 
+  /** @param {number} t */
   _setRollTime(t) {
+    if (!this.roll) return;
     this.rollT = t;
     this.rollAt = courseGround(this.roll.course, this.roll.anchor, t);
     this.drum?.setTime(t);
@@ -1793,6 +1958,11 @@ export class WalkMode {
 
   // 丸太の上へ立たせる。**戻る先を岸に固定する**(落ちたら終わりなので、
   // 丸太の上を復帰先にしてしまうと、落ちても戻ってきて脱落しない)。
+  /**
+   * @param {number} index
+   * @param {number} total
+   * @param {XZ | null | undefined} shore
+   */
   standOnLogs(index, total, shore) {
     if (!this.roll) return false;
     const spot = startSpots(this.roll.course, this.roll.anchor, Math.max(1, total))[
@@ -1819,6 +1989,7 @@ export class WalkMode {
   // 丸太へ戻ることも、まわりの小島へ降り立つこともさせない ── 沈みきるのを
   // 待っていたころは、切れ目が回り過ぎて足場が戻ってくると着地し直せたし、
   // 近くの小島に降りれば水に触れないので脱落にすらならなかった。
+  /** @param {Step} r */
   _watchDrumFall(r) {
     if (!r) return;
     if (!this.drumOut && ((this.wasOnDrum && !r.grounded && !r.jumped) || r.splashed)) {
@@ -1841,16 +2012,19 @@ export class WalkMode {
   // ---- 散策部屋 ----
 
   // サーバーから届いた「全員ぶん」。自分の席は描かない
+  /** @param {number[][] | null | undefined} people */
   putWalkers(people) {
     this.remote.push(people);
     if (this.seat != null) this.remote.forget(this.seat);
   }
 
+  /** @param {(RosterRow | null)[] | null | undefined} seats */
   setWalkerNames(seats) {
     this.remote.setNames(seats);
   }
 
   // いまの自分を送る中身。変わっていなければ null(立ち止まりは送らない)
+  /** @param {number} now */
   _posPacket(now) {
     if (!this.onPos || this.seat == null) return null;
     if (now - this._sendAt < SEND_MS) return null;
@@ -1905,9 +2079,10 @@ export class WalkMode {
     cam.updateProjectionMatrix();
     this.b.controls.target.copy(this.saved.target);
     this.b.controls.enabled = this.saved.controls;
-    if (this.b.scene.fog && this.saved.fog != null) {
-      this.b.scene.fog.near = this.saved.fog;
-      this.b.scene.fog.far = this.saved.fogFar;
+    const fog = /** @type {THREE.Fog | null} */ (this.b.scene.fog);
+    if (fog && this.saved.fog != null && this.saved.fogFar != null) {
+      fog.near = this.saved.fog;
+      fog.far = this.saved.fogFar;
     }
     this.b.controls.update();
   }

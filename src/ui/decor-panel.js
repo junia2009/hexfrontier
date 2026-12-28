@@ -117,7 +117,7 @@ export function createDecorPanel(app) {
   }
 
   // 飾りのそばに来た/離れた
-  /** @param {any} hit */
+  /** @param {import('../island.d.ts').PlacedDecor | null} hit */
   function onDecorNear(hit) {
     updateDecorButton();
     if (hit) {

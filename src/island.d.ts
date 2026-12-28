@@ -3,6 +3,8 @@
 // 実行されるコードは無い(型の検査だけが読む)。盤・手・通信の形は types.d.ts。
 // 島の座標は x / z(z が画面の手前)。盤の座標 y は、島では z にあたる。
 
+import type * as THREE from 'three';
+
 export interface XY { x: number; y: number }
 export interface XZ { x: number; z: number }
 export interface XYZ { x: number; y: number; z: number }
@@ -191,7 +193,57 @@ export interface RosterRow {
 
 // ---- 飾り ----
 
-/** 島に置いた飾り */
-export interface PlacedDecor extends XZ { id: string; facing?: number; look?: number }
+/** 島に置いた飾り(記録に残る形)。f は向き、v は柄の番号 */
+export interface PlacedDecor extends XZ { id: string; f?: number; v?: number }
 /** 置く場所の下見 */
 export interface DecorAim { id: string; away: number; side: number; turn: number; look: number }
+
+// ---- 描くもの(three.js)----
+
+export type Species = import('./minigame/species.js').Species;
+/** 色を1つだけ持つ、いつもの材質 */
+export type Mat = THREE.MeshStandardMaterial;
+/** 体の寸法。すがたの props が一部を差し替える */
+export type BodyProps = typeof import('./minigame/body.js').CUTE & { headW?: number };
+/** 組み上がった体(body.js の makeWalker) */
+export type WalkerParts = ReturnType<typeof import('./minigame/body.js').makeWalker>;
+
+/** 櫓の足場。y は島の地面、deckH はそこから板の上面まで */
+export interface DeckPost extends WatchPost { y: number; deckH?: number }
+
+/** 飾りの品1つの寸法(表は decor.js) */
+export interface DecorSize { r: number; h: number }
+/** 組み上がった飾り。動くところ・光るところだけ名前で持つ */
+export interface DecorMade {
+  group: THREE.Group;
+  lamp: Mat | null;
+  halo?: THREE.Sprite | null;
+  flame?: THREE.Mesh<THREE.BufferGeometry, Mat>;
+  fish?: THREE.Object3D[];
+  hub?: THREE.Object3D;
+  spin?: THREE.Object3D;
+}
+
+/** 相手1人ぶんの、いまの姿(remote.js の sample) */
+export type RemotePerson = ReturnType<import('./minigame/remote.js').RemoteWalkers['sample']>[number];
+/** 描いている相手1人(remote-view.js) */
+export interface RemoteBody {
+  parts: WalkerParts;
+  tag: THREE.Sprite | null; tagW: number;
+  name: string | null; sp: Species; look: number; hat: string | null;
+  phase: number; spin: number; t: number; y: number;
+  rest: ReturnType<typeof import('./minigame/pose.js').restBlend>;
+  emote: number; emoteT: number; bubble: THREE.Sprite | null;
+  /** 円卓の手番の矢印・手札の扇(要るときだけ作る) */
+  mark: THREE.Group | null;
+  fan: ReturnType<typeof import('./minigame/hand-fan.js').makeHandFan> | null;
+  /** 円卓のしぐさ */
+  act: string | null; actT: number; actMs: number;
+}
+
+/** 釣りのようす(fishing.js の view) */
+export type FishView = ReturnType<import('./minigame/fishing.js').Fishing['view']>;
+/** 歩いた結果に、足音のきっかけを足したもの */
+export type WalkStep = Step & { stepped?: boolean; gait?: number };
+/** 島の丸太乗り1回ぶん */
+export interface RollRun { seed: number; course: Course; anchor: Anchor; elapsed: number }
