@@ -15,6 +15,7 @@ import { LAYOUT } from './rules/board.js';
 import { drawBoard, hexCenterOf, toPixel } from './render/board-render.js';
 import { renderHUD, setHumanSeat, setPlayerTitle } from './render/hud-render.js';
 import { pickEdge, pickHex, pickVertex } from './input.js';
+import { fillIcons } from './render/icons.js';
 import { installCrashHandler } from './crash.js';
 import { initAnalytics, track } from './analytics.js';
 import { freshUi, syncUi as syncUiCore } from './ui-sync.js';
@@ -675,6 +676,11 @@ window.addEventListener('resize', () => state && refresh());
 // width/height 属性を書いても配置は変わらないので、見張っても堂々巡りにならない。
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => { if (state) renderBoard(); }).observe(canvas);
+  // スマホでは盤を下の欄の手前で終える。欄の高さは手札とルールで変わる
+  const bottom = /** @type {HTMLElement} */ (document.getElementById('bottom'));
+  new ResizeObserver(() => {
+    document.body.style.setProperty('--bottom-h', `${bottom.offsetHeight}px`);
+  }).observe(bottom);
 }
 
 // ---- ボタン(data-act 委譲) ----
@@ -743,6 +749,7 @@ registerServiceWorker();
 // 起動: タイトル画面。背景用にCPUなしの盤面を1つ生成して飾る
 document.body.dataset.screen = screen;
 showTitleBoard();
+fillIcons();
 sound.syncButtons();
 skin.applyGear();   // 買ってある柄を最初から使う(2D盤の CSS 変数もここで入る)
 refresh();

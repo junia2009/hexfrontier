@@ -7,6 +7,7 @@
 /** @import { Action, GameState } from '../types.d.ts' */
 
 import { Bgm } from '../audio/bgm.js';
+import { icon } from '../render/icons.js';
 import { raceIntensity, raceScene } from '../audio/score.js';
 import { Sfx, sfxForAction, sfxForEnd, suspendAudio } from '../audio/sfx.js';
 import { computePoints as vpOf, pointsToWin } from '../rules/victory.js';
@@ -20,8 +21,8 @@ export function createSound(app) {
     for (const b of document.querySelectorAll('[data-act="bgm-toggle"]')) {
       // アイコン+ラベルの形(タイトルのドック)と、文字だけの形がある。
       // 文字だけの方を textContent で書き換えると中の要素が消えるので分ける。
-      const icon = b.querySelector('.di');
-      if (icon) icon.textContent = bgm.enabled ? '🔊' : '🔇';
+      const di = b.querySelector('.di');
+      if (di) di.innerHTML = icon(bgm.enabled ? 'sound' : 'mute');
       else b.textContent = bgm.enabled ? '🔊 BGM オン' : '🔇 BGM オフ';
       b.classList.toggle('off', !bgm.enabled);
       b.setAttribute('aria-label', bgm.enabled ? 'BGM オン' : 'BGM オフ');

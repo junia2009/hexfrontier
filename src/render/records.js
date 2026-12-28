@@ -241,9 +241,9 @@ export function recordsHtml(progress, { tab = 'stats', selected = null, confirmi
     : null;
 
   const tabs = `<div class="rec-tabs">
-    <button class="${tab === 'stats' ? 'sel' : ''}" data-act="rec-tab:stats">📊 戦績</button>
-    <button class="${tab === 'ach' ? 'sel' : ''}" data-act="rec-tab:ach">🎖 実績 ${c.got}/${c.total}</button>
-    <button class="${tab === 'fish' ? 'sel' : ''}" data-act="rec-tab:fish">🎣 釣り</button>
+    <button class="${tab === 'stats' ? 'sel' : ''}" data-act="rec-tab:stats">戦績</button>
+    <button class="${tab === 'ach' ? 'sel' : ''}" data-act="rec-tab:ach">実績 ${c.got}/${c.total}</button>
+    <button class="${tab === 'fish' ? 'sel' : ''}" data-act="rec-tab:fish">釣り</button>
   </div>`;
 
   const body = tab === 'fish'

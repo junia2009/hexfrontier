@@ -2,8 +2,10 @@
 // HUD 描画(設計書 §8.2)
 // 手札・ボタン・ダイアログは DOM で作る。クリックは data-act 属性で main.js に委譲。
 
+/** @import { IconName } from './icons.js' */
 /** @import { Cost, GameState, Pid, Piece, UiState } from '../types.d.ts' */
 
+import { PIECE_LIMITS } from '../rules/build.js';
 import { RESOURCES, RES_JP, DEV_JP, modeOptions } from '../state.js';
 import { COSTS, WALL_COST, canAfford, piecesLeft, totalCards, wallsLeft } from '../rules/build.js';
 import { computePoints, pointsToWin } from '../rules/victory.js';
@@ -33,6 +35,7 @@ import {
   setHumanSeat, setPlayerTitle,
 } from './hud-common.js';
 import { DIALOGS, dialogHtml } from './dialogs.js';
+import { icon } from './icons.js';
 
 // 外に出していた口は、移したあとも同じ名前で引けるようにしておく
 // (main.js と test が hud-render.js から読んでいる)
@@ -44,9 +47,9 @@ export {
 
 // 自分の席番号。ローカル戦は常に 0、オンライン対戦ではサーバーが割り当てた席になる。
 
-const EV_ICON = { ship: '⛵', trade: '🧵', politics: '🪙', science: '📜' };
+const EV_ICON = { ship: icon('ship'), ...TRACK_ICON };
 const PIECE_JP = { road: '道', settlement: '開拓地', city: '都市' };
-const PIECE_ICON = { road: '🛤️', settlement: '🏠', city: '🏰' };
+const PIECE_ICON = { road: icon('road'), settlement: icon('house'), city: icon('city') };
 
 /**
  * @param {string} id
@@ -76,9 +79,9 @@ function renderPlayers(state, ui) {
           ).length
         : 0;
       const badges = [
-        state.longestRoad.player === p.id ? '<span class="badge">🛤 最長交易路</span>' : '',
-        !cak && state.largestArmy.player === p.id ? '<span class="badge">⚔ 最大騎士力</span>' : '',
-        metro > 0 ? `<span class="badge">🏙 メトロポリス×${metro}</span>` : '',
+        state.longestRoad.player === p.id ? '<span class="badge">最長交易路</span>' : '',
+        !cak && state.largestArmy.player === p.id ? '<span class="badge">最大騎士力</span>' : '',
+        metro > 0 ? `<span class="badge">メトロポリス×${metro}</span>` : '',
         cak && p.defenderPoints > 0 ? `<span class="badge">🛡×${p.defenderPoints}</span>` : '',
         p.treasures > 0 ? `<span class="badge">💎×${p.treasures}</span>` : '',
         // 魚トークンは場に公開して置くもの。全員ぶん見えてよい
@@ -100,15 +103,15 @@ function renderPlayers(state, ui) {
           .join('')
       }</span>`;
       const info = cak
-        ? `<span title="手札">🂠 ${totalCards(p)}</span>
-           <span title="進歩カード">📜 ${p.progressCards.length}</span>
-           <span title="防衛力">⚔️ ${knightContribution(state, p.id)}</span>
+        ? `<span title="手札">${icon('card')} ${totalCards(p)}</span>
+           <span title="進歩カード">${icon('paper')} ${p.progressCards.length}</span>
+           <span title="防衛力">${icon('knight')} ${knightContribution(state, p.id)}</span>
            <span title="都市改良(交易/政治/科学)" class="imp">${TRACKS.map(
              (t) => `${TRACK_ICON[t]}${p.improvements[t]}`,
            ).join(' ')}</span>`
-        : `<span title="手札">🂠 ${totalCards(p)}</span>
-           <span title="発展カード">📜 ${p.devCards.length}</span>
-           <span title="使用済み騎士">⚔️ ${p.knightsPlayed}</span>`;
+        : `<span title="手札">${icon('card')} ${totalCards(p)}</span>
+           <span title="発展カード">${icon('paper')} ${p.devCards.length}</span>
+           <span title="使用済み騎士">${icon('knight')} ${p.knightsPlayed}</span>`;
       return `
       <div class="player ${active ? 'active' : ''} ${expanded ? 'expanded' : ''}"
         style="--pc:${PLAYER_COLORS[p.id]}" data-act="pexpand:${p.id}">
@@ -136,12 +139,12 @@ function renderBarbarians(state) {
   }
   const pos = state.barbarians.position;
   const cells = Array.from({ length: BARBARIAN_TRACK_LENGTH }, (_, i) =>
-    `<span class="bcell ${i < pos ? 'past' : ''} ${i === pos ? 'here' : ''}">${i === pos ? '⛵' : ''}</span>`,
+    `<span class="bcell ${i < pos ? 'past' : ''} ${i === pos ? 'here' : ''}">${i === pos ? icon('ship') : ''}</span>`,
   ).join('');
   elB.innerHTML = `
-    <span class="blabel">蛮族</span>${cells}<span class="bgoal">🏝</span>
+    <span class="blabel">蛮族</span>${cells}<span class="bgoal">${icon('city')}</span>
     <span class="bdef" title="蛮族の強さ(都市数) vs 防衛力(活性騎士Lv合計)">
-      ⚔${barbarianStrength(state)} vs 🛡${state.players.reduce((s, p) => s + knightContribution(state, p.id), 0)}
+      ${icon('ship')}${barbarianStrength(state)} 対 ${icon('knight')}${state.players.reduce((s, p) => s + knightContribution(state, p.id), 0)}
     </span>`;
 }
 
@@ -166,10 +169,10 @@ function renderDice(state) {
   const left = diceDeckLeft(state);
   const deck = left == null
     ? ''
-    : `<span class="ddeck" title="バランスダイス: 36通りの山札から引いています(残り${left}通り)">🂠${left}</span>`;
+    : `<span class="ddeck" title="バランスダイス: 36通りの山札から引いています(残り${left}通り)">残り${left}</span>`;
   // 右端に「山札の残り」と「出目の記録」をまとめる
   const right = `<span class="dright">${deck}<button class="dstats" data-act="dicelog-open"
-    title="出目の記録を見る(${rollTotal(state)}回ぶん)">📊</button></span>`;
+    title="出目の記録を見る(${rollTotal(state)}回ぶん)" aria-label="出目の記録">${icon('chart')}</button></span>`;
   const ev = state.mode === 'cak' && state.eventDie && d
     ? `<span class="evdie" title="イベントダイス">${EV_ICON[state.eventDie]}</span>`
     : state.mode === 'cak'
@@ -265,12 +268,13 @@ export function controlsHtml(state, mobile) {
    * @param {boolean} enabled
    * @param {string} [title]
    * @param {number | null} [stock]
+   * @param {string} [cls]
    */
-  const btn = (act, label, enabled, title = '', stock = null) => {
+  const btn = (act, label, enabled, title = '', stock = null, cls = '') => {
     const badge = stock == null
       ? ''
       : `<span class="stock ${stock === 0 ? 'out' : ''}">${stock}</span>`;
-    return `<button data-act="${act}" ${enabled ? '' : 'disabled'} title="${title}">${label}${badge}</button>`;
+    return `<button data-act="${act}"${cls ? ` class="${cls}"` : ''} ${enabled ? '' : 'disabled'} title="${title}">${label}${badge}</button>`;
   };
 
   // 資源が足りていても、手元のコマが尽きていれば建てられない(公式ルール)。
@@ -341,39 +345,31 @@ export function controlsHtml(state, mobile) {
   const canFish = fishCount(p) >= 2 || hasOldShoe(p);
   /** @param {string} label */
   const fishBtn = (label) =>
-    btn('fish-open', label + (hasOldShoe(p) ? '👞' : ''), myTurn && canFish,
+    btn('fish-open', label, myTurn && canFish,
       canFish ? '魚トークンを使う(お釣りは出ません)' : '魚が2匹たまると使えます',
       fishCount(p));
 
-  let list;
-  if (mobile) {
-    // モバイル: 4列×2段のグリッド。ロール/終了は同時に使わないので1ボタンに統合
-    const flow = myTurn && rolled
-      ? btn('end-turn', '⏭終了', true)
-      : btn('roll', '🎲ロール', myTurn && !rolled);
-    list = [
-      flow,
-      ...buildBtns('🛤道', '🏠開拓', '🏰都市'),
-      ...(cak ? cakBtns('⚔️騎士', '🧱城壁', '🏙改良')
-        : dragonMode ? [devBtn('📜カード'), towerBtn('🗼塔')]
-        : fishMode ? [devBtn('📜カード'), fishBtn('🐟魚')]
-        : seaMode ? [devBtn('📜カード'), shipBtn('⛵船'), moveShipBtn('🧭移動')]
-        : [devBtn('📜カード')]),
-      btn('trade-open', '⚖️交易', myTurn && rolled),
-    ];
-  } else {
-    list = [
-      btn('roll', '🎲 ロール', myTurn && !rolled),
-      ...buildBtns('🛤️ 道', '🏠 開拓地', '🏰 都市'),
-      ...(cak ? cakBtns('⚔️ 騎士', '🧱 城壁', '🏙 改良')
-        : dragonMode ? [devBtn('📜 カード'), towerBtn('🗼 見張り塔')]
-        : fishMode ? [devBtn('📜 カード'), fishBtn('🐟 魚')]
-        : seaMode ? [devBtn('📜 カード'), shipBtn('⛵ 船'), moveShipBtn('🧭 船を動かす')]
-        : [devBtn('📜 カード')]),
-      btn('trade-open', '⚖️ 交易', myTurn && rolled),
-      btn('end-turn', '⏭ ターン終了', myTurn && rolled),
-    ];
-  }
+  /**
+   * 絵+字。広い画面では横に、スマホでは縦に並ぶ(CSS)
+   * @param {IconName} name
+   * @param {string} text
+   */
+  const face = (name, text) => `${icon(name)}<span>${text}</span>`;
+  const act = [
+    ...buildBtns(face('road', '道'), face('house', '開拓地'), face('city', '都市')),
+    ...(cak ? cakBtns(face('knight', '騎士'), face('wall', '城壁'), face('improve', '改良'))
+      : [devBtn(face('card', 'カード'))]),
+    ...(dragonMode ? [towerBtn(face('tower', '見張り塔'))]
+      : fishMode ? [fishBtn(face('fish', '魚'))]
+      : seaMode ? [shipBtn(face('ship', '船')), moveShipBtn(face('move', '船を動かす'))]
+      : []),
+    btn('trade-open', face('trade', '交易'), myTurn && rolled),
+  ];
+  // 手番を進めるボタン。サイコロと終了は同時に使わないので、スマホでは1つにまとめる。
+  // **いつも最後(右下の角)** ── ルールでボタンの数が変わっても、押す場所が動かない
+  const roll = btn('roll', face('dice', mobile ? '振る' : 'サイコロを振る'), myTurn && !rolled, '', null, 'primary flow');
+  const end = btn('end-turn', face('next', mobile ? '終える' : '手番を終える'), myTurn && rolled, '', null, 'primary flow');
+  const list = mobile ? [...act, myTurn && rolled ? end : roll] : [roll, ...act, end];
 
   return list.join('');
 }
@@ -389,77 +385,77 @@ function renderControls(state) {
  */
 export function statusText(state, ui) {
   if (state.phase === 'ended') {
-    return `🏆 ${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!`;
+    return `${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!`;
   }
   if (ui.toast) return `⚠ ${ui.toast}`;
   const aw = state.awaiting;
   if (aw?.players.includes(HUMAN)) {
     if (aw.type === 'setupPlacement') {
       if (ui.mode !== 'setup-road') {
-        return `🏠 初期配置(${aw.context.round}巡目): 開拓地の位置を選んでください`;
+        return `初期配置(${aw.context.round}巡目): 開拓地の位置を選んでください`;
       }
       return ui.setupPiece === 'ship'
-        ? '⛵ 開拓地に隣接する船の位置を選んでください'
-        : '🛤️ 開拓地に隣接する道の位置を選んでください';
+        ? '開拓地に隣接する船の位置を選んでください'
+        : '開拓地に隣接する道の位置を選んでください';
     }
-    if (aw.type === 'discard') return `🂠 手札を${aw.context.required[HUMAN]}枚捨ててください`;
-    if (aw.type === 'aqueduct') return '💧 水道橋: もらう資源を選んでください';
+    if (aw.type === 'discard') return `手札を${aw.context.required[HUMAN]}枚捨ててください`;
+    if (aw.type === 'aqueduct') return '水道橋: もらう資源を選んでください';
     if (aw.type === 'moveRobber') {
-      if (state.mode === 'dragon') return '🐉 ドラゴンの移動先ヘックスを選んでください';
-      if (state.mode === 'sea') return '🥷 盗賊(陸)か 🏴‍☠️ 海賊(海)の移動先を選んでください';
-      return '🥷 盗賊の移動先ヘックスを選んでください';
+      if (state.mode === 'dragon') return 'ドラゴンの移動先ヘックスを選んでください';
+      if (state.mode === 'sea') return '盗賊(陸)か 🏴‍☠️ 海賊(海)の移動先を選んでください';
+      return '盗賊の移動先ヘックスを選んでください';
     }
-    if (aw.type === 'goldChoice') return '💰 金鉱: もらう資源を選んでください';
-    if (aw.type === 'barbarianDefense') return '⚔️ 降格させる都市を選んでください';
-    if (aw.type === 'defenderDeck') return '🛡 防衛の報酬: 進歩カードを引く系統を選んでください';
-    if (aw.type === 'progressLimit') return '📜 進歩カードが多すぎます。1枚捨ててください';
-    if (aw.type === 'merchantPick') return '👑 豪商: 奪う札を選んでください';
-    if (aw.type === 'spyPick') return '🕵️ スパイ: 奪う進歩カードを選んでください';
-    if (aw.type === 'weddingGift') return '💒 王家の婚礼: 贈る札を選んでください';
-    if (aw.type === 'harborGive') return '⚓ 商業港: 渡す商品を選んでください';
-    if (aw.type === 'deserterPick') return '🏳️ 脱走兵: 差し出す騎士を選んでください';
-    if (aw.type === 'deserterPlace') return '🏳️ 脱走してきた騎士を置く頂点を選んでください';
-    if (aw.type === 'knightDisplace') return '⚔️ 追い出された騎士の移動先を選んでください';
-    if (aw.type === 'tradeChoose') return '🤝 交換する相手を選んでください';
+    if (aw.type === 'goldChoice') return '金鉱: もらう資源を選んでください';
+    if (aw.type === 'barbarianDefense') return '降格させる都市を選んでください';
+    if (aw.type === 'defenderDeck') return '防衛の報酬: 進歩カードを引く系統を選んでください';
+    if (aw.type === 'progressLimit') return '進歩カードが多すぎます。1枚捨ててください';
+    if (aw.type === 'merchantPick') return '豪商: 奪う札を選んでください';
+    if (aw.type === 'spyPick') return 'スパイ: 奪う進歩カードを選んでください';
+    if (aw.type === 'weddingGift') return '王家の婚礼: 贈る札を選んでください';
+    if (aw.type === 'harborGive') return '商業港: 渡す商品を選んでください';
+    if (aw.type === 'deserterPick') return '脱走兵: 差し出す騎士を選んでください';
+    if (aw.type === 'deserterPlace') return '脱走してきた騎士を置く頂点を選んでください';
+    if (aw.type === 'knightDisplace') return '追い出された騎士の移動先を選んでください';
+    if (aw.type === 'tradeChoose') return '交換する相手を選んでください';
   } else if (aw) {
     const waiting = aw.players.map((i) => state.players[i].name).join('・');
-    if (aw.type === 'defenderDeck') return `⏳ 防衛の報酬を選んでいます: ${waiting}`;
-    if (aw.type === 'progressLimit') return `⏳ 進歩カードの捨て札待ち: ${waiting}`;
-    if (aw.type === 'weddingGift') return `⏳ 王家の婚礼の贈り物待ち: ${waiting}`;
-    if (aw.type === 'harborGive') return `⏳ 商業港の交換待ち: ${waiting}`;
-    if (aw.type === 'deserterPick') return `⏳ 脱走させる騎士の選択待ち: ${waiting}`;
-    if (aw.type === 'deserterPlace') return `⏳ 騎士の配置待ち: ${waiting}`;
-    if (aw.type === 'knightDisplace') return `⏳ 追い出された騎士の移動先待ち: ${waiting}`;
+    if (aw.type === 'defenderDeck') return `防衛の報酬を選んでいます: ${waiting}`;
+    if (aw.type === 'progressLimit') return `進歩カードの捨て札待ち: ${waiting}`;
+    if (aw.type === 'weddingGift') return `王家の婚礼の贈り物待ち: ${waiting}`;
+    if (aw.type === 'harborGive') return `商業港の交換待ち: ${waiting}`;
+    if (aw.type === 'deserterPick') return `脱走させる騎士の選択待ち: ${waiting}`;
+    if (aw.type === 'deserterPlace') return `騎士の配置待ち: ${waiting}`;
+    if (aw.type === 'knightDisplace') return `追い出された騎士の移動先待ち: ${waiting}`;
     if (aw.type === 'merchantPick') {
-      return `⏳ 👑 ${waiting}が${state.players[aw.context.target].name}の手札を覗いています`;
+      return `👑 ${waiting}が${state.players[aw.context.target].name}の手札を覗いています`;
     }
     if (aw.type === 'spyPick') {
-      return `⏳ 🕵️ ${waiting}が${state.players[aw.context.target].name}の進歩カードを覗いています`;
+      return `🕵️ ${waiting}が${state.players[aw.context.target].name}の進歩カードを覗いています`;
     }
     if (aw.type === 'tradeOffer') {
       // 何人が応じたかはこの時点で全員に見えている情報(成立すれば公開される)
       const yes = Object.values(aw.context.replies ?? {}).filter(Boolean).length;
-      return `⏳ 交易の返事待ち: ${waiting}(応じた ${yes}人)`;
+      return `交易の返事待ち: ${waiting}(応じた ${yes}人)`;
     }
-    return `⏳ ${waiting}の応答待ち...`;
+    return `${waiting}の応答待ち...`;
   }
   switch (ui.mode) {
-    case 'build-road': return '🛤️ 道を建てる辺を選んでください';
-    case 'build-settlement': return '🏠 開拓地を建てる頂点を選んでください';
-    case 'build-city': return '🏰 都市に昇格する開拓地を選んでください';
-    case 'build-knight': return '⚔️ 騎士を配置する頂点を選んでください(自分の道に接続)';
-    case 'build-wall': return '🧱 城壁を建てる都市を選んでください';
-    case 'build-tower': return '🗼 見張り塔を建てる自分の建物を選んでください';
-    case 'fish-road': return '🐟 魚5匹で建てる道の位置を選んでください';
-    case 'build-ship': return '⛵ 船を建てる辺を選んでください(海に面した辺)';
-    case 'move-ship': return '🧭 動かす船を選んでください';
-    case 'move-ship-to': return '🧭 その船をどこへ動かしますか?';
-    case 'move-knight': return '⚔️ 騎士の移動先を選んでください';
-    case 'desert-pick': return '🏳️ 脱走兵: 差し出す自分の騎士を選んでください';
-    case 'desert-place': return '🏳️ 脱走してきた騎士を置く頂点を選んでください';
-    case 'knight-displace': return '⚔️ 追い出された騎士の移動先を選んでください';
+    case 'build-road': return '道を建てる辺を選んでください';
+    case 'build-settlement': return '開拓地を建てる頂点を選んでください';
+    case 'build-city': return '都市に昇格する開拓地を選んでください';
+    case 'build-knight': return '騎士を配置する頂点を選んでください(自分の道に接続)';
+    case 'build-wall': return '城壁を建てる都市を選んでください';
+    case 'build-tower': return '見張り塔を建てる自分の建物を選んでください';
+    case 'fish-road': return '魚5匹で建てる道の位置を選んでください';
+    case 'build-ship': return '船を建てる辺を選んでください(海に面した辺)';
+    case 'move-ship': return '動かす船を選んでください';
+    case 'move-ship-to': return 'その船をどこへ動かしますか?';
+    case 'move-knight': return '騎士の移動先を選んでください';
+    case 'desert-pick': return '脱走兵: 差し出す自分の騎士を選んでください';
+    case 'desert-place': return '脱走してきた騎士を置く頂点を選んでください';
+    case 'knight-displace': return '追い出された騎士の移動先を選んでください';
     case 'play-road-building':
-      return `🛤️ 街道建設: ${roadBuildingPrompt(state, ui)}`;
+      return `街道建設: ${roadBuildingPrompt(state, ui)}`;
     case 'prog-hex': case 'prog-vertex': case 'prog-edge': case 'prog-hex2': case 'prog-roads':
     case 'prog-knights': case 'prog-moveroad': {
       const card = state.players[HUMAN].progressCards[/** @type {number} */ (ui.progIndex)];
@@ -482,11 +478,34 @@ export function statusText(state, ui) {
     default:
       if (state.phase === 'main') {
         return state.currentPlayer === HUMAN
-          ? state.turnFlags.rolled ? '✨ あなたの手番です(建設・交易・カード)' : '🎲 ダイスを振ってください'
-          : `⏳ ${state.players[state.currentPlayer].name}の手番...`;
+          ? state.turnFlags.rolled ? nextBuildHint(state) : 'サイコロを振ってください'
+          : `${state.players[state.currentPlayer].name}の手番...`;
       }
       return '';
   }
+}
+
+// 自分の手番で何も選んでいないときの一言。
+// 建てられるものがあればそれを、無ければ**いちばん近い目標まであと何が要るか**を出す
+// (必要な資源を覚えていない人が、交易で何をもらえばいいか分かるように)。
+// 置ける場所があるかまでは見ない ── 光る場所はボタンを押せば出る
+/** @param {GameState} state */
+export function nextBuildHint(state) {
+  const p = state.players[HUMAN];
+  const goals = /** @type {const} */ (['city', 'settlement', 'road'])
+    .filter((t) => piecesLeft(state, HUMAN, t) > 0
+      && (t !== 'city' || piecesLeft(state, HUMAN, 'settlement') < PIECE_LIMITS.settlement))
+    .map((t) => {
+      const need = RESOURCES
+        .map((r) => ({ r, n: Math.max(0, (COSTS[t][r] ?? 0) - p.resources[r]) }))
+        .filter((x) => x.n > 0);
+      return { t, need, sum: need.reduce((s, x) => s + x.n, 0) };
+    });
+  const ready = goals.filter((g) => g.sum === 0);
+  if (ready.length) return `あなたの手番です(${ready.map((g) => PIECE_JP[g.t]).join('・')}の資源がそろっています)`;
+  const near = goals.sort((a, b) => a.sum - b.sum)[0];
+  if (!near) return 'あなたの手番です';
+  return `${PIECE_JP[near.t]}まで、あと${near.need.map((x) => `${RES_JP[x.r]}${x.n}`).join('・')}`;
 }
 
 // 街道建設の案内。公式では置ける数はきっちり置くので、残り本数を必ず出す。
@@ -523,7 +542,7 @@ function setupPieceToggle(state, ui) {
     const off = legalSetupEdges(state, vertexId, piece).length === 0 ? ' disabled' : '';
     return `<button data-act="setup-piece:${piece}"${on}${off}>${label}</button>`;
   };
-  return `<span class="setup-piece">${btn('road', '🛤️ 道')}${btn('ship', '⛵ 船')}</span>`;
+  return `<span class="setup-piece">${btn('road', '道')}${btn('ship', '船')}</span>`;
 }
 
 // 航海者たちの街道建設は「道または船を2つ」。次に置く駒を選ばせる。
@@ -547,7 +566,7 @@ function roadPieceToggle(state, ui) {
     const off = spots.some((s) => s.piece === piece) ? '' : ' disabled';
     return `<button data-act="rb-piece:${piece}"${on}${off}>${label}</button>`;
   };
-  return `<span class="setup-piece">${btn('road', '🛤️ 道')}${btn('ship', '⛵ 船')}</span>`;
+  return `<span class="setup-piece">${btn('road', '道')}${btn('ship', '船')}</span>`;
 }
 
 /**

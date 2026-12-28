@@ -17,6 +17,7 @@
 
 import { COM_JP, PROGRESS_CARDS } from '../rules/cak/progress-cards.js';
 import { RES_JP, isResource } from '../state.js';
+import { icon } from './icons.js';
 
 // 人間プレイヤーの席。オンラインでは自分の席が 0 とは限らない。
 // 観戦中は -1(どの席でもない)── players[HUMAN] は無いので、手札や手番のボタンを
@@ -37,13 +38,17 @@ export function setPlayerTitle(t) {
 }
 
 /** @type {Record<Resource, string>} */
-export const RES_ICON = { wood: '🪵', brick: '🧱', sheep: '🐑', wheat: '🌾', ore: '🪨' };
+export const RES_ICON = {
+  wood: icon('wood'), brick: icon('brick'), sheep: icon('sheep'), wheat: icon('wheat'), ore: icon('ore'),
+};
 /** @type {Record<Commodity, string>} */
-export const COM_ICON = { cloth: '🧵', coin: '🪙', paper: '📜' };
+export const COM_ICON = { cloth: icon('cloth'), coin: icon('coin'), paper: icon('paper') };
 /** @type {Record<DevCardType, string>} */
-export const DEV_ICON = { knight: '⚔️', roadBuilding: '🛤️', yearOfPlenty: '🧺', monopoly: '🎩', vp: '⭐' };
+export const DEV_ICON = {
+  knight: icon('knight'), roadBuilding: icon('road'), yearOfPlenty: icon('wheat'), monopoly: icon('coin'), vp: icon('city'),
+};
 /** @type {Record<Track, string>} */
-export const TRACK_ICON = { trade: '🧵', politics: '🪙', science: '📜' };
+export const TRACK_ICON = { trade: icon('cloth'), politics: icon('coin'), science: icon('paper') };
 
 // 資源か商品か、どちらでも引ける口
 /** @param {CardKey} k */

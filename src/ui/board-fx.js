@@ -105,7 +105,7 @@ export function createBoardFx(app) {
       if (!gains.length) continue;
       const div = document.createElement('div');
       div.className = 'gain';
-      div.textContent = `${p.name} ${gains.join(' ')}`;
+      div.innerHTML = `${p.name} ${gains.join(' ')}`;
       div.style.left = 'calc(50% - 80px)';
       div.style.top = `${topBase + row * 34}px`;
       fxEl.appendChild(div);

@@ -46,7 +46,7 @@ export function createOnlinePanel(app) {
     // まだ部屋に入っていない: 作る/合言葉で入る
     if (!app.online.lobby) {
       panel.innerHTML = `
-        <h3>🌐 オンライン</h3>
+        <h3>オンライン</h3>
         <div class="net-note">部屋を作ると合言葉が出ます。それを友達に伝えて集まります。</div>
         <div class="srow"><span>名前</span>
           <input id="net-name" maxlength="12" placeholder="あなたの名前" value="${savedName()}"></div>
@@ -63,7 +63,7 @@ export function createOnlinePanel(app) {
         <div class="srow"><span>合言葉</span>
           <input id="net-code" maxlength="4" placeholder="ABCD" style="text-transform:uppercase"></div>
         <div class="row end">
-          <button data-act="net-watch" ${app.online.busy ? 'disabled' : ''}>👀 観戦する</button>
+          <button data-act="net-watch" ${app.online.busy ? 'disabled' : ''}>観戦する</button>
           <button data-act="net-join" ${app.online.busy ? 'disabled' : ''}>この部屋に入る</button>
         </div>
         ${err}
@@ -119,7 +119,7 @@ export function createOnlinePanel(app) {
       <div class="net-note">${watching ? '対戦が始まると、そのまま盤が映ります。手札は全員ぶん伏せられます'
         : host ? '全員そろったら開始してください' : 'ホストが開始するのを待っています…'}</div>
       <div class="row end">
-        <button data-act="goto-rules:setup">❔ 選択肢の説明</button>
+        <button data-act="goto-rules:setup">選択肢の説明</button>
         <button data-act="net-leave">← 退出</button>
         ${host ? '<button class="primary" data-act="net-start">対戦開始</button>' : ''}
       </div>`;
@@ -150,7 +150,7 @@ export function createOnlinePanel(app) {
         .join('')}</div>`;
 
     panel.innerHTML = `
-      <h3>🚶 みんなで島を歩く</h3>
+      <h3>みんなで島を歩く</h3>
       <div class="code-box">
         <div class="code">${lb.code}</div>
         <small>この合言葉を友達に伝えてください</small>
@@ -162,7 +162,7 @@ export function createOnlinePanel(app) {
       <div class="net-note meet-note">${meetFor(lb.settings.mode)
         ? `🎪 この島では <b>${meetFor(lb.settings.mode).name}</b> が開けます(中心の受付から)`
         : 'この島に受付はありません。ただ歩いて、港で釣りができます。'}</div>
-      <div class="row center"><button data-act="goto-rules:meets">❓ 集まりのあそびかた</button></div>
+      <div class="row center"><button data-act="goto-rules:meets">集まりのあそびかた</button></div>
       <div class="net-status ${app.online.status}"><span class="dot"></span>${STATUS_JP[app.online.status] ?? ''}</div>
       ${err}
       <div class="net-note">${host
@@ -171,7 +171,7 @@ export function createOnlinePanel(app) {
         ${here.length < 2 ? '<br>まだあなただけです。合言葉を伝えて待ちましょう。' : ''}</div>
       <div class="row end">
         <button data-act="net-leave">← 退出</button>
-        <button class="primary" data-act="walk-enter">🏝 島に入る</button>
+        <button class="primary" data-act="walk-enter">島に入る</button>
       </div>`;
   }
 

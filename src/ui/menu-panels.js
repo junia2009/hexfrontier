@@ -29,7 +29,7 @@ export function createMenuPanels(app) {
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
         .join('')}</div>`;
     panel.innerHTML = `
-      <h3>⬡ ゲーム設定</h3>
+      <h3>ゲーム設定</h3>
       <div class="srow"><span>ルール</span>${seg('set-mode', modeOptions(), app.settings.mode)}</div>
       <div class="srow"><span>CPU</span>${seg('set-cpu', [['2', '2体'], ['3', '3体']], String(app.settings.cpuCount))}</div>
       <div class="srow"><span>強さ</span>${seg('set-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], app.settings.difficulty)}</div>
@@ -40,7 +40,7 @@ export function createMenuPanels(app) {
       <div class="srow"><span>見た目</span>
         <button class="gear-open" data-act="goto-gear">${gearLine(app.progress)}</button></div>
       <div class="row end">
-        <button data-act="goto-rules:setup">❔ 選択肢の説明</button>
+        <button data-act="goto-rules:setup">選択肢の説明</button>
         <button data-act="goto-title">← タイトル</button>
         <button class="primary" data-act="start-game">ゲーム開始</button>
       </div>`;
@@ -105,7 +105,7 @@ export function createMenuPanels(app) {
     const keep = panel.querySelector('.panel-scroll')?.scrollTop ?? 0;
 
     setHTML(panel, `
-      <h3>🎲 盤まわり</h3>
+      <h3>盤まわり</h3>
       <div class="panel-scroll">
         <div class="net-note">対戦の盤で使う見た目です。勝ち負けは変わりません。
           品は島の店で買えます。</div>
@@ -140,7 +140,7 @@ export function createMenuPanels(app) {
     // すがたはここでも選べるようにする(歩き始めてからでも 🧍 で変えられるが、
     // ひとりで歩くときは「自分の見た目を決めてから出る」ほうが自然)
     setHTML(panel, `
-      <h3>🚶 島を歩く</h3>
+      <h3>島を歩く</h3>
       <div class="srow"><span>島</span>${seg('walkset-mode', modeOptions(), walkSetup.mode)}</div>
       ${islandNoteHtml(walkSetup.mode)}
       <div class="srow"><span>すがた</span>${seg('walkset-look',
@@ -148,9 +148,9 @@ export function createMenuPanels(app) {
       <div class="srow"><span>シード</span><input id="walk-seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${walkSetup.seed}"></div>
       <div class="net-note">同じシードなら同じ島が出ます。気に入った島は控えておけます。</div>
       <div class="row end">
-        <button data-act="goto-rules:meets">❓ あそびかた</button>
+        <button data-act="goto-rules:meets">あそびかた</button>
         <button data-act="goto-title">← タイトル</button>
-        <button class="primary" data-act="walkset-go">🏝 島に入る</button>
+        <button class="primary" data-act="walkset-go">島に入る</button>
       </div>`);
   }
 
@@ -167,7 +167,7 @@ export function createMenuPanels(app) {
     if (!panel || app.screen !== 'rules') return;
     const backLabel = rulesFrom === 'select' ? '← 設定へ'
       : rulesFrom === 'online' ? '← 部屋へ' : '← タイトルへ';
-    panel.innerHTML = `<h3>📖 あそびかた</h3>${rulesHtml(rulesTab, { openAll: rulesOpenAll })}
+    panel.innerHTML = `<h3>あそびかた</h3>${rulesHtml(rulesTab, { openAll: rulesOpenAll })}
       <div class="row end rules-close"><button class="primary" data-act="rules-back">${backLabel}</button></div>`;
   }
 

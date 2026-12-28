@@ -17,8 +17,10 @@ import { chooseAction } from '../src/ai/cpu-player.js';
 import { boardEdgeIds } from '../src/rules/board.js';
 import { PIECE_LIMITS } from '../src/rules/build.js';
 import {
-  controlsHtml, dialogHtml, statusText, devPlayableWhy, setHumanSeat,
+  controlsHtml, dialogHtml, nextBuildHint, statusText, devPlayableWhy, setHumanSeat,
 } from '../src/render/hud-render.js';
+import { readFileSync } from 'node:fs';
+import { icon } from '../src/render/icons.js';
 import { computeHighlights } from '../src/ui-highlights.js';
 import { freshUi, syncUi } from '../src/ui-sync.js';
 
@@ -187,7 +189,7 @@ test('案内: 他人を待っているときは、誰を待っているか出る
   const ui = { mode: null, toast: null, pendingEdges: [], pendingVertices: [], pendingHexes: [] };
   const s = { ...state, awaiting: { type: 'discard', players: [1, 2], context: { required: {} } } };
   const t = statusText(s, ui);
-  assert.ok(t.startsWith('⏳'), `待ちの文になっていない: ${t}`);
+  assert.match(t, /待ち/, `待ちの文になっていない: ${t}`);
   assert.ok(t.includes(state.players[1].name), '待っている相手の名前が出ていない');
 });
 
@@ -276,6 +278,41 @@ test('魚の使い道: 奪うのは相手が手札を持っているときだけ
     true,
     '相手が持っているのに奪えない',
   );
+});
+
+test('案内: 建てられるものか、いちばん近い目標まであと何が要るかを出す', () => {
+  const state = toHumanTurn('base');
+  const p = state.players[HUMAN];
+  const hold = (res) => { p.resources = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0, ...res }; };
+  hold({ wood: 1 });
+  assert.equal(nextBuildHint(state), '道まで、あとレンガ1');
+  hold({ wheat: 2, ore: 2 });
+  assert.equal(nextBuildHint(state), '都市まで、あと鉱石1');
+  hold({ wood: 1, brick: 1, sheep: 1, wheat: 1 });
+  assert.match(nextBuildHint(state), /開拓地・道の資源/);
+  // 盤に開拓地が1つも無ければ、都市は目標にしない
+  hold({ wheat: 2, ore: 2 });
+  state.buildings = {};
+  assert.doesNotMatch(nextBuildHint(state), /都市/);
+});
+
+test('操作: スマホでは、手番を進めるボタンがいつも最後(右下)に1つだけ', () => {
+  for (const mode of ['base', 'cak', 'dragon', 'fish', 'sea']) {
+    const state = toHumanTurn(mode);
+    for (const rolled of [false, true]) {
+      state.turnFlags.rolled = rolled;
+      const names = [...controlsHtml(state, true).matchAll(/data-act="([^"]+)"/g)].map((m) => m[1]);
+      assert.equal(names.at(-1), rolled ? 'end-turn' : 'roll');
+      assert.equal(names.filter((n) => n === 'roll' || n === 'end-turn').length, 1);
+    }
+  }
+});
+
+test('アイコン: index.html に書いた名前は、どれも絵がある', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const names = [...html.matchAll(/data-ic="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(names.length > 5);
+  for (const n of names) assert.doesNotMatch(icon(n), /undefined/, `${n} の絵が無い`);
 });
 
 // ---- 観戦 ----
