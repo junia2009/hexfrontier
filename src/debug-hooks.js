@@ -113,6 +113,7 @@ export function createDebugHooks(app) {
     demoSkip: () => app.demo.driver?.skip(),
     demoStop: () => app.demo.end('back'),
     netJoin: (code, name) => app.session.start(code, name),
+    netWatch: (code, name) => app.session.start(code, name, 'game', true),
     netStart: () => app.net?.start(),
     netLeave: () => app.session.leave(true),
   };

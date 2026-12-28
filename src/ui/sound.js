@@ -64,7 +64,8 @@ export function createSound(app) {
         app.boardFx.rollFx();
       }
     }
-    const me = app.HUMAN; // オンラインでも setSeat() で自席になっている
+    // オンラインでも setSeat() で自席になっている。観戦中は「自分」がいない
+    const me = app.HUMAN < 0 ? null : app.HUMAN;
     for (const { name, delay } of sfxForAction(action, prev, next, me)) {
       if (delay) setTimeout(() => sfx.play(name), delay * 1000);
       else sfx.play(name);

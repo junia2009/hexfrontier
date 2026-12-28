@@ -2081,6 +2081,9 @@
   .net-status.connecting .dot, .net-status.reconnecting .dot { background: var(--accent2); }
   .net-note { font-size: 12px; color: var(--dim); text-align: center; line-height: 1.6; }
   .net-err { font-size: 12.5px; color: #ffb4b4; text-align: center; }
+  /* 観戦中は、手札とボタンの場所にこれだけを出す */
+  .watch-note { font-size: 13px; color: var(--dim); line-height: 1.6; padding: 6px 2px; }
+  body.mobile #controls .watch-leave { grid-column: 1 / -1; }
   /* 対戦中の接続バッジ(盤面の上) */
   #netbadge {
     position: fixed; top: env(safe-area-inset-top, 0px); left: 50%;
@@ -2088,7 +2091,7 @@
     background: rgba(11,26,43,0.92); border: 1px solid var(--line);
     border-top: none; border-radius: 0 0 10px 10px;
     padding: 4px 12px; font-size: 11.5px; color: var(--dim);
-    display: none; align-items: center; gap: 6px; pointer-events: none;
+    display: none; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap;
   }
   body[data-screen="game"] #netbadge.show { display: flex; }
   #netbadge .dot { width: 7px; height: 7px; border-radius: 50%; background: #6d7f92; }

@@ -42,6 +42,11 @@ export function createNetSession(app) {
     return seat >= 0 && seat === net?.seat;
   }
 
+  // 観戦しているか(席を持たずに見ている)
+  function isWatching() {
+    return net != null && net.watch && (net.seat ?? -1) < 0;
+  }
+
   /** @param {ServerMessageOf<'lobby'>} msg */
   function onNetLobby(msg) {
     online.lobby = msg;
@@ -79,8 +84,9 @@ export function createNetSession(app) {
    * @param {string} code
    * @param {string} name
    * @param {RoomKind} [kind]
+   * @param {boolean} [watch] 席に着かず、見るだけ
    */
-  function startNet(code, name, kind = 'game') {
+  function startNet(code, name, kind = 'game', watch = false) {
     // 散策部屋なら、自分のすがたも一緒に名乗る
     saveName(name);
     online.code = code;
@@ -117,7 +123,7 @@ export function createNetSession(app) {
     // すがたは種類によらず必ず名乗る。合言葉で入るときは、繋いでみるまで
     // 散策部屋かどうか分からない ── ここで出し惜しむと、入った人だけ
     // 既定の姿になる(実際そうなった)。対戦部屋では使われないだけ。
-    net.connect(code, name, kind, app.myLook, wornHat(app.progress));
+    net.connect(code, name, kind, app.myLook, wornHat(app.progress), null, watch);
     app.setScreen('online');
     app.onlinePanel.render();
   }
@@ -180,7 +186,9 @@ export function createNetSession(app) {
           });
         return true;
       }
-      case 'net-join': {
+      case 'net-join':
+      case 'net-watch': {
+        const watch = act === 'net-watch';
         const name = inputEl('net-name')?.value.trim() || 'プレイヤー';
         const code = (inputEl('net-code')?.value ?? '')
           .toUpperCase().replace(/[^A-Z]/g, '');
@@ -190,8 +198,8 @@ export function createNetSession(app) {
           return true;
         }
         online.busy = false;
-        track('room-join');
-        startNet(code, name);
+        track(watch ? 'room-watch' : 'room-join');
+        startNet(code, name, 'game', watch);
         return true;
       }
       case 'net-server-save': {
@@ -225,6 +233,7 @@ export function createNetSession(app) {
     online,
     isOnline,
     isHost,
+    isWatching,
     start: startNet,
     leave: leaveNet,
     onAct,

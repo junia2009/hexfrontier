@@ -19,6 +19,8 @@ import { PIECE_LIMITS } from '../src/rules/build.js';
 import {
   controlsHtml, dialogHtml, statusText, devPlayableWhy, setHumanSeat,
 } from '../src/render/hud-render.js';
+import { computeHighlights } from '../src/ui-highlights.js';
+import { freshUi, syncUi } from '../src/ui-sync.js';
 
 const HUMAN = 0;
 
@@ -274,4 +276,31 @@ test('魚の使い道: 奪うのは相手が手札を持っているときだけ
     true,
     '相手が持っているのに奪えない',
   );
+});
+
+// ---- 観戦 ----
+
+test('観戦: 1局を通して、手のボタンも割り込みの画面も出ない', () => {
+  try {
+    for (const mode of ['base', 'cak', 'dragon', 'fish', 'sea']) {
+      setHumanSeat(-1);
+      let state = createGame({ seed: 5, playerCount: 4, humanIndex: -1, mode });
+      const ui = freshUi();
+      for (let i = 0; i < 3000 && state.phase !== 'ended'; i += 1) {
+        syncUi(state, ui, -1);
+        assert.equal(ui.dialog, null, `${mode}: 観戦者に ${ui.dialog?.type} が開いた`);
+        assert.equal(ui.mode, 'idle');
+        assert.deepEqual(computeHighlights(state, ui, -1), {});
+        assert.doesNotMatch(statusText(state, ui), /あなた|選んでください|振ってください/);
+        state = dispatch(state, chooseAction(state, state.awaiting ? state.awaiting.players[0] : state.currentPlayer));
+      }
+      for (const mobile of [true, false]) assert.deepEqual([...controlsHtml(state, mobile).matchAll(/data-act="([^"]+)"/g)].map((m) => m[1]), ['net-leave']);
+      syncUi(state, ui, -1);
+      const end = dialogHtml(state, ui);
+      assert.match(end, /の勝利/);
+      assert.doesNotMatch(end, /new-game/);
+    }
+  } finally {
+    setHumanSeat(HUMAN);
+  }
 });

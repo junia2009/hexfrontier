@@ -65,6 +65,7 @@ const EVENTS = {
   'room-create-game': () => ({ path: '🌐 対戦の部屋を作った', title: '合言葉を発行した(友達を誘う側)' }),
   'room-create-walk': () => ({ path: '🚶 散策の部屋を作った', title: 'みんなで島を歩く部屋を作った' }),
   'room-join': () => ({ path: '🌐 合言葉で部屋に入った', title: '誘われた側' }),
+  'room-watch': () => ({ path: '👀 合言葉で観戦に入った', title: '見る側' }),
   walk: (m) => mode(m) && {
     path: `🚶 島を歩いた ― ${island(m)}`, title: 'ミニゲーム「島を歩く」に入った',
   },

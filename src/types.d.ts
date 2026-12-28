@@ -19,7 +19,7 @@ export type PortType = '3:1' | Resource;
 export type Piece = 'road' | 'ship';
 export type DevCardType = 'knight' | 'vp' | 'roadBuilding' | 'yearOfPlenty' | 'monopoly';
 
-/** 席の番号(0 から) */
+/** 席の番号(0 から)。画面側の「自分の席」だけは、観戦中に -1 になる */
 export type Pid = number;
 /** 'q,r' */
 export type HexId = string;
@@ -407,6 +407,8 @@ export interface LobbyInfo {
   hostSeat: number;
   settings: RoomSettings;
   seats: LobbySeat[];
+  /** 観戦している人の名前 */
+  watchers: string[];
 }
 
 /** 保存する部屋の中身(Durable Object の再起動をまたぐ) */
@@ -432,6 +434,7 @@ export type Walker = [number, ...WalkPos];
 export type ContestView = Record<string, any>;
 
 export type ServerMessage =
+  // seat が -1 なら観戦
   | { t: 'joined'; seat: number; code: string; you: string }
   | ({ t: 'lobby' } & LobbyInfo)
   | { t: 'state'; v: number; seat: number; action: Action | null; state: GameState | null }
@@ -443,7 +446,7 @@ export type ServerMessage =
 export type ServerMessageOf<T extends ServerMessage['t']> = Extract<ServerMessage, { t: T }>;
 
 export type ClientMessage =
-  | { t: 'hello'; clientId: string; name: string; look?: number; hat?: string | null; decor?: Decor[] }
+  | { t: 'hello'; clientId: string; name: string; look?: number; hat?: string | null; decor?: Decor[]; watch?: boolean }
   | { t: 'ping' }
   | { t: 'settings'; settings: Partial<RoomSettings> }
   | { t: 'start' }

@@ -36,6 +36,10 @@ export const MAX_SEATS = 4;
 // remote-st.js に置いてある。
 export const WALK_MAX_SEATS = WALK_SEATS;
 export const MIN_PLAYERS = 2;
+// 観戦できる人数。手が進むたびに盤まるごとを人数ぶん配るので、際限なくは増やさない
+export const MAX_WATCHERS = 8;
+// 観戦者の「席」。どの席でもないので、誰の手札も開かない
+export const WATCH_SEAT = -1;
 // 部屋の種類。対戦は権威をサーバーが持つが、散策は「島の種と名簿」だけを配る
 /** @type {RoomKind[]} */
 export const KINDS = ['game', 'walk'];
@@ -128,7 +132,8 @@ export function normalizeRoomCode(code) {
  * @param {string} fallback
  */
 function sanitizeName(name, fallback) {
-  const s = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 12);
+  // 名前は相手の画面にそのまま差し込まれるので、HTML の記号は落とす
+  const s = String(name ?? '').replace(/[<>&"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 12);
   return s || fallback;
 }
 
@@ -180,6 +185,11 @@ export class RoomCore {
     this.phase = 'lobby'; // 'lobby' | 'playing'
     /** @type {(Seat | null)[]} */
     this.seats = Array(this.maxSeats).fill(null); // { clientId, name, online } | null(=CPU席)
+    /**
+     * 観戦者(合鍵 → 名前)。席を持たないので、進行・放置の判定・保存のどれにも数えない
+     * @type {Map<string, string>}
+     */
+    this.watchers = new Map();
     /** @type {string | null} */
     this.hostId = null;
     /** @type {RoomSettings} */
@@ -241,9 +251,14 @@ export class RoomCore {
       if (this.hostId == null) this.hostId = clientId;
       return { seat: existing, rejoined: true };
     }
-    if (this.phase === 'playing') return { error: '対戦がすでに始まっています' };
+    if (this.phase === 'playing') {
+      return { error: '対戦がすでに始まっています。同じ合言葉で「観戦する」から見られます' };
+    }
     const seat = this.seats.findIndex((s) => s === null);
-    if (seat < 0) return { error: '部屋が満席です' };
+    if (seat < 0) {
+      return { error: this.kind === 'walk' ? '部屋が満席です' : '部屋が満席です。同じ合言葉で「観戦する」から見られます' };
+    }
+    this.watchers.delete(clientId);   // 観戦から席へ移った
     this.seats[seat] = {
       clientId,
       name: sanitizeName(name, `プレイヤー${seat + 1}`),
@@ -258,6 +273,31 @@ export class RoomCore {
     };
     if (this.hostId == null) this.hostId = clientId;
     return { seat, rejoined: false };
+  }
+
+  // 観戦する。席には着かないので、対戦が始まっていても満席でも入れる。
+  // 席を持っている人(切れて戻ってきた人)は、観戦ではなく元の席へ戻す。
+  /**
+   * @param {JoinRequest} who
+   * @returns {{ error: string, seat?: undefined } | { error?: undefined, seat: number, rejoined: boolean }}
+   */
+  watch({ clientId, name }) {
+    if (!clientId) return { error: '不正な参加者です' };
+    if (this.seatOf(clientId) >= 0) return this.join({ clientId, name });
+    if (this.kind === 'walk') return { error: '散策の部屋は観戦できません。「この部屋に入る」で入ってください' };
+    // 合言葉を間違えると空の部屋に着く。黙って待たせず、間違いだと伝える
+    if (!this.occupiedSeats()) return { error: 'この合言葉の対戦は見つかりません' };
+    const rejoined = this.watchers.has(clientId);
+    if (!rejoined && this.watchers.size >= MAX_WATCHERS) {
+      return { error: `観戦は${MAX_WATCHERS}人までです` };
+    }
+    this.watchers.set(clientId, sanitizeName(name, '観戦者'));
+    return { seat: WATCH_SEAT, rejoined };
+  }
+
+  /** @param {string | undefined} clientId */
+  isWatcher(clientId) {
+    return clientId != null && this.watchers.has(clientId);
   }
 
   // すがたを変える。島に入ったあとでも変えてよい(相手の画面で作り直される)
@@ -297,6 +337,7 @@ export class RoomCore {
    * @param {string | undefined} clientId
    */
   disconnect(clientId) {
+    if (clientId && this.watchers.delete(clientId)) return;
     const seat = this.seatOf(clientId);
     const mine = this.seats[seat];
     if (!mine) return;
@@ -515,10 +556,13 @@ export class RoomCore {
         online: s ? s.online : false,
         occupied: !!s,
       })),
+      // 誰が見ているかは、対戦している人にも伝える(黙って覗かれない)
+      watchers: [...this.watchers.values()],
     };
   }
 
   // seat から見た状態。他人の手札と山札・乱数種は伏せる。
+  // 観戦者(WATCH_SEAT)はどの席でもないので、全員の手札が伏せられる。
   // 決着後は全公開(隠し勝利点を含む最終得点を正しく出すため)。
   /**
    * @param {Pid} seat

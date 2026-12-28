@@ -58,10 +58,12 @@ export function createOnlinePanel(app) {
         <div class="row end">
           <button class="primary" data-act="net-create-walk" ${app.online.busy ? 'disabled' : ''}>散策の部屋を作る</button>
         </div>
-        <div class="net-note">友達が作った部屋には、教わった合言葉で入れます。</div>
+        <div class="net-note">友達が作った部屋には、教わった合言葉で入れます。
+          対戦は、席に着かず<b>観戦</b>だけもできます(始まったあとでも入れます)。</div>
         <div class="srow"><span>合言葉</span>
           <input id="net-code" maxlength="4" placeholder="ABCD" style="text-transform:uppercase"></div>
         <div class="row end">
+          <button data-act="net-watch" ${app.online.busy ? 'disabled' : ''}>👀 観戦する</button>
           <button data-act="net-join" ${app.online.busy ? 'disabled' : ''}>この部屋に入る</button>
         </div>
         ${err}
@@ -98,20 +100,24 @@ export function createOnlinePanel(app) {
     }).join('');
 
     const host = app.isHost();
+    const watching = app.session.isWatching();
+    const watchers = lb.watchers ?? [];   // 古い版のサーバーは送ってこない
     panel.innerHTML = `
-      <h3>🌐 待機中</h3>
+      <h3>${watching ? '👀 観戦の待機中' : '🌐 待機中'}</h3>
       <div class="code-box">
         <div class="code">${lb.code}</div>
         <small>この合言葉を友達に伝えてください</small>
       </div>
       <div class="seat-list">${seats}</div>
+      ${watchers.length ? `<div class="net-note">👀 観戦 ${watchers.length}人: ${watchers.join('・')}</div>` : ''}
       <div class="srow"><span>ルール</span>${seg('net-mode', modeOptions(), lb.settings.mode, !host)}</div>
       <div class="srow"><span>空席</span>${seg('net-fill', [['on', 'CPUで埋める'], ['off', '人だけ']], lb.settings.cpuFill ? 'on' : 'off', !host)}</div>
       ${lb.settings.cpuFill ? `<div class="srow"><span>強さ</span>${seg('net-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], lb.settings.difficulty, !host)}</div>` : ''}
       <div class="srow"><span>出目</span>${seg('net-dice', [['random', '純ランダム'], ['balanced', 'バランス']], lb.settings.diceMode ?? 'random', !host)}</div>
       <div class="net-status ${app.online.status}"><span class="dot"></span>${STATUS_JP[app.online.status] ?? ''}</div>
       ${err}
-      <div class="net-note">${host ? '全員そろったら開始してください' : 'ホストが開始するのを待っています…'}</div>
+      <div class="net-note">${watching ? '対戦が始まると、そのまま盤が映ります。手札は全員ぶん伏せられます'
+        : host ? '全員そろったら開始してください' : 'ホストが開始するのを待っています…'}</div>
       <div class="row end">
         <button data-act="goto-rules:setup">❔ 選択肢の説明</button>
         <button data-act="net-leave">← 退出</button>
@@ -184,10 +190,20 @@ export function createOnlinePanel(app) {
     if (!el) return;
     el.className = app.isOnline() ? `show ${app.online.status}` : '';
     if (app.isOnline()) {
-      const who = app.state?.players?.[app.HUMAN]?.name ?? '';
+      const lb = app.online.lobby;
+      const watchers = lb?.watchers?.length ?? 0;
+      // 札は題字と右のボタンの間に1行で収める。つながっていることは緑の点で分かるので、
+      // 観戦の人数を出すときは「接続済み」を省く
+      const status = watchers && app.online.status === 'online'
+        ? `👀${watchers}` : STATUS_JP[app.online.status] ?? '';
+      // 観戦だけが残ると進行が止まる。止まった理由が分かるようにする
+      const paused = lb?.phase === 'playing' && !lb.seats.some((s) => s.online);
+      const who = app.session.isWatching()
+        ? (paused ? '観戦中・対戦者待ち' : '観戦中')
+        : app.state?.players?.[app.HUMAN]?.name ?? '';
       const txt = /** @type {HTMLElement} */ (el.querySelector('.txt'));
       txt.textContent =
-        `${app.online.code} · ${who} · ${STATUS_JP[app.online.status] ?? ''}`;
+        `${app.online.code} · ${who} · ${status}`;
     }
   }
 

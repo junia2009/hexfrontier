@@ -274,7 +274,7 @@ function onNetState(msg) {
   // 1つの部屋につき1回。再接続や、CPU 戦のあとに入った場合も取りこぼさない
   if (session.online.code && countedRoom !== session.online.code) {
     countedRoom = session.online.code;
-    track('online-start', state.mode);
+    if (!session.isWatching()) track('online-start', state.mode);
   }
   if (!ui || first) ui = freshUi();
   ui.sentAwaiting = null; // 新しい state が来たので「返信待ち」は解消
@@ -342,6 +342,7 @@ let recordedState = null;
 function recordFinishedGame() {
   if (recordedState === state) return;
   recordedState = state;
+  if (session.isWatching()) return;
   if (!demo.running) track(session.isOnline() ? 'game-end-online' : 'game-end-cpu', state.mode);
   // オンライン対戦は席の入れ替わりや観戦があるので、まずは CPU 戦だけ数える
   if (session.isOnline()) return;
@@ -494,6 +495,7 @@ function doAction(action) {
 
   // オンライン対戦ではサーバーが権威。手を送り、返ってきた状態で描画する。
   if (session.isOnline()) {
+    if (session.isWatching()) return false; // 見るだけ(サーバーも断る)
     const err = validateAction(state, action); // 手元でも弾いて無駄な往復を減らす
     if (err) {
       ui.toast = err;
@@ -610,6 +612,7 @@ function boardPos(kind, id) {
 /** @param {Pick} pick */
 function boardClick(pick) {
   if (!state) return;
+  if (session.isWatching()) return; // 見るだけ
   applyBoardClick(state, ui, HUMAN, pick);
   refresh();
 }

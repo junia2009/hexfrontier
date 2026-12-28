@@ -309,12 +309,29 @@ test('オンライン: 「対戦開始」はホストにだけ出る', () => {
     seats: [{ seat: 0, name: 'A', occupied: true, online: true }, { seat: 1, name: 'B', occupied: true, online: true }],
   };
   for (const host of [true, false]) {
-    const app = islandApp({ screen: 'online', isHost: () => host, net: { seat: host ? 0 : 1 } });
+    const app = islandApp({ screen: 'online', isHost: () => host, net: { seat: host ? 0 : 1 }, session: { isWatching: () => false } });
     app.online.lobby = lobby;
     createOnlinePanel(app).render();
     assert.equal(/data-act="net-start"/.test(el('online-panel').innerHTML), host);
     assert.match(el('online-panel').innerHTML, /接続済み/);
   }
+});
+
+test('オンライン: 観戦の待機画面では、設定も開始も押せない', () => {
+  const app = islandApp({
+    screen: 'online', isHost: () => false, net: { seat: -1 }, session: { isWatching: () => true },
+  });
+  app.online.lobby = {
+    code: 'ABCD', hostSeat: 0, watchers: ['W'],
+    settings: { mode: 'base', difficulty: 'normal', cpuFill: true, diceMode: 'random' },
+    seats: [{ seat: 0, name: 'A', occupied: true, online: true }],
+  };
+  createOnlinePanel(app).render();
+  const html = el('online-panel').innerHTML;
+  assert.match(html, /観戦の待機中/);
+  assert.match(html, /観戦 1人: W/);
+  assert.doesNotMatch(html, /net-start|あなた/);
+  for (const m of html.matchAll(/<button[^>]*data-act="net-(mode|fill|diff|dice)[^>]*>/g)) assert.match(m[0], /disabled/);
 });
 
 // ---- 島のパネル ----

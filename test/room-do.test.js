@@ -83,3 +83,51 @@ test('DO: 大富豪の配りは部屋の種から再現できない', async () =
   assert.equal(new Set(all).size, all.length);
   assert.equal(all.length, Object.values(guess.table.hands).flat().length);
 });
+
+test('DO: 観戦者にも手が進むたびに盤が届き、手札は伏せられている', async () => {
+  const d = await newDO('game');
+  const a = fakeSocket();
+  const w = fakeSocket();
+  await d.onMessage(a, { t: 'hello', clientId: 'A', name: 'A' });
+  await d.onMessage(w, { t: 'hello', clientId: 'W', name: 'W', watch: true });
+  assert.equal(w.last('joined').seat, -1);
+  assert.deepEqual(a.last('lobby').watchers, ['W'], '対戦者に観戦者が伝わっていない');
+  await d.onMessage(a, { t: 'start' });
+  try {
+    const s = w.last('state');
+    assert.equal(s.seat, -1);
+    assert.ok(s.state.players.every((p) => p.hidden), '伏せられていない手札がある');
+    assert.ok(!a.last('state').state.players[0].hidden, '自分の手札まで伏せられた');
+    // 途中から来た人にも、いまの盤が届く
+    const late = fakeSocket();
+    await d.onMessage(late, { t: 'hello', clientId: 'L', name: 'L', watch: true });
+    assert.ok(late.last('state'));
+    // 観戦者が手を出しても断られ、盤は動かない
+    const v = d.room.version;
+    await d.onMessage(w, { t: 'action', action: { type: 'ROLL_DICE', player: 0 } });
+    assert.match(w.last('error').msg, /観戦/);
+    assert.equal(d.room.version, v);
+    // 抜けたら名簿から消える。席の人には影響しない
+    d.onClose(w);
+    assert.deepEqual(a.last('lobby').watchers, ['L']);
+    assert.ok(d.room.seats[0].online);
+  } finally {
+    d.closeAll('テスト終わり');
+  }
+});
+
+test('DO: 対戦者が戻らず部屋を畳むとき、観戦者にも伝えて切る', async () => {
+  const d = await newDO('game');
+  d.ctx.storage.deleteAll = async () => {};
+  const a = fakeSocket();
+  const w = fakeSocket();
+  await d.onMessage(a, { t: 'hello', clientId: 'A', name: 'A' });
+  await d.onMessage(w, { t: 'hello', clientId: 'W', name: 'W', watch: true });
+  await d.onMessage(a, { t: 'start' });
+  d.onClose(a);
+  d.room.lastActivityAt = 0;
+  await d.alarm();
+  assert.equal(d.room, null);
+  assert.ok(w.last('error').fatal);
+  assert.equal(d.sockets.size, 0);
+});

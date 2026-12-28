@@ -2,7 +2,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RoomCore, makeRoomCode, normalizeRoomCode, MAX_SEATS } from '../server/room-core.js';
+import {
+  RoomCore, makeRoomCode, normalizeRoomCode, MAX_SEATS, MAX_WATCHERS, WATCH_SEAT,
+} from '../server/room-core.js';
 import { chooseAction } from '../src/ai/cpu-player.js';
 import { makeRng, rngNext } from '../src/rng.js';
 import { RESOURCES, createGame } from '../src/state.js';
@@ -469,4 +471,99 @@ test('room: 乱数の状態は1手ごとに入れ替わる', () => {
     assert.ok(room._apply(chooseAction(room.state, pid)).ok);
     assert.equal(room.state.rng, v);
   }
+});
+
+// ---- 観戦 ----
+
+test('観戦: 始まったあとでも満席でも入れて、席・ホスト・進行に影響しない', () => {
+  const room = newRoom();
+  for (let i = 0; i < MAX_SEATS; i++) room.join({ clientId: `c${i}`, name: `P${i}` });
+  assert.equal(room.watch({ clientId: 'w1', name: '見る人' }).seat, WATCH_SEAT);
+  room.start('c0');
+  const r = room.watch({ clientId: 'w2', name: 'あとから' });
+  assert.equal(r.seat, WATCH_SEAT);
+  assert.deepEqual(room.lobbyInfo().watchers, ['見る人', 'あとから']);
+  assert.equal(room.occupiedSeats(), MAX_SEATS);
+  assert.ok(!JSON.stringify(room.lobbyInfo()).includes('w1'), '合鍵が名簿に出ている');
+  // 対戦者が全員切れたら、観戦だけでは部屋を生かさない
+  for (let i = 0; i < MAX_SEATS; i++) room.disconnect(`c${i}`);
+  assert.ok(room.isDeserted());
+  assert.equal(room.hostId, null);
+  room.disconnect('w1');
+  assert.deepEqual(room.lobbyInfo().watchers, ['あとから']);
+});
+
+test('観戦: 全員の手札・山札・乱数が伏せられ、決着後だけ全部見える', () => {
+  for (const mode of ['base', 'cak']) {
+    const room = newRoom(7);
+    room.join({ clientId: 'a', name: 'A' });
+    room.setSettings('a', { mode });
+    room.start('a');
+    room.disconnect('a');   // 全席をサーバーが打つ
+    let hands = 0;
+    let secrets = 0;
+    for (let i = 0; i < 260 && room.state.phase !== 'ended'; i++) {
+      room.stepAuto();
+      if (room.state.phase === 'ended') break;
+      const v = room.viewFor(WATCH_SEAT);
+      assert.equal(v.rng, 0);
+      for (const p of v.players) {
+        const real = room.state.players[p.id];
+        assert.equal(totalCards(p), totalCards(real), '枚数は公開');
+        for (const r of RESOURCES) assert.equal(p.resources[r], 0, '内訳が見えている');
+        for (const n of Object.values(p.commodities ?? {})) assert.equal(n, 0, '商品が見えている');
+        assert.ok(p.devCards.every((c) => c.type === 'hidden'));
+        assert.ok(p.progressCards.every((c) => c.id === 'hidden'));
+        hands += totalCards(real);
+        secrets += real.devCards.length + real.progressCards.length;
+      }
+      assert.ok(v.bank.devDeck.every((c) => c === null));
+    }
+    assert.ok(hands > 0 && secrets > 0, `${mode}: 伏せる札が一度も無かった`);
+    room.state = { ...room.state, phase: 'ended', winner: 0 };
+    assert.equal(room.viewFor(WATCH_SEAT), room.state);
+  }
+});
+
+test('観戦: 手も設定も開始もできない', () => {
+  const room = newRoom();
+  room.join({ clientId: 'a', name: 'A' });
+  room.watch({ clientId: 'w', name: 'W' });
+  assert.ok(room.setSettings('w', { mode: 'cak' }).error);
+  assert.ok(room.start('w').error);
+  room.start('a');
+  const act = chooseAction(room.state, room.state.awaiting.players[0]);
+  assert.match(room.submitAction('w', act).error, /観戦/);
+  assert.match(room.submitAction('w', { ...act, player: WATCH_SEAT }).error, /観戦/);
+});
+
+test('観戦: 相手のいない部屋・散策の部屋・人数超えは断り、席のある人は席へ戻す', () => {
+  const empty = newRoom();
+  assert.match(empty.watch({ clientId: 'w' }).error, /見つかりません/);
+  const walk = new RoomCore({ code: 'WALK', kind: 'walk', seed: 1 });
+  walk.join({ clientId: 'a' });
+  assert.match(walk.watch({ clientId: 'w' }).error, /散策/);
+
+  const room = newRoom();
+  room.join({ clientId: 'a', name: 'A' });
+  room.join({ clientId: 'b', name: 'B' });
+  for (let i = 0; i < MAX_WATCHERS; i++) assert.equal(room.watch({ clientId: `w${i}` }).error, undefined);
+  assert.match(room.watch({ clientId: 'over' }).error, /人まで/);
+  assert.equal(room.watch({ clientId: 'w0' }).rejoined, true, '繋ぎ直しは数えない');
+  // 観戦から席へ移ると、観戦の名簿からは消える
+  assert.equal(room.join({ clientId: 'w0', name: 'W' }).seat, 2);
+  assert.equal(room.lobbyInfo().watchers.length, MAX_WATCHERS - 1);
+  // 手札を知っている人は観戦に回れない
+  room.start('a');
+  room.disconnect('b');
+  assert.equal(room.watch({ clientId: 'b' }).seat, 1);
+  assert.equal(room.seats[1].online, true);
+});
+
+test('room: 名前に HTML の記号を混ぜても落とされる', () => {
+  const room = newRoom();
+  room.join({ clientId: 'a', name: '<b>"A"&' });
+  room.watch({ clientId: 'w', name: '<i>W' });
+  assert.equal(room.lobbyInfo().seats[0].name, 'bA');
+  assert.deepEqual(room.lobbyInfo().watchers, ['iW']);
 });

@@ -70,6 +70,8 @@ export class NetClient {
     /** @type {RoomKind} */
     this.kind = 'game';
     this.name = '';
+    /** 観戦か。繋ぎ直しても観戦のまま戻る */
+    this.watch = false;
     /** @type {number | null} */
     this.seat = null;
     this.closedByUs = false;
@@ -99,8 +101,10 @@ export class NetClient {
    * @param {number | null} [look]
    * @param {string | null} [hat]
    * @param {Decor[] | null} [decor]
+   * @param {boolean} [watch]
    */
-  connect(code, name, kind = 'game', look = null, hat = null, decor = null) {
+  connect(code, name, kind = 'game', look = null, hat = null, decor = null, watch = false) {
+    this.watch = watch;
     this.code = code;
     this.name = name;
     this.look = look;
@@ -128,6 +132,7 @@ export class NetClient {
         t: 'hello', clientId: clientId(), name: this.name,
         look: this.look ?? undefined, hat: this.hat ?? null,
         decor: this.decor ?? undefined,
+        watch: this.watch || undefined,
       }));
       clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => this.send({ t: 'ping' }), PING_MS);

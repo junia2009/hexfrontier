@@ -18,12 +18,15 @@
 import { COM_JP, PROGRESS_CARDS } from '../rules/cak/progress-cards.js';
 import { RES_JP, isResource } from '../state.js';
 
-// 人間プレイヤーの席。オンラインでは自分の席が 0 とは限らない
+// 人間プレイヤーの席。オンラインでは自分の席が 0 とは限らない。
+// 観戦中は -1(どの席でもない)── players[HUMAN] は無いので、手札や手番のボタンを
+// 描く前に isSpectator() を見る
 export let HUMAN = 0;
 /** @param {Pid} seat */
 export function setHumanSeat(seat) {
   HUMAN = seat;
 }
+export const isSpectator = () => HUMAN < 0;
 
 // 自分が名乗っている称号。progress は render の管轄外なので main.js から渡す
 /** @type {string | null} */

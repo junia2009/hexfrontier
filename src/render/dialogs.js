@@ -34,7 +34,7 @@ import { PLAYER_COLORS } from './board-render.js';
 import { rulesHtml } from './rules-content.js';
 import {
   COM_ICON, DEV_DESC, DEV_ICON, DICE_TOTALS, HUMAN, RES_ICON, TRACK_ICON,
-  cardCount, cardIcon, cardJp, contextOf, devPlayableWhy, diceCountOf, playerTitle, progressPlayable, rollTotal,
+  cardCount, cardIcon, cardJp, contextOf, devPlayableWhy, diceCountOf, isSpectator, playerTitle, progressPlayable, rollTotal,
 } from './hud-common.js';
 
 // 出目の記録。2〜12 が何回出たかを棒グラフで出す。
@@ -755,7 +755,7 @@ function dlgWinner(state, ui, d, p) {
     <div class="row end">
       <button data-act="goto-records:${all.length ? 'ach' : 'stats'}">
         ${all.length ? '🎖 実績' : '📊 戦績'}</button>
-      <button data-act="new-game">もう一度</button>
+      ${isSpectator() ? '' : '<button data-act="new-game">もう一度</button>'}
       <button class="primary" data-act="goto-title">タイトルへ</button>
     </div>`;
 }

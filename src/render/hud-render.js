@@ -29,7 +29,7 @@ import { PLAYER_COLORS } from './board-render.js';
 import { avatarSvg } from './avatars.js';
 import {
   COM_ICON, DEV_DESC, DEV_ICON, DICE_TOTALS, HUMAN, RES_ICON, TRACK_ICON,
-  devPlayableWhy, diceCountOf, playerTitle, progressPlayable, rollTotal,
+  devPlayableWhy, diceCountOf, isSpectator, playerTitle, progressPlayable, rollTotal,
   setHumanSeat, setPlayerTitle,
 } from './hud-common.js';
 import { DIALOGS, dialogHtml } from './dialogs.js';
@@ -188,6 +188,10 @@ function renderDice(state) {
  * @param {UiState} ui
  */
 function renderHand(state, ui) {
+  if (isSpectator()) {
+    el('hand').innerHTML = '<div class="watch-note">👀 観戦中です。手札は全員ぶん伏せられています</div>';
+    return;
+  }
   const p = state.players[HUMAN];
   const cak = state.mode === 'cak';
   const res = RESOURCES.map(
@@ -250,6 +254,7 @@ function renderHand(state, ui) {
  * @param {boolean} mobile
  */
 export function controlsHtml(state, mobile) {
+  if (isSpectator()) return '<button class="watch-leave" data-act="net-leave">観戦をやめる</button>';
   const p = state.players[HUMAN];
   const myTurn = state.phase === 'main' && state.currentPlayer === HUMAN && !state.awaiting;
   const rolled = state.turnFlags.rolled;

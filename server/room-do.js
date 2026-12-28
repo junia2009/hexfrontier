@@ -9,7 +9,7 @@
  * } from '../src/types.d.ts'
  */
 
-import { RoomCore, IDLE_DISCONNECT_MS } from './room-core.js';
+import { RoomCore, IDLE_DISCONNECT_MS, WATCH_SEAT } from './room-core.js';
 import { WalkRelay, TICK_MS } from './walk-relay.js';
 import { secretShuffle } from './secret-rng.js';
 import { FishingContest } from '../src/minigame/meet/fishing-contest.js';
@@ -231,9 +231,10 @@ export class RoomDO {
     const clientId = this.sockets.get(ws);
 
     if (msg.t === 'hello') {
-      const res = room.join({
+      const who = {
         clientId: msg.clientId, name: msg.name, look: msg.look, hat: msg.hat, decor: msg.decor,
-      });
+      };
+      const res = msg.watch ? room.watch(who) : room.join(who);
       if (res.error != null) return this.send(ws, { t: 'error', msg: res.error, fatal: true });
       // 同じ人の古い接続は切る(タブの開き直しなど)
       for (const [sock, id] of this.sockets) {
@@ -462,6 +463,8 @@ export class RoomDO {
 
     if (this.room.isDeserted()) {
       if (this.room.idleMs() >= IDLE_SWEEP_MS) {
+        // 観戦だけが残っていることがある。黙って消さず、終わったと伝えて切る
+        this.closeAll('対戦していた人が戻らなかったため、部屋を閉じました');
         await this.ctx.storage.deleteAll();
         this.room = null;
         return;
@@ -562,8 +565,8 @@ export class RoomDO {
   broadcastState(action) {
     for (const [ws, clientId] of this.sockets) {
       const seat = this.room?.seatOf(clientId) ?? -1;
-      if (seat < 0) continue;
-      this.sendState(ws, seat, action);
+      if (seat < 0 && !this.room?.isWatcher(clientId)) continue;
+      this.sendState(ws, seat < 0 ? WATCH_SEAT : seat, action);
     }
   }
 

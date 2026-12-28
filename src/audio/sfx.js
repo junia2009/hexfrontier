@@ -538,6 +538,7 @@ export function sfxForAction(action, prev, next, me) {
 // 決着の音。勝者が自分かどうかで変える。
 export function sfxForEnd(state, me) {
   if (state.phase !== 'ended') return null;
+  if (me == null) return 'win'; // 観戦中は、負けた音で終わらせない
   return state.winner === me ? 'win' : 'lose';
 }
 
