@@ -166,10 +166,10 @@ export function createIslandPanels(app) {
     if (looksOpen) setLooks(false);
   }
 
-  // 島を出る。**walk を捨てる前に呼ぶ**
+  // 島を出る。**walk を捨てる前に呼ぶ**(捨てたあとの setPanel は何もしない)。
+  // 1つでも残すと、次に入った島でパネルが開いたまま裏で時間が進む
   function closeAll() {
-    setPanel('book', false);
-    setPanel('guide', false);
+    for (const name of Object.keys(PANELS)) setPanel(name, false);
     setEmotes(false);
     setLooks(false);
   }

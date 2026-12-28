@@ -382,6 +382,16 @@ test('島のパネル: 屋台を離れたら店が閉じる。掲示板は閉じ
   assert.deepEqual(shown(), []);
 });
 
+test('島のパネル: 島を出るときは、どれが開いていても全部閉じる', () => {
+  for (const name of ['shop', 'bag', 'quests', 'book', 'guide', 'emote', 'look']) {
+    const p = createIslandPanels(panelsApp());
+    p.onAct(`walk-${name}`);
+    assert.equal(shown().length, 1);
+    p.closeAll();
+    assert.deepEqual(shown(), [], `${name} が開いたまま残っている`);
+  }
+});
+
 test('島の店: 買うと銀貨が減って保存され、足りなければ何も変わらない', () => {
   let applied = 0;
   const app = panelsApp({ applyOwned: () => { applied += 1; } });
