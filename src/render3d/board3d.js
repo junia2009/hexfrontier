@@ -30,6 +30,7 @@ import { boardTopNum, tintColor } from '../gear.js';
 // 構図を取り直すかどうかの判断は、描画から切り離して試せるようにしてある
 import { isPortrait, needsRefit } from '../view-fit.js';
 // 描画ループで例外が出たときの共通の出口
+import { materialsOf } from '../minigame/dispose.js';
 import { reportCrash } from '../crash.js';
 // 影の箱の置き方(大きさと、升目への吸着)も同じく切り離してある
 import {
@@ -181,7 +182,23 @@ const GEO = {
   pickVertex: new THREE.SphereGeometry(0.24, 8, 6),
   hlVertex: new THREE.SphereGeometry(0.13, 12, 10),
   pole: new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6),
+  // 見張り塔・商人・炎・火の粒。盤は手のたびに組み直すので、形はここで1つだけ作る
+  towerBody: new THREE.CylinderGeometry(0.075, 0.095, 0.34, 8),
+  towerTop: new THREE.CylinderGeometry(0.1, 0.1, 0.06, 8),
+  towerPole: new THREE.CylinderGeometry(0.01, 0.01, 0.16, 5),
+  flag: new THREE.PlaneGeometry(0.12, 0.07),
+  tent: new THREE.ConeGeometry(0.2, 0.3, 6),
+  tentPole: new THREE.CylinderGeometry(0.012, 0.012, 0.2, 6),
+  flameCore: new THREE.ConeGeometry(0.11, 0.34, 6),
+  flameInner: new THREE.ConeGeometry(0.055, 0.2, 6),
+  spark: new THREE.SphereGeometry(0.07, 6, 5),
 };
+
+// 使い回しているもの。盤を作り直しても捨てない(_sweep)
+/** @type {Set<THREE.BufferGeometry>} */
+const SHARED_GEO = new Set(Object.values(GEO));
+/** @type {Set<THREE.Material>} */
+const SHARED_MATS = new Set();
 
 /** @type {Map<string, THREE.MeshStandardMaterial>} */
 const MAT_CACHE = new Map();
@@ -198,8 +215,50 @@ function mat(color, opts = {}) {
       color, roughness: 0.85, metalness: 0.05, flatShading: true, ...opts,
     });
     MAT_CACHE.set(key, m);
+    SHARED_MATS.add(m);
   }
   return m;
+}
+
+// mat() に乗らない材質(光を受けない旗や炎・半透明の仮置き)の使い回し
+/** @type {Map<string, THREE.Material>} */
+const SPECIAL_MATS = new Map();
+/**
+ * @template {THREE.Material} M
+ * @param {string} key
+ * @param {() => M} make
+ * @returns {M}
+ */
+function shared(key, make) {
+  let m = SPECIAL_MATS.get(key);
+  if (!m) {
+    m = make();
+    SPECIAL_MATS.set(key, m);
+  }
+  return /** @type {M} */ (m);
+}
+/** @param {number} color */
+const flagMat = (color) => shared(`flag:${color}`,
+  () => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+/**
+ * 置く前の道・船(半透明)
+ * @param {number} color
+ * @param {number} opacity
+ */
+const ghostMat = (color, opacity) => shared(`ghost:${color}:${opacity}`,
+  () => new THREE.MeshStandardMaterial({ color, transparent: true, opacity, flatShading: true }));
+
+// 台座は大きさが数種類だけ。半径ごとに1つ作って使い回す
+/** @type {Map<number, THREE.CylinderGeometry>} */
+const PLATE_GEO = new Map();
+/** @param {number} r */
+function plateGeo(r) {
+  let g = PLATE_GEO.get(r);
+  if (!g) {
+    g = new THREE.CylinderGeometry(r, r * 1.1, 0.035, 16);
+    PLATE_GEO.set(r, g);
+  }
+  return g;
 }
 
 // コマ用: 少し発色を強く(視認性優先)
@@ -720,7 +779,7 @@ function decorateHex(group, hid, terrain) {
  */
 function basePlate(pid, r = 0.2) {
   const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(r, r * 1.1, 0.035, 16),
+    plateGeo(r),
     pieceMat(PLAYER_COLORS_DARK_3D[pid]),
   );
   m.position.y = 0.018;
@@ -739,9 +798,7 @@ function makeRoad(eid, pid, opacity = 1) {
   const m = new THREE.Mesh(
     GEO.box,
     opacity < 1
-      ? new THREE.MeshStandardMaterial({
-          color: PLAYER_COLORS_3D[pid], transparent: true, opacity, flatShading: true,
-        })
+      ? ghostMat(PLAYER_COLORS_3D[pid], opacity)
       : pieceMat(PLAYER_COLORS_3D[pid]),
   );
   m.scale.set(len * 0.62, 0.11, 0.11);
@@ -761,7 +818,7 @@ function makeShip(pid, opacity = 1) {
   const g = new THREE.Group();
   /** @param {number} color */
   const matOf = (color) => (opacity < 1
-    ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, flatShading: true })
+    ? ghostMat(color, opacity)
     : pieceMat(color));
   const hull = new THREE.Mesh(GEO.box, matOf(PLAYER_COLORS_DARK_3D[pid]));
   hull.scale.set(0.34, 0.09, 0.16);
@@ -997,20 +1054,17 @@ function makeRobber() {
 function makeMerchant(colorHex) {
   const g = new THREE.Group();
   const tent = new THREE.Mesh(
-    new THREE.ConeGeometry(0.2, 0.3, 6),
+    GEO.tent,
     mat(colorHex, { roughness: 0.6 }),
   );
   tent.position.y = 0.15;
   tent.castShadow = true;
   const poleM = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.012, 0.012, 0.2, 6),
+    GEO.tentPole,
     mat(0x8a6f4d),
   );
   poleM.position.y = 0.38;
-  const flag = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.12, 0.07),
-    new THREE.MeshBasicMaterial({ color: 0xffd97d, side: THREE.DoubleSide }),
-  );
+  const flag = new THREE.Mesh(GEO.flag, flagMat(0xffd97d));
   flag.position.set(0.06, 0.44, 0);
   g.add(tent, poleM, flag);
   return g;
@@ -1480,17 +1534,14 @@ export function makeDragon() {
 export function makeTower(colorHex) {
   const g = new THREE.Group();
   const stone = mat(0xb8bec7, { roughness: 0.85 });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.34, 8), stone);
+  const body = new THREE.Mesh(GEO.towerBody, stone);
   body.position.y = 0.17;
   body.castShadow = true;
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.06, 8), stone);
+  const top = new THREE.Mesh(GEO.towerTop, stone);
   top.position.y = 0.37;
-  const flag = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.12, 0.07),
-    new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide }),
-  );
+  const flag = new THREE.Mesh(GEO.flag, flagMat(colorHex));
   flag.position.set(0.06, 0.5, 0);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.16, 5), mat(0x5a4632));
+  const pole = new THREE.Mesh(GEO.towerPole, mat(0x5a4632));
   pole.position.y = 0.46;
   g.add(body, top, pole, flag);
   return g;
@@ -1500,13 +1551,13 @@ export function makeTower(colorHex) {
 function makeFlame() {
   const g = new THREE.Group();
   const core = new THREE.Mesh(
-    new THREE.ConeGeometry(0.11, 0.34, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff8c28, transparent: true, opacity: 0.92 }),
+    GEO.flameCore,
+    shared('flame:core', () => new THREE.MeshBasicMaterial({ color: 0xff8c28, transparent: true, opacity: 0.92 })),
   );
   core.position.y = 0.17;
   const inner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.055, 0.2, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95 }),
+    GEO.flameInner,
+    shared('flame:inner', () => new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95 })),
   );
   inner.position.y = 0.12;
   g.add(core, inner);
@@ -1894,6 +1945,11 @@ export class Board3D {
     this.raycaster = new THREE.Raycaster();
     /** @type {THREE.MeshBasicMaterial[]} */
     this.pulseMats = [];
+    /** @type {Map<string, THREE.MeshBasicMaterial>} */
+    this._markMats = new Map();
+    // 外した静的レイヤー。次に1枚描き終えてから捨てる(_sweep)
+    /** @type {THREE.Object3D[]} */
+    this._stale = [];
     /** @type {string | null} */
     this.gameKey = null;
     this.disposed = false;
@@ -1955,6 +2011,7 @@ export class Board3D {
           this.onFrame = null;
         }
         this.renderer.render(this.scene, this.camera);
+        this._sweep();
       } catch (e) {
         reportCrash(e, '描画');
       } finally {
@@ -2086,6 +2143,24 @@ export class Board3D {
     }
   }
 
+  // 盤を作り直したときに外した、前の盤の地面・海・看板を手放す。
+  //
+  // **新しい盤を1枚描いてから捨てる。** three は、同じ種類の材質が1つも
+  // 残らないとシェーダーまで捨てるので、先に捨てると海などを組み立て直して
+  // 一瞬止まる。使い回しているもの(GEO・mat())は捨てない。
+  _sweep() {
+    if (!this._stale.length) return;
+    for (const root of this._stale) {
+      root.traverse((o) => {
+        const { geometry } = /** @type {Partial<THREE.Mesh>} */ (o);
+        // Sprite の geometry は three が全 Sprite で1つを共有している
+        if (geometry && !(o instanceof THREE.Sprite) && !SHARED_GEO.has(geometry)) geometry.dispose();
+        for (const m of materialsOf(o)) if (!SHARED_MATS.has(m)) m.dispose();
+      });
+    }
+    this._stale = [];
+  }
+
   // 炎を組み直す(ブレス待ちのヘックスはまだ燃やさない)
   /** @param {string[]} burning */
   _rebuildFlames(burning) {
@@ -2132,7 +2207,7 @@ export class Board3D {
       const colors = [0xffd24a, 0xff8c28, 0xff5a1e];
       for (let i = 0; i < 30; i++) {
         const m = new THREE.Mesh(
-          new THREE.SphereGeometry(0.07, 6, 5),
+          GEO.spark,
           new THREE.MeshBasicMaterial({
             color: colors[i % 3], transparent: true, opacity: 1, depthWrite: false,
           }),
@@ -2632,6 +2707,7 @@ export class Board3D {
     this.boardK = boardScale(state.board);
     // 盤の広さが変わったらカメラを取り直す(モードを切り替えたとき)
     if (prevK !== this.boardK && this._w && this._h) this._fitCamera(this._w, this._h);
+    this._stale.push(...this.staticGroup.children);
     this.staticGroup.clear();
     this.pickGroup.clear();
     this.diceGroup.clear();
@@ -2990,6 +3066,23 @@ export class Board3D {
   }
 
   /**
+   * 選べる場所・選んだ場所の印の材質。盤は手のたびに組み直すので使い回す
+   * @param {'pulse' | 'solid'} kind
+   * @param {number} color
+   * @param {number} opacity
+   */
+  _markMat(kind, color, opacity) {
+    const key = `${kind}:${color}:${opacity}`;
+    let m = this._markMats.get(key);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
+      this._markMats.set(key, m);
+    }
+    m.opacity = opacity;   // 点滅で変わっているので、組み直すたびに戻す
+    return m;
+  }
+
+  /**
    * @param {GameState} state
    * @param {UiState} ui
    */
@@ -3000,15 +3093,16 @@ export class Board3D {
 
     /** @param {number} color */
     const pulseMat = (color) => {
-      const m = new THREE.MeshBasicMaterial({
-        color, transparent: true, opacity: 0.5, depthWrite: false,
-      });
-      this.pulseMats.push(m);
+      // 点滅は全部そろって明滅するので、色ごとに1つで足りる
+      const m = this._markMat('pulse', color, 0.5);
+      if (!this.pulseMats.includes(m)) this.pulseMats.push(m);
       return m;
     };
-    /** @param {number} color */
-    const solidMat = (color) =>
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
+    /**
+     * @param {number} color
+     * @param {number} [opacity]
+     */
+    const solidMat = (color, opacity = 0.75) => this._markMat('solid', color, opacity);
 
     for (const vid of h.vertices ?? []) {
       const s = new THREE.Mesh(GEO.hlVertex, pulseMat(0xffe166));
@@ -3038,7 +3132,7 @@ export class Board3D {
     };
     // 縁取りは点滅させない ── 一緒に薄くなると枠として働かず、色が濁るだけになる
     const edgeCasing = () =>
-      new THREE.MeshBasicMaterial({ color: 0x14100a, transparent: true, opacity: 0.8, depthWrite: false });
+      this._markMat('solid', 0x14100a, 0.8);
     for (const eid of h.edges ?? []) {
       edgeBar(eid, edgeCasing(), 0.72, 0.06, 0.22, TILE_TOP + 0.045);
       edgeBar(eid, pulseMat(0xffd23f), 0.62, 0.12, 0.14, TILE_TOP + 0.07);
@@ -3065,8 +3159,7 @@ export class Board3D {
       }
       if (sel.hexId) {
         const c = hexCenterOf(sel.hexId);
-        const s = new THREE.Mesh(GEO.hexFlat, solidMat(0x53e08a));
-        s.material.opacity = 0.3;
+        const s = new THREE.Mesh(GEO.hexFlat, solidMat(0x53e08a, 0.3));
         s.position.set(c.x, TILE_TOP + 0.045, c.y);
         this.highlightGroup.add(s);
       }
