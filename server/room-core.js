@@ -13,6 +13,7 @@ import { WALK_SEATS } from '../src/minigame/remote-st.js';
 import { cleanSpecies, DEFAULT_SPECIES } from '../src/minigame/species.js';
 import { cleanHat } from '../src/minigame/hats.js';
 import { DECOR_MAX, cleanDecorId, cleanLook } from '../src/minigame/decor.js';
+import { secretU32, secretShuffle } from './secret-rng.js';
 
 export const MAX_SEATS = 4;
 // 散策部屋(同じ島をみんなで歩く)は対戦の席数に縛られないので多めに取る。
@@ -102,10 +103,14 @@ export class RoomCore {
   // 散策部屋は対戦を始めないので phase はずっと 'lobby' のまま。島は
   // 「種(seed)+ 島の種類(settings.mode)」から各自が同じものを生成するので、
   // サーバーは盤面も状態も一切持たない(配るのは名簿と位置だけ)。
-  constructor({ code = 'ROOM', kind = 'game', seed = null, rand = Math.random } = {}) {
+  // secret: 出目と山札に使う乱数(secret-rng.js)。テストだけが差し替える。
+  constructor({
+    code = 'ROOM', kind = 'game', seed = null, rand = Math.random, secret = secretU32,
+  } = {}) {
     this.code = code;
     this.kind = KINDS.includes(kind) ? kind : 'game';
     this.rand = rand;
+    this.secret = secret;
     this.seed = seed ?? Math.floor(rand() * 1e9);
     this.maxSeats = this.kind === 'walk' ? WALK_MAX_SEATS : MAX_SEATS;
     this.phase = 'lobby'; // 'lobby' | 'playing'
@@ -278,6 +283,7 @@ export class RoomCore {
       difficulty: this.settings.difficulty,
       diceMode: this.settings.diceMode,
     });
+    this._reshuffleSecrets();
     for (let i = 0; i < playerCount; i++) {
       this.state.players[i].isCPU = !this.seats[i];
     }
@@ -287,6 +293,17 @@ export class RoomCore {
     this.version++;
     this.lastAction = null;
     return { ok: true };
+  }
+
+  // 山札を部屋の種と無関係に切り直す。createGame は盤面も山札も同じ種から
+  // 作るので、そのままだと盤面(公開)から山札の並びまで分かってしまう。
+  _reshuffleSecrets() {
+    const { bank } = this.state;
+    bank.devDeck = secretShuffle(bank.devDeck, this.secret);
+    if (bank.fishPool) bank.fishPool = secretShuffle(bank.fishPool, this.secret);
+    for (const k of Object.keys(bank.progressDecks ?? {})) {
+      bank.progressDecks[k] = secretShuffle(bank.progressDecks[k], this.secret);
+    }
   }
 
   _compactSeats() {
@@ -312,7 +329,9 @@ export class RoomCore {
     const err = validateAction(this.state, action);
     if (err) return { error: err };
     try {
-      this.state = dispatch(this.state, action);
+      // 乱数の状態は1手ごとに入れ替える。使い回すと、公開された出目の並びから
+      // 状態を割り出して先の出目を読める
+      this.state = dispatch({ ...this.state, rng: this.secret() }, action);
     } catch (e) {
       return { error: e.message };
     }
@@ -351,6 +370,8 @@ export class RoomCore {
 
   // ---- 配信用の見え方 ----
 
+  // **clientId はここに載せない。** 再接続で席に戻るための合鍵なので、
+  // 配ると誰でもその人になりすませる。誰がホストかは席番号で伝える。
   lobbyInfo() {
     return {
       code: this.code,
@@ -359,7 +380,6 @@ export class RoomCore {
       // 盤面そのものを配るより、はるかに軽い。
       seed: this.kind === 'walk' ? this.seed : undefined,
       phase: this.phase,
-      host: this.hostId,
       hostSeat: this.seats.findIndex((s) => s && s.clientId === this.hostId),
       settings: { ...this.settings },
       seats: this.seats.map((s, i) => ({

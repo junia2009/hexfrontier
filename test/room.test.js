@@ -4,11 +4,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RoomCore, makeRoomCode, normalizeRoomCode, MAX_SEATS } from '../server/room-core.js';
 import { chooseAction } from '../src/ai/cpu-player.js';
-import { RESOURCES } from '../src/state.js';
+import { makeRng, rngNext } from '../src/rng.js';
+import { RESOURCES, createGame } from '../src/state.js';
 import { totalCards } from '../src/rules/build.js';
 
+// 出目と山札は本番では毎回ちがう。テストは同じ結果になるように固定する
 function newRoom(seed = 42) {
-  return new RoomCore({ code: 'TEST', seed });
+  let s = makeRng(seed);
+  const secret = () => {
+    let v;
+    [s, v] = rngNext(s);
+    return Math.floor(v * 4294967296);
+  };
+  return new RoomCore({ code: 'TEST', seed, secret });
 }
 
 test('room: 合言葉は紛らわしい文字を含まない4文字', () => {
@@ -422,4 +430,43 @@ test('room: 出目の設定はホストが選べ、バランスダイスの山�
   assert.equal(view.diceDeck.length, 3, '残り枚数が伝わっていない');
   assert.deepEqual(view.diceDeck, [null, null, null], '未来の出目が漏れている');
   assert.equal(view.rng, 0);
+});
+
+// --- 種から隠し情報が読めないこと ---
+// 種と盤面はクライアントへ渡るので、そこから山札や出目を再現できてはいけない。
+
+test('room: 山札は部屋の種から再現できない(中身の枚数は変わらない)', () => {
+  for (const mode of ['base', 'cak', 'fish']) {
+    const room = new RoomCore({ code: 'TEST', seed: 42 });
+    room.join({ clientId: 'a', name: 'A' });
+    room.setSettings('a', { mode });
+    room.start('a');
+    const guess = createGame({ seed: 42, playerCount: 4, humanIndex: -1, mode });
+    // 盤面は種どおり(公開情報)
+    assert.deepEqual(room.state.board, guess.board);
+
+    const decks = (s) => [
+      s.bank.devDeck, s.bank.fishPool, ...Object.values(s.bank.progressDecks ?? {}),
+    ].filter(Boolean);
+    const real = decks(room.state);
+    decks(guess).forEach((d, i) => {
+      assert.notDeepEqual(real[i], d, `${mode}: 山札${i}が種どおりの並び`);
+      const key = (c) => JSON.stringify(c);
+      assert.deepEqual(real[i].map(key).sort(), d.map(key).sort(), `${mode}: 山札${i}の中身が変わった`);
+    });
+  }
+});
+
+test('room: 乱数の状態は1手ごとに入れ替わる', () => {
+  const queue = [];
+  const room = new RoomCore({ code: 'TEST', seed: 42, secret: () => queue.shift() ?? 7 });
+  room.join({ clientId: 'a', name: 'A' });
+  room.start('a');
+  // 初期配置は乱数を使わないので、入れた値がそのまま残る
+  for (const v of [111, 222]) {
+    queue.push(v);
+    const pid = room.state.awaiting.players[0];
+    assert.ok(room._apply(chooseAction(room.state, pid)).ok);
+    assert.equal(room.state.rng, v);
+  }
 });

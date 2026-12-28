@@ -42,6 +42,7 @@ export class DaifugoTable extends MeetCore {
     super({ ms: TABLE_MS, ...opts });
     this.kind = 'daifugo';
     this.base = 1;          // 部屋の種
+    this.shuffle = null;    // 札の切りかた(サーバーが渡す。無ければ種から切る)
     this.rules = defaultRules();
     this.table = null;      // 進行中の卓(daifugo.js の状態)
     this.titles = null;     // 前の回の称号(カード交換と都落ちに使う)
@@ -56,6 +57,12 @@ export class DaifugoTable extends MeetCore {
 
   setSeed(seed) {
     this.base = makeRng(Number(seed) || 1);
+  }
+
+  // 札の切りかたを差し替える。部屋の種は全員に配られているので、
+  // オンラインで種から配ると相手の手札を計算できてしまう。
+  setShuffle(fn) {
+    this.shuffle = fn;
   }
 
   // ---- 回のはじめと終わり ----
@@ -74,6 +81,7 @@ export class DaifugoTable extends MeetCore {
       rules: this.rules,
       titles: same ? this.titles : null,
       game: this.game,
+      shuffle: this.shuffle,
     });
     this.actedAt = now;
   }

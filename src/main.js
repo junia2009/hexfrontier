@@ -83,7 +83,7 @@ import { WALK_SEATS } from './minigame/remote-st.js';
 import { SPECIES, speciesById, cleanSpecies, DEFAULT_SPECIES } from './minigame/species.js';
 import { pickEdge, pickHex, pickVertex } from './input.js';
 import {
-  NetClient, createRoom, clientId, savedName, saveName, serverBase,
+  NetClient, createRoom, savedName, saveName, serverBase,
 } from './net/client.js';
 import { installCrashHandler } from './crash.js';
 import { initAnalytics, track } from './analytics.js';
@@ -198,7 +198,8 @@ function isOnline() {
 
 // 自分がこの部屋のホストか
 function isHost() {
-  return online.lobby?.host === clientId();
+  const seat = online.lobby?.hostSeat ?? -1;
+  return seat >= 0 && seat === net?.seat;
 }
 
 function setScreen(s) {

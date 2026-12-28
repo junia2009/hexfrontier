@@ -4,6 +4,7 @@
 
 import { RoomCore, IDLE_DISCONNECT_MS } from './room-core.js';
 import { WalkRelay, TICK_MS } from './walk-relay.js';
+import { secretShuffle } from './secret-rng.js';
 import { FishingContest } from '../src/minigame/meet/fishing-contest.js';
 import { DragonHunt } from '../src/minigame/meet/dragon-hunt.js';
 import { RaidContest } from '../src/minigame/meet/raid-contest.js';
@@ -87,6 +88,8 @@ export class RoomDO {
     // 波の抽選に使う種。全員が同じ波を迎え撃つように、サーバーが配る
     // (raid-contest.js)。部屋の種そのものは既に全員が持っている。
     this.contest.setSeed?.(r.seed);
+    // 手札のある遊び(大富豪)は、全員が知っている部屋の種では配らない
+    this.contest.setShuffle?.(secretShuffle);
     this.syncHost();
     this.syncTaken();
     // 島はクライアントと同じ「種 + 島の種類」から作る(main.js の
@@ -192,7 +195,9 @@ export class RoomDO {
     const clientId = this.sockets.get(ws);
 
     if (msg.t === 'hello') {
-      const res = room.join({ clientId: msg.clientId, name: msg.name, look: msg.look });
+      const res = room.join({
+        clientId: msg.clientId, name: msg.name, look: msg.look, hat: msg.hat, decor: msg.decor,
+      });
       if (res.error) return this.send(ws, { t: 'error', msg: res.error, fatal: true });
       // 同じ人の古い接続は切る(タブの開き直しなど)
       for (const [sock, id] of this.sockets) {

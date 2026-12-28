@@ -207,7 +207,11 @@ export function forbiddenFinish(st, play, cards, field = st.field) {
 // ---- 卓を作る ----
 
 // players: 席の並び(円卓の順)。titles: 前回の称号(2回戦以降)
-export function createTable({ seed = 1, players, rules = {}, titles = null, game = 1 }) {
+// shuffle: 札の切りかた。渡さなければ seed から切る(ひとり用・テスト)。
+//   オンラインではサーバーが、種から読めない切りかたを渡す。
+export function createTable({
+  seed = 1, players, rules = {}, titles = null, game = 1, shuffle = null,
+}) {
   const st = {
     seed: seed >>> 0 || 1,
     rng: seed >>> 0 || 1,
@@ -235,7 +239,7 @@ export function createTable({ seed = 1, players, rules = {}, titles = null, game
     phase: 'playing',
     log: [],
   };
-  deal(st);
+  deal(st, shuffle);
   // 交換のある回は、まず交換から
   if (st.rules.koukan && st.titles && players.length >= 2) {
     st.phase = 'exchange';
@@ -254,12 +258,16 @@ function draw(st) {
   return v;
 }
 
-function deal(st) {
-  const deck = [];
+function deal(st, shuffle) {
+  let deck = [];
   for (let i = 0; i < DECK; i++) deck.push(i);
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(draw(st) * (i + 1));
-    [deck[i], deck[j]] = [deck[j], deck[i]];
+  if (shuffle) {
+    deck = shuffle(deck);
+  } else {
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(draw(st) * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
   }
   for (const p of st.players) st.hands[p] = [];
   deck.forEach((c, i) => st.hands[st.players[i % st.players.length]].push(c));
