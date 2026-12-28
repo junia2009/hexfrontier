@@ -4,38 +4,22 @@
 import { createGame, modeOptions } from './state.js';
 import { dispatch, validateAction } from './actions.js';
 import { chooseAction } from './ai/cpu-player.js';
-import { stealableTargets } from './rules/robber.js';
-import { totalCards } from './rules/build.js';
 import {
   pieceForEdge, roadBuildingCount, roadBuildingSpots,
 } from './rules/road-building.js';
 import {
-  addCatch, addContestResult, addRaidRun, addResult, clearProgress, currentTitle, loadProgress,
-  noteSeen, placeDecor, placedDecor, questBoard, resultOf, saveProgress, setTitle,
-  takeDecor, useGear, wearHat, wornHat,
+  addContestResult, addResult, clearProgress, currentTitle, loadProgress, noteSeen, placedDecor,
+  questBoard, resultOf, saveProgress, setTitle, useGear, wearHat, wornHat,
 } from './progress.js';
 import { SLOT_IDS, gearOf, slotOf } from './gear.js';
-import {
-  GRANT, addCoins as adminCoins, dropAll as adminDropAll, emptyGate,
-  grantAll as adminGrantAll, tapGate, tapsLeft,
-} from './admin.js';
 import { achievementById } from './achievements.js';
 import { COIN_ICON } from './rewards.js';
-import { bandOf, marketBoard } from './market.js';
-import {
-  buyItem, cleanBagShelf, cleanShelf, ITEMS, ITEM_BY_ID, owns, stockOf,
-} from './shop.js';
-import {
-  DECOR_BY_ID, lampGlow, lookCount, lookName, placeSpot, whyCannotPlace,
-} from './minigame/decor.js';
-import {
-  aimLook, aimNudge, aimSide, aimSpot, aimTurn, canLook, canNudge, canSide, newAim,
-} from './minigame/place.js';
+import { marketBoard } from './market.js';
+import { buyItem, cleanBagShelf, cleanShelf, ITEMS, ITEM_BY_ID, owns } from './shop.js';
+import { lampGlow } from './minigame/decor.js';
 import {
   bagHtml, fishbookHtml, gearPanelHtml, questsHtml, storeHtml, recordsHtml,
 } from './render/records.js';
-import { drawMinimap } from './render/minimap.js';
-import { contestCm } from './minigame/fish.js';
 import { skyTimeOf } from './minigame/daynight.js';
 import {
   legalCityVertices,
@@ -47,14 +31,16 @@ import {
   legalShipEdges,
 } from './ai/legal-moves.js';
 import { LAYOUT, boardVertexIds } from './rules/board.js';
-import { isSeaHex, movableShips, pirateTargets } from './rules/sea.js';
+import { movableShips } from './rules/sea.js';
 import { lsGet, lsSet, lsRemove } from './storage.js';
 import { razableCities } from './rules/cak/barbarians.js';
 import {
   PROGRESS_CARDS, diplomatMovable, diplomatDestinations,
   deserterKnights, deserterSpots,
 } from './rules/cak/progress-cards.js';
-import { drawBoard, hexCenterOf, setBoardSkin, setPieceRoof, toPixel, PLAYER_COLORS } from './render/board-render.js';
+import {
+  drawBoard, hexCenterOf, setBoardSkin, setPieceRoof, toPixel,
+} from './render/board-render.js';
 import { renderHUD, setHumanSeat, setPlayerTitle } from './render/hud-render.js';
 import { rulesHtml } from './render/rules-content.js';
 import { islandNoteHtml, meetGuideHtml } from './render/meet-guide.js';
@@ -67,9 +53,7 @@ import { Sfx, sfxForAction, sfxForEnd, suspendAudio } from './audio/sfx.js';
 import { stepSound } from './audio/footsteps.js';
 import { contestOutcome } from './minigame/contest.js';
 import { DESK_REACH, POST_RADIUS, TABLE_REACH } from './minigame/ground.js';
-import { meetFor } from './minigame/meets.js';
 import { EMOTES } from './minigame/emote.js';
-import { WALK_SEATS } from './minigame/remote-st.js';
 import { SPECIES, speciesById, cleanSpecies, DEFAULT_SPECIES } from './minigame/species.js';
 import { pickEdge, pickHex, pickVertex } from './input.js';
 import {
@@ -80,9 +64,15 @@ import { initAnalytics, track } from './analytics.js';
 import { syncUi as syncUiCore } from './ui-sync.js';
 import { actionForPending, cancelPending } from './ui-confirm.js';
 import { applyBoardClick } from './board-click.js';
+import { createAdminPanel } from './ui/admin-panel.js';
+import { createArcheryPanel } from './ui/archery-panel.js';
 import { createBoardFx } from './ui/board-fx.js';
 import { createDaifugoPanel } from './ui/daifugo-panel.js';
+import { createDecorPanel } from './ui/decor-panel.js';
+import { createFishingPanel } from './ui/fishing-panel.js';
 import { createMeetPanel } from './ui/meet-panel.js';
+import { createOnlinePanel } from './ui/online-panel.js';
+import { createWalkMap } from './ui/walk-map.js';
 import { createIslandAuto } from './demo/island-auto.js';
 
 // 自分の席番号。ローカル戦は常に 0、オンライン対戦ではサーバーが割り当てた席になる。
@@ -101,10 +91,11 @@ let viewMode = '3d'; // '2d' | '3d'
 let renderer3d = null;
 let renderer3dFailed = false;
 
-// 切り出した画面(src/ui/ など)に見せる窓口。**読むだけ。**
+// 切り出した画面(src/ui/ など)に見せる窓口。
 //
-// 状態の持ち主は main.js のままで、書き換えるのもここだけ。切り出した側が
-// main.js を import すると輪になるので、作るときにこれを渡す。
+// 状態の持ち主は main.js のまま。切り出した側は**読むだけ**で、書き換えたい
+// ときはここに置いた関数を通す(戦績と銀貨は setProgress)。
+// 切り出した側が main.js を import すると輪になるので、作るときにこれを渡す。
 // 値ではなく getter なのは、使う時点の state や walk を読ませるため。
 const app = {
   get state() { return state; },
@@ -123,14 +114,35 @@ const app = {
   get atDesk() { return atDesk; },
   get meetUnlocked() { return meetUnlocked; },
   get meetCoins() { return meetCoins; },
+  get walkBookOpen() { return walkBookOpen; },
   get dfg() { return dfg; },
+  get jumpEl() { return jumpEl; },
   isMobile, mySeat, seatName, seatIcon, seatTag, meetSend,
-  setWalkExitLabel, setTableExitLabel, bowPress, bowRelease,
+  setWalkExitLabel, setTableExitLabel, setWalkEmotes, setWalkLooks, setWalkBag,
+  walkNote, noteQuestsDone, updateStoreButton, renderBag, applyNightGlow,
+  // 別の切り出し先を呼ぶ口(互いに import させない)
+  bowPress: () => archery.press(),
+  bowRelease: () => archery.release(),
+  endAim: () => decor.endAim(),
+  syncDecor: () => decor.sync(),
+  // 画面ぜんたい
+  get ui() { return ui; },
+  get net() { return net; },
+  get myLook() { return myLook; },
+  isOnline, isHost, refresh, applyGear, applyOwned,
+  // 戦績・銀貨・持ち物を差し替えて保存する
+  setProgress: (p) => { progress = p; saveProgress(progress); },
 };
 const boardFx = createBoardFx(app);
 const meetPanel = createMeetPanel(app);
 const dfg = createDaifugoPanel(app);
 const islandAuto = createIslandAuto(app);
+const onlinePanel = createOnlinePanel(app);
+const fishing = createFishingPanel(app);
+const archery = createArcheryPanel(app);
+const walkMap = createWalkMap(app);
+const decor = createDecorPanel(app);
+const admin = createAdminPanel(app);
 
 // 大域のエラー捕捉。**このファイルの起動処理(末尾)より前**に差す ──
 // 初期化のどこかで落ちると以降が一切動かないので、末尾で差しても何も出せない。
@@ -369,151 +381,6 @@ function renderWalkSetupPanel() {
 
 // ---- オンライン対戦の画面 ----
 
-const STATUS_JP = {
-  idle: '未接続',
-  connecting: '接続中…',
-  online: '接続済み',
-  reconnecting: '再接続中…',
-  closed: '切断されました',
-};
-
-function renderOnlinePanel() {
-  const panel = document.getElementById('online-panel');
-  if (!panel || screen !== 'online') return;
-  const err = online.error ? `<div class="net-err">⚠️ ${online.error}</div>` : '';
-  // 再描画で入力中の文字が消えないように退避する
-  const typed = {
-    name: document.getElementById('net-name')?.value,
-    code: document.getElementById('net-code')?.value,
-    focus: document.activeElement?.id,
-  };
-  const restore = () => {
-    const n = document.getElementById('net-name');
-    const c = document.getElementById('net-code');
-    if (n && typed.name != null) n.value = typed.name;
-    if (c && typed.code != null) c.value = typed.code;
-    if (typed.focus) document.getElementById(typed.focus)?.focus();
-  };
-
-  // まだ部屋に入っていない: 作る/合言葉で入る
-  if (!online.lobby) {
-    panel.innerHTML = `
-      <h3>🌐 オンライン</h3>
-      <div class="net-note">部屋を作ると合言葉が出ます。それを友達に伝えて集まります。</div>
-      <div class="srow"><span>名前</span>
-        <input id="net-name" maxlength="12" placeholder="あなたの名前" value="${savedName()}"></div>
-      <div class="net-note">🎲 <b>対戦</b> ── 最大4人。空いた席はCPUが埋めます。</div>
-      <div class="row end">
-        <button class="primary" data-act="net-create" ${online.busy ? 'disabled' : ''}>対戦の部屋を作る</button>
-      </div>
-      <div class="net-note">🚶 <b>散策</b> ── 最大${WALK_SEATS}人で同じ島を歩きます(対戦なし)。</div>
-      <div class="row end">
-        <button class="primary" data-act="net-create-walk" ${online.busy ? 'disabled' : ''}>散策の部屋を作る</button>
-      </div>
-      <div class="net-note">友達が作った部屋には、教わった合言葉で入れます。</div>
-      <div class="srow"><span>合言葉</span>
-        <input id="net-code" maxlength="4" placeholder="ABCD" style="text-transform:uppercase"></div>
-      <div class="row end">
-        <button data-act="net-join" ${online.busy ? 'disabled' : ''}>この部屋に入る</button>
-      </div>
-      ${err}
-      ${online.error ? `
-        <div class="net-note">サーバーの場所が違う場合はここで変更できます</div>
-        <div class="srow"><span>サーバー</span>
-          <input id="net-server" placeholder="https://....workers.dev" value="${serverBase()}"></div>
-        <div class="row end"><button data-act="net-server-save">接続先を保存</button></div>` : ''}
-      <div class="row end"><button data-act="goto-title">← タイトル</button></div>`;
-    restore();
-    return;
-  }
-
-  const lb = online.lobby;
-  if (online.kind === 'walk') { renderWalkLobby(panel, lb, err); return; }
-
-  // ロビー: 参加者を待ってホストが開始する
-  const seg = (act, options, current, disabled) =>
-    `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
-      .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}" ${disabled ? 'disabled' : ''}>${label}</button>`)
-      .join('')}</div>`;
-  const seats = lb.seats.map((s) => {
-    if (!s.occupied) {
-      return `<div class="seat-row empty"><span>席${s.seat + 1}</span>
-        <span class="tag">${lb.settings.cpuFill ? 'CPUが入ります' : '空席'}</span></div>`;
-    }
-    const isMe = s.seat === net?.seat;
-    return `<div class="seat-row" style="--pc:${PLAYER_COLORS[s.seat]}">
-      <span>${s.name}${isMe ? '(あなた)' : ''}</span>
-      ${lb.hostSeat === s.seat ? '<span class="tag host">ホスト</span>' : ''}
-      ${s.online ? '' : '<span class="tag off">切断中</span>'}
-    </div>`;
-  }).join('');
-
-  const host = isHost();
-  panel.innerHTML = `
-    <h3>🌐 待機中</h3>
-    <div class="code-box">
-      <div class="code">${lb.code}</div>
-      <small>この合言葉を友達に伝えてください</small>
-    </div>
-    <div class="seat-list">${seats}</div>
-    <div class="srow"><span>ルール</span>${seg('net-mode', modeOptions(), lb.settings.mode, !host)}</div>
-    <div class="srow"><span>空席</span>${seg('net-fill', [['on', 'CPUで埋める'], ['off', '人だけ']], lb.settings.cpuFill ? 'on' : 'off', !host)}</div>
-    ${lb.settings.cpuFill ? `<div class="srow"><span>強さ</span>${seg('net-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], lb.settings.difficulty, !host)}</div>` : ''}
-    <div class="srow"><span>出目</span>${seg('net-dice', [['random', '純ランダム'], ['balanced', 'バランス']], lb.settings.diceMode ?? 'random', !host)}</div>
-    <div class="net-status ${online.status}"><span class="dot"></span>${STATUS_JP[online.status] ?? ''}</div>
-    ${err}
-    <div class="net-note">${host ? '全員そろったら開始してください' : 'ホストが開始するのを待っています…'}</div>
-    <div class="row end">
-      <button data-act="goto-rules:setup">❔ 選択肢の説明</button>
-      <button data-act="net-leave">← 退出</button>
-      ${host ? '<button class="primary" data-act="net-start">対戦開始</button>' : ''}
-    </div>`;
-}
-
-// 散策部屋のロビー。対戦と違って「開始」は無く、各自が好きなときに島へ入る。
-// 島は「種 + 島の種類」だけ配られていて、盤面はそれぞれの端末で作る。
-function renderWalkLobby(panel, lb, err) {
-  const host = isHost();
-  const here = lb.seats.filter((s) => s.occupied);
-  const seats = here.map((s) => {
-    const isMe = s.seat === net?.seat;
-    return `<div class="seat-row" style="--pc:${walkColor(s.seat)}">
-      <span>${speciesById(s.look).icon} ${s.name}${isMe ? '(あなた)' : ''}</span>
-      ${lb.hostSeat === s.seat ? '<span class="tag host">ホスト</span>' : ''}
-      ${s.online ? '' : '<span class="tag off">切断中</span>'}
-    </div>`;
-  }).join('');
-  const seg = (act, options, current, disabled) =>
-    `<div class="seg seg-grid">${options
-      .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}" ${disabled ? 'disabled' : ''}>${label}</button>`)
-      .join('')}</div>`;
-
-  panel.innerHTML = `
-    <h3>🚶 みんなで島を歩く</h3>
-    <div class="code-box">
-      <div class="code">${lb.code}</div>
-      <small>この合言葉を友達に伝えてください</small>
-    </div>
-    <div class="seat-list">${seats}</div>
-    <div class="srow"><span>すがた</span>${seg('net-look',
-      SPECIES.map((sp) => [String(sp.id), `${sp.icon} ${sp.label}`]), String(myLook), false)}</div>
-    <div class="srow"><span>島</span>${seg('net-mode', modeOptions(), lb.settings.mode, !host)}</div>
-    <div class="net-note meet-note">${meetFor(lb.settings.mode)
-      ? `🎪 この島では <b>${meetFor(lb.settings.mode).name}</b> が開けます(中心の受付から)`
-      : 'この島に受付はありません。ただ歩いて、港で釣りができます。'}</div>
-    <div class="row center"><button data-act="goto-rules:meets">❓ 集まりのあそびかた</button></div>
-    <div class="net-status ${online.status}"><span class="dot"></span>${STATUS_JP[online.status] ?? ''}</div>
-    ${err}
-    <div class="net-note">${host
-      ? '島を選んだら入ってください。あとから来た人も同じ島に出ます。'
-      : 'いつでも島に入れます。島の種類はホストが決めます。'}
-      ${here.length < 2 ? '<br>まだあなただけです。合言葉を伝えて待ちましょう。' : ''}</div>
-    <div class="row end">
-      <button data-act="net-leave">← 退出</button>
-      <button class="primary" data-act="walk-enter">🏝 島に入る</button>
-    </div>`;
-}
-
 // 自分のすがた(species.js の番号)。選んだら次からも同じ姿で入る
 let myLook = cleanSpecies(lsGet('look') ?? DEFAULT_SPECIES);
 function setMyLook(id) {
@@ -527,26 +394,6 @@ function setMyLook(id) {
 function syncLookButton() {
   const b = document.querySelector('[data-act="walk-look"]');
   if (b) b.textContent = speciesById(myLook).icon;
-}
-
-// 散策部屋の席の色。3D 側(remote-view.js)と揃える
-const WALK_SEAT_COLORS = [
-  '#f04343', '#3f8ef7', '#ffa02e', '#b06ef0',
-  '#36c98d', '#f25fa8', '#7ad0e8', '#d9c34a',
-];
-function walkColor(seat) {
-  return WALK_SEAT_COLORS[seat % WALK_SEAT_COLORS.length];
-}
-
-function updateNetBadge() {
-  const el = document.getElementById('netbadge');
-  if (!el) return;
-  el.className = isOnline() ? `show ${online.status}` : '';
-  if (isOnline()) {
-    const who = state?.players?.[HUMAN]?.name ?? '';
-    el.querySelector('.txt').textContent =
-      `${online.code} · ${who} · ${STATUS_JP[online.status] ?? ''}`;
-  }
 }
 
 // サーバーからの状態を反映する。ローカル戦と違い dispatch は一切しない。
@@ -573,7 +420,7 @@ function onNetState(msg) {
   if (msg.action && prev) playFx(msg.action, prev, state);
   syncUi();
   refresh();
-  updateNetBadge();
+  onlinePanel.updateBadge();
 }
 
 function onNetLobby(msg) {
@@ -582,13 +429,13 @@ function onNetLobby(msg) {
   online.kind = msg.kind ?? 'game';
   if (online.kind === 'walk') {
     onWalkLobby(msg);
-    renderOnlinePanel();
-    updateNetBadge();
+    onlinePanel.render();
+    onlinePanel.updateBadge();
     return;
   }
   if (msg.phase === 'lobby' && screen === 'game') setScreen('online');
-  renderOnlinePanel();
-  updateNetBadge();
+  onlinePanel.render();
+  onlinePanel.updateBadge();
 }
 
 // 散策部屋の名簿が届いた。
@@ -598,7 +445,7 @@ function onWalkLobby(msg) {
   walk?.setWalkerNames(msg.seats);
   renderContest();   // 名簿が変わると、順位表の名前とすがたも変わる
   // 誰かが飾りを置いた/しまった。名簿に乗ってくるので島へ流し込み直す
-  syncDecor();
+  decor.sync();
   if (!walk || !walkIsland) return;
   const mode = msg.settings?.mode ?? 'base';
   if (msg.seed === walkIsland.seed && mode === walkIsland.mode) return;
@@ -616,8 +463,8 @@ function startNet(code, name, kind = 'game') {
   net = new NetClient({
     onStatus: (s) => {
       online.status = s;
-      renderOnlinePanel();
-      updateNetBadge();
+      onlinePanel.render();
+      onlinePanel.updateBadge();
     },
     onLobby: onNetLobby,
     onState: onNetState,
@@ -638,7 +485,7 @@ function startNet(code, name, kind = 'game') {
         ui.sentAwaiting = null; // 手が通らなかったので、割り込みのダイアログを出し直す
         refresh();
       }
-      renderOnlinePanel();
+      onlinePanel.render();
     },
   });
   // すがたは種類によらず必ず名乗る。合言葉で入るときは、繋いでみるまで
@@ -646,7 +493,7 @@ function startNet(code, name, kind = 'game') {
   // 既定の姿になる(実際そうなった)。対戦部屋では使われないだけ。
   net.connect(code, name, kind, myLook, wornHat(progress));
   setScreen('online');
-  renderOnlinePanel();
+  onlinePanel.render();
 }
 
 function leaveNet(toTitle = true) {
@@ -659,14 +506,14 @@ function leaveNet(toTitle = true) {
   walkIsland = null;
   online.status = 'idle';
   setSeat(0);
-  updateNetBadge();
+  onlinePanel.updateBadge();
   if (toTitle) {
     online.error = null;
     // state を null にすると入力処理が全て止まるので、飾り用の盤面に戻す
     showTitleBoard();
     setScreen('title');
   }
-  renderOnlinePanel();
+  onlinePanel.render();
 }
 
 // BGM(Web Audio 生成)。iOSの自動再生制限のため初回タップで開始する
@@ -926,7 +773,7 @@ async function startWalk() {
   startLocalMeet();
   atDesk = false;
   applyOwned();   // 買ったものをこの島にも効かせる(投げ先・ランタン・時刻)
-  syncDecor();    // 置いてある飾りを島に出す(自分のぶん + 相手のぶん)
+  decor.sync();    // 置いてある飾りを島に出す(自分のぶん + 相手のぶん)
   // 散策部屋なら、自分の置いたものを名簿に乗せる(島の種類ごとに違うので
   // 繋いだときではなく、島に入ってから送る)
   if (lobby) net?.setDecor(placedDecor(progress, state.mode));
@@ -957,41 +804,24 @@ async function startWalk() {
   // onRespawn は沈みきってからなので、そこまで待つと水中で漕いで戻れてしまう。
   walk.onDrumFall = noteLogFall;
   walk.onRespawn = noteLogFall;
-  walk.onSpot = onFishSpot;
+  walk.onSpot = fishing.onSpot;
   walk.onShop = onShopNear;
   walk.onBoard = onBoardNear;
-  walk.onDecor = onDecorNear;
-  walk.onAim = updateAim;     // 下見の見本を毎コマ動かす
-  walk.onPost = onWatchPost;
-  walk.onRaidEvent = (e) => {
-    if (e.type === 'sink' || e.type === 'down') sfx.play('ui');
-    if (e.type === 'over') {
-      showRaidResult(walk.raid);
-      setBowButton('done');
-      noteRaidRun(walk.raid);
-      // 大会では、力尽きたらその回は終わり。構え直せると同じ波をもう一度
-      // 撃ててしまう(サーバーは点を凍結するが、櫓に立ち続ける意味がない)
-      if (raidNet) raidOver = true;
-    }
-    reportRaid(walk.raid, e.type === 'over');
-    if (e.type === 'cleared') {
-      showRaidFx(`${e.wave}波 を凌いだ`, `撃退 ${e.score} ・ まもなく次の波`);
-      sfx.play('ui');
-    }
-    if (e.type === 'wave') showRaidFx(`${e.wave}波 が来る`, `船が ${e.wave === 1 ? '' : 'さらに'}増える`);
-    renderAimBar();
-  };
-  walk.onRaidHurt = () => { renderAimBar(); walkNote('🛡 浜を破られた!'); };
+  walk.onDecor = decor.onNear;
+  walk.onAim = decor.updateAim;     // 下見の見本を毎コマ動かす
+  walk.onPost = archery.onPost;
+  walk.onRaidEvent = archery.onRaidEvent;
+  walk.onRaidHurt = archery.onRaidHurt;
   walk.onLoose = () => sfx.play('cast');
-  walk.onFishStep = renderFishHud;
-  walk.onFishEvent = onFishEvent;
-  resetFishHud();
+  walk.onFishStep = fishing.onStep;
+  walk.onFishEvent = fishing.onEvent;
+  fishing.reset();
   document.getElementById('walk-hud')?.classList.remove('moved');
   setScreen('walk');
   syncMusic();
   applyViewMode();
   updateWalkHud();
-  syncWalkMap();   // **画面を切り替えたあとで**。切り替え前は「島にいない」扱い
+  walkMap.sync();   // **画面を切り替えたあとで**。切り替え前は「島にいない」扱い
 }
 
 // 島の後始末だけ(画面は動かさない)。
@@ -1003,20 +833,19 @@ async function startWalk() {
 // 字幕だけが進む。「再生されているようで画面に映らない」の正体)。
 function disposeWalk() {
   stopLocalMeet();
-  endAim();
+  decor.endAim();
   // 島の灯籠ぶんはここで落とす。**盤の灯り(卓の灯り)を入れ直すのは
   // setScreen のほう** ── ここではまだ screen が 'walk' のままなので、
   // applyNightGlow を呼んでも島の勘定になる
   if (renderer3d) renderer3d.nightGlow = 0;
-  if (walk?.isAiming) stopArchery();
+  if (walk?.isAiming) archery.stop();
   setWalkBook(false);
   setWalkGuide(false);
   setWalkEmotes(false);
   setWalkLooks(false);
   atDesk = false;
   contest = null;
-  raidNet = false;
-  raidOver = false;
+  archery.reset();
   dfg.reset();
   // 次に入った部屋は回数が 1 から始まる。持ち越すと初回を数え損ねる
   meetRound = null;
@@ -1025,7 +854,7 @@ function disposeWalk() {
   walk?.dispose();
   walk = null;
   setDiveVeil(0);
-  resetFishHud();
+  fishing.reset();
 }
 
 function exitWalk() {
@@ -1033,273 +862,9 @@ function exitWalk() {
   // 散策部屋から入った島なら部屋へ、ひとりなら島えらびへ戻る
   // (タイトルまで戻すと、島を変えてもう一度歩くのに2手かかる)
   setScreen(online.kind === 'walk' && online.lobby ? 'online' : 'walkset');
-  if (online.kind === 'walk' && online.lobby) renderOnlinePanel();
+  if (online.kind === 'walk' && online.lobby) onlinePanel.render();
 }
 
-// ---- ミニゲーム: 釣り ----
-//
-// 進行は minigame/fishing.js。ここは「押しかた」と「表示」だけを持つ。
-// ボタンは1つで、段階によって役目が変わる:
-//   釣り場に立った → つる(投げる)
-//   投げてから     → 引く。アタリの前に押すと早あわせで逃げられる
-//   アタリ         → 同じ「引く」が赤く光る。ここで押す
-//   勝負           → 押している間だけ巻く
-//   釣果/おしまい  → もう一度
-//
-// 投げてからアタリまでを「まつ」と書いていたが、ボタンは
-// 「押すと何が起きるか」を書く場所なのに"押すな"と言っていて、
-// しかも押すと逃げられる ── 押して損しかしないボタンになっていた。
-// ずっと「引く」にして、早いか遅いかだけの勝負にする。
-// (「あわせる」は釣りの言葉なので使わない)
-
-const fishEl = () => document.getElementById('walk-fish');
-// ボタンの見た目。段階ごとに [絵, 文字, 目立たせるか]
-const FISH_BTN = {
-  ready: ['🎣', 'つる', false],
-  cast: ['🎣', '引く', false],
-  wait: ['🎣', '引く', false],
-  bite: ['❗', '引く!', true],
-  fight: ['🎣', 'まく', false],
-  landed: ['🎣', 'もう一度', false],
-  lost: ['🎣', 'もう一度', false],
-};
-// 逃した理由。何が悪かったのか分からないと、次に活かせない
-const FISH_LOST = {
-  early: ['💨', '早すぎた', 'まだ食いついていません'],
-  late: ['💨', '逃げられた', '赤く光ったら すぐ引く'],
-  snap: ['✂️', '糸が切れた', '張りすぎ。赤くなる前に手を離す'],
-};
-
-let fishResultTimer = null;
-
-let fishBtnKind = null;   // 釣るボタンの段階。投げ先の切り替えを出す判定に使う
-
-function resetFishHud() {
-  fishBtnKind = null;
-  updateCastButton();
-  document.getElementById('walk-hud')?.classList.remove('fishing');
-  setWalkExitLabel(false);
-  const j = jumpEl();
-  if (j) j.style.display = '';
-  fishEl()?.classList.remove('on', 'hit', 'press');
-  document.getElementById('fish-bars')?.classList.remove('on');
-  document.getElementById('fish-note')?.classList.remove('on');
-  const r = document.getElementById('fish-result');
-  if (r) { r.classList.remove('on', 'miss'); r.innerHTML = ''; }
-  clearTimeout(fishResultTimer);
-}
-
-// ---- 蛮族を射る ----
-
-const bowEl = () => document.getElementById('walk-bow');
-const on = (id, v) => document.getElementById(id)?.classList.toggle('on', !!v);
-
-// 大会として構えているか。立っているのは同じ櫓でも、種と点の行き先が変わる
-let raidNet = false;
-let raidCounted = false;  // この回をもう記録に足したか
-let raidSent = -1;        // サーバーへ最後に送った点
-let raidOver = false;     // 大会中に力尽きたか(その回はもう構えられない)
-
-// 1回ぶんを端末の記録に足す。実績はここで解除される。
-//
-// **数えるのは1回につき1度だけ。** 力尽きた時点('over')で数え、そのあと
-// 弓をおろしても二重には数えない ── 自己最高は伸びないが、遊んだ回数が
-// 2回増える。
-function noteRaidRun(r) {
-  if (!r || raidCounted) return;
-  raidCounted = true;
-  // 1本も射たずにおろした回は数えない(記録にならないのに回数だけ増える)
-  if (!r.shots) return;
-  const res = addRaidRun(progress, {
-    score: r.score, wave: r.wave, shots: r.shots, hits: r.hits,
-  });
-  progress = res.progress;
-  saveProgress(progress);
-  // 実績が付かない回でも稼ぎは伝える。**ここで早く return すると、
-  // 銀貨が黙って増えるだけになって、何で稼げたのか分からない**
-  if (res.unlocked.length) {
-    sfx.play('win');
-    const a = achievementById(res.unlocked[0]);
-    walkNote(`🎉 実績を解除: ${a?.icon ?? ''} ${a?.name ?? ''}`);
-    return;
-  }
-  if (res.coins) walkNote(`${COIN_ICON} +${res.coins} 島の銀貨`);
-  noteQuestsDone(res.quests, res.questCoins, res.coins ? 1400 : 0);
-}
-
-// 大会中の点をサーバーへ。合計を送るので、1通落ちても次で追いつく。
-// 変わっていないときは送らない(矢が外れるたびに送っても意味がない)。
-function reportRaid(r, over = false) {
-  if (!raidNet || !r) return;
-  if (contest?.kind !== 'raid' || contest.phase !== 'running') return;
-  if (!over && r.score === raidSent) return;
-  raidSent = r.score;
-  meetSend('report', { score: r.score, wave: r.wave, over });
-}
-
-// 大会の様子が届いたとき、こちらの弓を合わせる。
-//
-// 始まったら大会の波へ切り替え、終わったら弓をおろす ── 時間切れのあとも
-// 撃てるままだと、順位が出たあとに点が伸びているように見える。
-function syncRaidContest(c) {
-  if (!walk || c?.kind !== 'raid') return;
-  const seat = mySeat();
-  const running = c.phase === 'running' && seat != null && c.entries.includes(seat);
-  if (running === raidNet) return;
-  // ひとりで撃っていた回はここで締める(種が変わるので続けられない)
-  if (walk.isAiming) stopArchery();
-  raidNet = running;
-  raidOver = false;
-  if (!running) return;
-  if (walk.atPost) startArchery();
-  else walkNote('🏹 浜の櫓へ! そこで弓を構える');
-}
-
-// 櫓のそばに来た/離れた
-function onWatchPost(near) {
-  if (walk?.isAiming) return;   // 射っている最中は触らない
-  if (near) { setBowButton('ready'); walkNote('🏹 ここで弓を構えられる'); }
-  else bowEl()?.classList.remove('on');
-}
-
-function startArchery() {
-  endAim();
-  if (!walk || walk.isAiming) return;
-  if (raidNet && raidOver) { walkNote('🏹 この回はここまで'); return; }
-  // 乱数は**この遊び専用**。対戦の state.rng は回さない。
-  // 大会中はサーバーが配った種で撃つ ── 全員が同じ波を迎え撃たないと、
-  // 「そっちは楽な波だった」で腕前の比べようがなくなる。
-  const seed = raidNet && contest?.seed ? contest.seed : (Date.now() ^ 0x9e3779b9) >>> 0;
-  if (!walk.startArchery(seed)) return;
-  raidCounted = false;
-  raidSent = -1;
-  // ボタンはそのまま残して「ひく」に変える ── 構えたとたんに消すと、
-  // 弓を引く手だてが画面から無くなる(実際そうなっていた)。
-  setBowButton('draw');
-  on('aim-mark', true);
-  on('aim-draw', true);
-  on('aim-bar', true);
-  on('aim-result', false);
-  jumpEl()?.style.setProperty('display', 'none');
-  setWalkExitLabel(false);
-  const el = document.querySelector('[data-act="walk-exit"]');
-  if (el) el.textContent = '✕ おろす';   // 帯に収める(長い札は切れる)
-  document.getElementById('walk-hud')?.classList.add('fishing');
-  renderAimBar();
-  showRaidFx('1波 が来る', '沖から蛮族船が寄せてくる');
-  sfx.play('ui');
-}
-
-// 🏹 のボタン。'ready' = 構える / 'draw' = 引く / 'done' = やめる
-const BOW_BTN = {
-  ready: ['🏹', 'かまえる'],
-  draw: ['🏹', 'ひく'],
-  done: ['✓', 'おわり'],
-};
-function setBowButton(kind) {
-  const el = bowEl();
-  if (!el) return;
-  const [icon, label] = BOW_BTN[kind] ?? BOW_BTN.ready;
-  el.innerHTML = `${icon}<span>${label}</span>`;
-  el.classList.add('on');
-}
-
-function stopArchery() {
-  if (!walk?.isAiming) return;
-  // 弓をおろした回も記録に残す(力尽きた回は 'over' で数え済み)
-  noteRaidRun(walk.raid);
-  walk.stopArchery();
-  setBowButton('ready');
-  // 射終わりの札も一緒に片付ける。残しておくと、弓をおろして歩き出しても
-  // 「撃退 9」の札が島の上に浮かんだままになる
-  for (const id of ['aim-mark', 'aim-draw', 'aim-bar', 'aim-result']) on(id, false);
-  document.getElementById('aim-marks')?.replaceChildren();
-  document.getElementById('aim-fx')?.replaceChildren();
-  jumpEl()?.style.removeProperty('display');
-  setWalkExitLabel(false);
-  document.getElementById('walk-hud')?.classList.remove('fishing');
-  bowEl()?.classList.toggle('on', !!walk.atPost);
-}
-
-// 波・撃退数・残り。1フレームごとに書き直すと重いので、変わったときだけ
-let aimShown = '';
-function renderAimBar() {
-  const r = walk?.raid;
-  const el = document.getElementById('aim-bar');
-  if (!r || !el) return;
-  // 大会中は上に大会のバーが出ているので1段ずらす(同じ位置に置いてある)
-  el.classList.toggle('stacked', !!raidNet);
-  const html = `<span>🌊 ${r.wave}波</span><span class="t">🏹 ${r.score}</span>`
-    + `<span class="life">${'🛡'.repeat(r.lives)}${'·'.repeat(Math.max(0, 3 - r.lives))}</span>`;
-  if (setHTML(el, html)) aimShown = html;
-}
-
-// 弓を引き始めた/離した。ボタンでも鍵盤でも同じ道を通す
-function bowPress() {
-  if (!walk) return;
-  if (!walk.isAiming) { startArchery(); return; }
-  if (walk.raid?.over) { stopArchery(); return; }
-  walk.setDrawing(true);
-}
-
-function bowRelease() {
-  bowEl()?.classList.remove('press');
-  if (walk?.isAiming) walk.setDrawing(false);
-}
-
-// 波の合図。**本筋のターン開始(showTurnFx)と同じ見せ方を借りる。**
-// 帯が走って札が出る、あの形をそのまま使うと「区切りがついた」が一目で伝わる
-// ── 見せ方を2つに分けても覚えることが増えるだけ。
-function showRaidFx(title, sub, tone = 'me') {
-  const host = document.getElementById('aim-fx');
-  if (!host) return;
-  host.querySelector('.turnfx')?.remove();   // 続けて出たら前のは捨てる
-  const div = document.createElement('div');
-  div.className = `turnfx ${tone}`;
-  div.style.setProperty('--pc', '#ffd97d');
-  div.innerHTML = `
-    <span class="turnfx-band"></span>
-    <span class="turnfx-card">
-      <span class="chip">🏹</span>
-      <span class="turnfx-text"><b>${title}</b><small>${sub}</small></span>
-    </span>`;
-  host.appendChild(div);
-  setTimeout(() => div.classList.add('out'), 1700);
-  setTimeout(() => div.remove(), 2120);
-}
-
-// 画面の外にいる敵を、端の三角で知らせる。
-// 構えているカメラは狭いので、視界の外から寄せてきた船に気づけない。
-const aimMark = { at: 0 };
-function renderAimMarks() {
-  const host = document.getElementById('aim-marks');
-  const w = walk;
-  if (!host || !w?.raid) return;
-  const marks = w.offScreenTargets();
-  // 数が変わったときだけ作り直す(毎回 innerHTML を書くと押せなくなる ── dom.js)
-  while (host.childElementCount > marks.length) host.lastElementChild.remove();
-  while (host.childElementCount < marks.length) host.appendChild(document.createElement('i'));
-  marks.forEach((m, i) => {
-    const el = host.children[i];
-    el.className = m.kind === 'foe' ? 'foe' : '';
-    el.style.left = `${m.x}px`;
-    el.style.top = `${m.y}px`;
-    el.style.transform = `rotate(${m.deg}deg)`;
-  });
-}
-
-// 射終わり。結果を出して、少し置いてから弓をおろす
-function showRaidResult(r) {
-  const el = document.getElementById('aim-result');
-  if (!el) return;
-  const acc = r.shots ? Math.round((r.hits / r.shots) * 100) : 0;
-  el.innerHTML = `🏹 撃退 <b>${r.score}</b><br>`
-    + `<small>${r.wave}波までしのいだ ・ 命中 ${acc}%</small>`;
-  el.classList.add('on');
-  sfx.play('ui');
-}
-
-// 釣り場に入った/出た
 // 屋台のそばに来た/離れた。**店は島の上にある**ので、入口はここだけ
 // (画面の上に店のボタンは無い)。
 function onShopNear(near) {
@@ -1329,14 +894,6 @@ function onBoardNear(near) {
   else if (walkQuestsOpen) setWalkQuests(false);
 }
 
-function onFishSpot(spot) {
-  if (!spot) { resetFishHud(); return; }
-  setFishButton('ready');
-  // 夜にランタンを持っていれば言ってあげる(夜だけの魚が来るのが分かる)
-  const lantern = owns(progress, 'lantern') && walk?.night && !walk?.contestFishing;
-  walkNote(`🎣 ここで釣れる${lantern ? ' ・ 🪔 夜の海' : ''}`);
-}
-
 // 上のボタンは、釣っている間は「釣りをやめる」になる。
 // 押すと竿をしまうだけで島には残るので、「もどる」のままだと
 // 島から出てしまうように見えて押せない。
@@ -1353,155 +910,6 @@ function setTableExitLabel(seated) {
   if (el && seated) el.textContent = '✕ 席を立つ';   // これも短いまま保つこと
 }
 
-function setFishButton(kind) {
-  const el = fishEl();
-  if (!el) return;
-  fishBtnKind = kind;
-  // 釣っている間は移動の案内を引っ込める(バーと重なる)
-  document.getElementById('walk-hud')?.classList.toggle('fishing', kind !== 'ready');
-  setWalkExitLabel(kind !== 'ready');
-  const [icon, label, hit] = FISH_BTN[kind] ?? FISH_BTN.ready;
-  el.innerHTML = `${icon}<span>${label}</span>`;
-  el.classList.add('on');
-  el.classList.toggle('hit', hit);
-  // 釣っている間はジャンプを引っ込める(同じ場所に重なるので)
-  const j = jumpEl();
-  if (j) j.style.display = kind === 'ready' ? '' : 'none';
-  updateCastButton();
-  updateStoreButton();
-}
-
-// 毎フレーム呼ばれる。バーだけを書き換える(innerHTML は段階が変わったときだけ)
-let fishPhase = null;
-function renderFishHud(v) {
-  const bars = document.getElementById('fish-bars');
-  const fighting = v.phase === 'fight';
-  bars?.classList.toggle('on', fighting);
-  if (fighting) {
-    const t = bars.querySelector('.fbar.tension');
-    t.querySelector('i').style.transform = `scaleX(${v.tension})`;
-    t.classList.toggle('danger', v.tension > 0.78);
-    bars.querySelector('.fbar.reel i').style.transform = `scaleX(${v.progress})`;
-  }
-  if (v.phase !== fishPhase) {
-    fishPhase = v.phase;
-    setFishButton(v.phase);
-    const note = document.getElementById('fish-note');
-    if (note) {
-      note.textContent = v.phase === 'bite' ? '❗ 引く!' : '';
-      note.classList.toggle('on', v.phase === 'bite');
-    }
-  }
-}
-
-function onFishEvent(name) {
-  if (name === 'bite') { sfx.play('bite'); return; }
-  if (name === 'burst') { sfx.play('thrash'); return; }
-  if (name === 'landed') { showCatch(); return; }
-  if (name === 'lost') showMiss();
-}
-
-// 釣れた。図鑑に足して、初めて/自己最高なら言ってあげる
-function showCatch() {
-  const f = walk?.fishing;
-  if (!f?.fish) return;
-  sfx.play('catchFish');
-  // 大会中なら記録を申告する。ガラクタは 0cm(釣っても得点にならない)
-  // 釣り大会のときだけ申告する。竜の島では釣っても得点にならない
-  if (contest?.kind === 'fishing' && contest.phase === 'running'
-      && contest.entries.includes(mySeat())) {
-    // ガラクタと、店の品で開く魚(沖・夜)は 0cm(得点にならない)
-    meetSend('land', { cm: contestCm(f.fish, f.cm) });
-  }
-  const r = addCatch(progress, f.fish.id, f.cm);
-  progress = r.progress;
-  saveProgress(progress);
-  const tag = r.isNew ? '<span class="fr-tag new">はじめて!</span>'
-    : r.isRecord ? '<span class="fr-tag best">自己最高!</span>' : '';
-  // 売った値は釣果の札に一緒に出す。あとから帯で出すと、
-  // 何に対して付いたのか分からなくなる
-  // 相場が動いている日は、値のうしろに呼びかたを添える(market.js の帯)。
-  // **平年なみの帯は出さない**(帯の flat)── 毎回出ると読み飛ばすように
-  // なって、高値の日に気づけなくなる。「×1.0 のときだけ」で消したつもりが
-  // 0.9 でも「〜 平年なみ」が出ていた(実機)。
-  const b = bandOf(r.rate);
-  const band = b.flat ? null : b;
-  const sold = r.coins
-    ? `<div class="fr-coin">${COIN_ICON} +${r.coins}${
-      band ? ` <span class="fr-band ${band.up ? 'up' : ''}">${band.icon} ${band.label}</span>` : ''
-    }</div>`
-    : '';
-  // どこで釣れたものかを添える。沖と夜は買って開いた場所なので、
-  // 「いつもと違うものが来た」が札の上でも分かるようにする
-  const place = f.fish.deep && f.fish.night ? '🌙 夜の沖'
-    : f.fish.deep ? '🌊 沖' : f.fish.night ? '🌙 夜の海' : '';
-  const where = place ? `<div class="fr-where">${place}</div>` : '';
-  showFishResult(`
-    <div class="fr-icon">${f.fish.icon}</div>
-    <div class="fr-name">${f.fish.name}</div>
-    <div class="fr-size">${f.cm} cm</div>${where}${sold}${tag}`, false);
-  // 図鑑がのびて実績が付いたら伝える。**釣果の表示に重ねない** ──
-  // 1匹ぶんの札が出ている最中なので、少し待ってから帯で出す。
-  if (r.unlocked.length) {
-    sfx.play('win');
-    const a = achievementById(r.unlocked[0]);
-    setTimeout(() => walkNote(`🎉 実績を解除: ${a?.icon ?? ''} ${a?.name ?? ''}`), 1400);
-  }
-  // 実績より後ろに置く(同じ帯を取り合うので、重い知らせを先に出す)
-  noteQuestsDone(r.quests, r.questCoins, r.unlocked.length ? 2800 : 1400);
-}
-
-function showMiss() {
-  const f = walk?.fishing;
-  sfx.play('escape');
-  const [icon, name, hint] = FISH_LOST[f?.lost] ?? FISH_LOST.late;
-  showFishResult(`
-    <div class="fr-icon">${icon}</div>
-    <div class="fr-name">${name}</div>
-    <div class="fr-size">${hint}</div>`, true);
-}
-
-function showFishResult(html, miss) {
-  const el = document.getElementById('fish-result');
-  if (!el) return;
-  el.innerHTML = html;
-  el.classList.toggle('miss', miss);
-  el.classList.add('on');
-  document.getElementById('fish-bars')?.classList.remove('on');
-  document.getElementById('fish-note')?.classList.remove('on');
-  clearTimeout(fishResultTimer);
-  fishResultTimer = setTimeout(() => el.classList.remove('on'), 2600);
-}
-
-// ボタンの押し始め/離し。段階によって意味が変わる
-function fishPress() {
-  if (!walk || walkBookOpen) return;
-  const f = walk.fishing;
-  if (!f) {
-    setWalkEmotes(false);
-    setWalkLooks(false);
-    if (walk.startFishing()) sfx.play('cast');
-    return;
-  }
-  if (f.phase === 'fight') { walk.setReeling(true); return; }
-  if (f.phase === 'bite' || f.phase === 'wait' || f.phase === 'cast') {
-    // アタリなら合わせ成功、早ければ逃げられる(どちらも hookFish が判定する)
-    if (walk.hookFish()) sfx.play('ui');
-    return;
-  }
-  // 釣果を見たあと: その場でもう一度投げる
-  if (walk.recast()) { sfx.play('cast'); showFishResultClear(); }
-}
-
-function showFishResultClear() {
-  document.getElementById('fish-result')?.classList.remove('on');
-  clearTimeout(fishResultTimer);
-}
-
-function fishRelease() {
-  walk?.setReeling(false);
-}
-
 // 釣り図鑑。島を出ずに見られるようにする。
 // 開いている間は時間を止める ── 止めないと、パネルの裏でアタリが来て
 // 見えないまま逃げられるし、歩いている途中なら海へ落ちる。
@@ -1512,70 +920,9 @@ function applyOwned() {
   walk?.setOwned({ deepRod: owns(progress, 'deepRod'), lantern: owns(progress, 'lantern') });
   applySkyTime();
   applyNightGlow();
-  updateCastButton();
+  fishing.updateCastButton();
   syncBagButton();
-  syncWalkMap();
-}
-
-// ---- 管理者の隠し口(admin.js)----
-//
-// **作る側が店を試すためのもの。** 版の表示を続けて7回叩くと開く。
-// 出荷物に入れてよい理由(配れる中身がもともと勝ち負けに効かない)は
-// admin.js のいちばん上にある。
-let adminGate = emptyGate();
-
-function adminTap() {
-  const r = tapGate(adminGate, Date.now());
-  adminGate = r.gate;
-  const tag = document.getElementById('build-tag');
-  // 近づいたら版の表示を光らせる。**無言だと壊れたのかと思う**
-  tag?.classList.toggle('adm-near', !r.open && tapsLeft(adminGate) <= 3);
-  if (!r.open) return;
-  tag?.classList.remove('adm-near');
-  sfx.play('win');
-  setAdmin(true);
-}
-
-function setAdmin(on) {
-  const el = document.getElementById('admin');
-  if (on) renderAdmin();
-  el?.classList.toggle('on', !!on);
-}
-
-function renderAdmin() {
-  const el = document.getElementById('admin-body');
-  if (!el) return;
-  const owned = ITEMS.filter((i) => owns(progress, i.id)).length;
-  setHTML(el, `
-    <div class="adm-row"><b>${COIN_ICON} 手持ち</b>
-      <span>${progress.coins ?? 0} 枚(通算 ${progress.coinsEarned ?? 0})</span></div>
-    <div class="adm-row"><b>🛍 持っている品</b><span>${owned} / ${ITEMS.length}</span></div>
-    <div class="adm-row"><b>銀貨を足す</b>
-      <button class="primary" data-act="admin-coins">+${GRANT}</button></div>
-    <div class="adm-row"><b>店の品を全部持つ</b>
-      <button class="primary" data-act="admin-all">そろえる</button></div>
-    <div class="adm-row"><b class="adm-warn">買った品を手放す</b>
-      <button data-act="admin-drop">${adminDropAsk ? '本当に手放す' : '手放す'}</button></div>
-    <p class="adm-note">「手放す」は買い物まわりだけ消します(持ち物・飾りの手持ち・
-      島に置いた飾り・着けているもの)。戦績も図鑑も実績も残ります。</p>
-    <p class="adm-note">ここは検証用の口です。配れるのは見た目の品と、
-      大会では閉じる道具だけ ── 勝ち負けにも実績にも効きません。</p>`);
-}
-
-let adminDropAsk = false;
-
-// 配ったあとの後始末。**買った品は島の遊びにも盤にも効く**ので、
-// 開いている画面をまとめて入れ直す ── ここを忘れると、店で買ったのに
-// 島の道具が増えない・柄が変わらない、が起きる。
-function afterAdmin(note) {
-  applyGear();
-  applyOwned();
-  syncDecor();
-  renderAdmin();
-  renderBag();
-  sfx.play('ui');
-  if (screen === 'walk') walkNote(note);
-  if (ui) refresh();
+  walkMap.sync();
 }
 
 // ---- 盤まわり(gear.js)----
@@ -1661,82 +1008,6 @@ function contestLive() {
   return contest?.phase === 'running' && (contest.entries ?? []).includes(mySeat());
 }
 
-// 投げ先の切り替えボタン。竿を持っていて、港のそばにいて、
-// まだ投げていないときだけ出す(投げている最中に切り替えても効かない)。
-function updateCastButton() {
-  const el = document.getElementById('walk-cast');
-  if (!el) return;
-  const on = fishBtnKind === 'ready' && !!walk?.canCastDeep;
-  el.classList.toggle('on', on);
-  const deep = !!walk?.castDeep;
-  el.classList.toggle('deep', deep);
-  // 「いまどちらへ投げるか」を文字で出す。押すと入れ替わる、が分かるように
-  // 小さく「タップで切替」を添える(アイコンだけだと何のボタンか読めない)
-  el.innerHTML = deep
-    ? '<b>🌊 沖へ投げる</b><span>タップで港ぎわ</span>'
-    : '<b>⚓ 港ぎわへ</b><span>タップで沖へ</span>';
-}
-
-// ---- 島の地図(店の「島の見取り図」)----
-//
-// **歩きながら見える絵**にしてある。文字で「右前・歩いて約5秒」と並べて
-// いたころは、読んでも頭の中で方角に直す必要があり、しかもパネルを開くと
-// 時間が止まっていた ── それでは使い道がない、というのが作り直した理由。
-//
-// 出すかどうかはこの端末に覚える(邪魔なときはしまえる)。
-let mapOn = lsGet('walkMap') !== 'off';
-let mapRaf = null;
-const MAP_SIZE = 92;
-
-function mapVisible() {
-  return screen === 'walk' && !!walk && mapOn && owns(progress, 'islandMap');
-}
-
-function syncWalkMap() {
-  const el = document.getElementById('walk-map');
-  if (!el) return;
-  const on = mapVisible();
-  el.classList.toggle('on', on);
-  if (on) {
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
-    if (el.width !== MAP_SIZE * dpr) {
-      el.width = MAP_SIZE * dpr;
-      el.height = MAP_SIZE * dpr;
-    }
-    if (!mapRaf) mapRaf = requestAnimationFrame(drawWalkMap);
-  } else if (mapRaf) {
-    cancelAnimationFrame(mapRaf);
-    mapRaf = null;
-  }
-}
-
-// 地図を描き直す。**動くのは自分の印だけ**なので 15コマ/秒で足りる
-// (島の形も目印も変わらない)。
-let mapLast = 0;
-function drawWalkMap(now = 0) {
-  mapRaf = mapVisible() ? requestAnimationFrame(drawWalkMap) : null;
-  if (!mapRaf || now - mapLast < 66) return;
-  mapLast = now;
-  const el = document.getElementById('walk-map');
-  const ctx = el?.getContext('2d');
-  const w = walk?.walker;
-  if (!ctx || !w) return;
-  drawMinimap(ctx, state, {
-    size: MAP_SIZE,
-    dpr: Math.min(3, window.devicePixelRatio || 1),
-    at: { x: w.pos.x, z: w.pos.z, facing: w.facing },
-  });
-}
-
-function toggleWalkMap() {
-  mapOn = !mapOn;
-  lsSet('walkMap', mapOn ? 'on' : 'off');
-  syncWalkMap();
-  renderBag();
-  sfx.play('ui');
-  walkNote(mapOn ? '🗺 地図を出した' : '🗺 地図をしまった');
-}
-
 // 店の中。屋台の前でだけ開く(店番のひとこと + 売り物)
 //
 // **どの棚を見ているか・どの品を開いているかは、ここが覚える。**
@@ -1756,118 +1027,9 @@ function renderBag() {
   const el = document.getElementById('walk-bag-body');
   if (!el) return;
   el.innerHTML = bagHtml(progress, {
-    mapOn, skyTime, hat: wornHat(progress),
+    mapOn: walkMap.isOn, skyTime, hat: wornHat(progress),
     shelf: bagView.shelf, open: bagView.open,
   });
-}
-
-// ---- 島の飾り ----
-//
-// **置けるかどうかは、いま立っている場所で決まる。** 持ち物を開いた時点で
-// 判定して、置けないなら理由をボタンの上に出す(押してから断られるより、
-// 押す前に分かるほうがいい)。
-//
-// 持ち物から押すと、すぐ置かずに**下見**に入る(aim)。半透明の見本が
-// 目の前に出て、歩けばついてくる。遠さ・横・向きをボタンで刻んでから置く
-// ── 一点しか選べなかったのを直したもの(minigame/place.js)。
-let aim = null;          // { id, away, side, turn } 下見の途中。置く/やめるで消える
-
-function walkerAt() {
-  if (!walk) return null;
-  const w = walk.walker;
-  return { x: w.pos.x, z: w.pos.z, facing: w.facing };
-}
-
-// いま見本が出ている場所。下見をしていなければ、今までと同じ「少し前」
-function decorSpot() {
-  const at = walkerAt();
-  if (!at) return null;
-  return aim ? aimSpot(aim, at) : placeSpot(at);
-}
-
-function whyCannotPlaceHere() {
-  if (!walk || !state) return '島を歩いている間だけ置けます';
-  const at = decorSpot();
-  return whyCannotPlace(state, at, placedDecor(progress, state.mode));
-}
-
-// 下見のあいだ、毎コマ見本を動かす(歩くとついてくる)。
-// **置ける/置けないを色で出す** ── 文字だけだと、どこを直せばいいのか
-// 分からない。
-function updateAim() {
-  const bar = document.getElementById('walk-aim');
-  bar?.classList.toggle('on', !!aim && !!walk);
-  if (!aim || !walk) return;
-  const spot = decorSpot();
-  const why = whyCannotPlaceHere();
-  walk.moveGhost(spot, !why);
-  const note = document.getElementById('walk-aim-why');
-  if (note) note.textContent = why ?? '';
-  bar?.classList.toggle('bad', !!why);
-  const put = bar?.querySelector('[data-act="decor-put"]');
-  if (put) put.disabled = !!why;
-  // **柄も見本に当てる。** ここで作り直さないと、柄を送っても色が変わらない
-  walk.setGhost(aim.id, aim.look ?? 0);
-  // 柄の名前(柄が1つしかない品では、行ごと隠す)
-  const row = bar?.querySelector('.aim-look');
-  const many = canLook(aim);
-  row?.classList.toggle('off', !many);
-  const tag = document.getElementById('walk-aim-look');
-  if (tag) {
-    tag.textContent = many
-      ? `${lookName(aim.id, aim.look)}(${(aim.look ?? 0) + 1}/${lookCount(aim.id)})`
-      : '';
-  }
-  // 帯の端まで来たボタンは押せなくする。**前後も横も同じ扱い** ──
-  // 押しても何も動かないボタンが残っていると、効かないのか端なのか分からない
-  for (const [act, on] of [
-    ['decor-near:-1', canNudge(aim, -1)], ['decor-near:1', canNudge(aim, 1)],
-    ['decor-side:-1', canSide(aim, -1)], ['decor-side:1', canSide(aim, 1)],
-  ]) {
-    const b = bar?.querySelector(`[data-act="${act}"]`);
-    if (b) b.disabled = !on;
-  }
-}
-
-// 下見をやめる(置いても、やめても通る)
-function endAim() {
-  aim = null;
-  walk?.clearGhost();
-  updateAim();
-}
-
-// 置いてあるもの一式(自分のぶん + 散策部屋の相手のぶん)を島へ流し込む
-function syncDecor() {
-  if (!walk || !state) return;
-  const mine = placedDecor(progress, state.mode);
-  walk.setDecor([...mine, ...peerDecor()], state);
-  applyNightGlow();   // 灯籠が増減したら夜の明るさも変わる
-}
-
-// 相手の置いたもの。名簿(seats)に乗ってくる
-function peerDecor() {
-  const seats = online.kind === 'walk' ? (online.lobby?.seats ?? []) : [];
-  const me = net?.seat ?? null;
-  const out = [];
-  for (const s of seats) {
-    if (!s || s.seat === me) continue;
-    for (const d of s.decor ?? []) out.push(d);
-  }
-  return out;
-}
-
-// 飾りのそばに来た/離れた
-function onDecorNear(hit) {
-  updateDecorButton();
-  if (hit) {
-    const item = DECOR_BY_ID[hit.id];
-    walkNote(`${item?.icon ?? ''} ${item?.name ?? '飾り'} ── 🪄 を押すとしまえる`);
-  }
-}
-
-function updateDecorButton() {
-  const el = document.getElementById('walk-take');
-  el?.classList.toggle('on', !!walk?.atDecor && !walk?.isFishing);
 }
 
 function syncBagButton() {
@@ -1906,7 +1068,7 @@ function renderQuests() {
 let walkQuestsOpen = false;
 function setWalkQuests(on) {
   if (!walk) return;
-  if (on) endAim();   // パネルを開くと島が止まる。下見は続けられない
+  if (on) decor.endAim();   // パネルを開くと島が止まる。下見は続けられない
   walkQuestsOpen = !!on;
   const el = document.getElementById('walk-quests');
   if (walkQuestsOpen) renderQuests();
@@ -1920,7 +1082,7 @@ let shopHintShown = false;   // 店の場所を教えるのは、ひと遊びに
 let walkShopOpen = false;
 function setWalkShop(on) {
   if (!walk) return;
-  if (on) endAim();   // パネルを開くと島が止まる。下見は続けられない
+  if (on) decor.endAim();   // パネルを開くと島が止まる。下見は続けられない
   walkShopOpen = !!on;
   const el = document.getElementById('walk-shop');
   if (walkShopOpen) renderShop();
@@ -1933,7 +1095,7 @@ function setWalkShop(on) {
 let walkBagOpen = false;
 function setWalkBag(on) {
   if (!walk) return;
-  if (on) endAim();   // パネルを開くと島が止まる。下見は続けられない
+  if (on) decor.endAim();   // パネルを開くと島が止まる。下見は続けられない
   walkBagOpen = !!on;
   const el = document.getElementById('walk-bag');
   if (walkBagOpen) renderBag();
@@ -1945,7 +1107,7 @@ function setWalkBag(on) {
 
 function setWalkBook(on) {
   if (!walk) return;
-  if (on) endAim();   // パネルを開くと島が止まる。下見は続けられない
+  if (on) decor.endAim();   // パネルを開くと島が止まる。下見は続けられない
   walkBookOpen = !!on;
   const el = document.getElementById('walk-book');
   if (walkBookOpen) {
@@ -1968,7 +1130,7 @@ function setWalkBook(on) {
 let walkGuideOpen = false;
 function setWalkGuide(on) {
   if (!walk) return;
-  if (on) endAim();   // パネルを開くと島が止まる。下見は続けられない
+  if (on) decor.endAim();   // パネルを開くと島が止まる。下見は続けられない
   walkGuideOpen = !!on;
   const el = document.getElementById('walk-guide');
   if (walkGuideOpen) {
@@ -1994,11 +1156,11 @@ function applyContest(c) {
   );
   applySkyTime();
   applyNightGlow();
-  updateCastButton();
+  fishing.updateCastButton();
   // 竜の居場所は進行が決めている。走っている間だけ出す
   walk?.setDragon(c?.phase === 'running' && c.dragon ? c.dragon : null);
   noteContestResult(c);
-  syncRaidContest(c);
+  archery.syncContest(c);
   dfg.syncTable(c);
   syncLogRoll(c);
   renderContest();
@@ -2239,16 +1401,6 @@ function setWalkLooks(on) {
   }
   el.classList.toggle('on', walkLookOpen);
   document.querySelector('[data-act="walk-look"]')?.classList.toggle('on', walkLookOpen);
-}
-
-// 釣りをやめて歩きに戻る(「もどる」ではなく、竿だけしまう)
-function fishQuit() {
-  if (!walk?.isFishing) return false;
-  walk.stopFishing();
-  fishPhase = null;
-  resetFishHud();
-  if (walk.spot) setFishButton('ready');
-  return true;
 }
 
 // 沈みきる手前で画面を水の色で覆い、岸へ戻ったらゆっくり明ける。
@@ -2685,7 +1837,7 @@ function refresh() {
   renderSelectPanel();
   renderWalkSetupPanel();
   renderRulesPanel();
-  renderOnlinePanel();
+  onlinePanel.render();
   renderRecordsPanel();
   renderGearPanel();
   renderDemosPanel();
@@ -3079,22 +2231,22 @@ const bowBtn = () => document.getElementById('walk-bow');
 bowBtn()?.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   bowBtn()?.classList.add('press');
-  bowPress();
+  archery.press();
 });
 for (const ev of ['pointerup', 'pointercancel']) {
-  window.addEventListener(ev, () => bowRelease());
+  window.addEventListener(ev, () => archery.release());
 }
 
 const fishBtn = () => document.getElementById('walk-fish');
 fishBtn()?.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   fishBtn()?.classList.add('press');
-  fishPress();
+  fishing.press();
 });
 for (const ev of ['pointerup', 'pointercancel']) {
   window.addEventListener(ev, () => {
     fishBtn()?.classList.remove('press');
-    fishRelease();
+    fishing.release();
   });
 }
 
@@ -3103,8 +2255,8 @@ window.addEventListener('keydown', (e) => {
   // Escape は手前のものから閉じる: 図鑑 → 竿 → 島
   if (e.code === 'Escape') {
     if (walkBookOpen) setWalkBook(false);
-    else if (walk.isAiming) stopArchery();
-    else if (!fishQuit()) exitWalk();
+    else if (walk.isAiming) archery.stop();
+    else if (!fishing.quit()) exitWalk();
     return;
   }
   if (walkBookOpen) return;
@@ -3112,27 +2264,19 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
   // 釣り場ではスペース/F が釣りの操作になる(押しっぱなしで巻く)
   if ((e.code === 'Space' || e.code === 'KeyF') && (walk.isFishing || walk.spot)) {
-    if (!e.repeat) fishPress();
+    if (!e.repeat) fishing.press();
     return;
   }
   walk.setKey(e.code, true);
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'Space' || e.code === 'KeyF') fishRelease();
+  if (e.code === 'Space' || e.code === 'KeyF') fishing.release();
   walk?.setKey(e.code, false);
 });
 // 立っている場所の表示は毎フレームだと重いので、間引いて更新する
 setInterval(() => { if (walk) updateWalkHud(); }, 400);
 // 引き絞りだけは細かく出す(離す頃合いが読めないと駆け引きにならない)
-setInterval(() => {
-  if (!walk?.isAiming) return;
-  const k = walk.draw;
-  const bar = document.getElementById('aim-draw');
-  const fill = bar?.firstElementChild;
-  if (fill) fill.style.width = `${Math.round(k * 100)}%`;
-  bar?.classList.toggle('full', k >= 1);
-  renderAimMarks();
-}, 40);
+setInterval(() => archery.renderDraw(), 40);
 
 // ---- HUD クリック(data-act 委譲) ----
 
@@ -3197,7 +2341,7 @@ document.addEventListener('click', (e) => {
     case 'net-look':     // すがたを選んだ
       setMyLook(arg);
       net?.setLook(myLook, wornHat(progress));
-      renderOnlinePanel();
+      onlinePanel.render();
       return;
     case 'walk-enter':   // 散策部屋から島へ
       enterWalk();
@@ -3217,7 +2361,7 @@ document.addEventListener('click', (e) => {
       return;
     case 'walk-exit':
       // 飾りの下見をしていたら、まずそれをやめる(押し間違いで島から出さない)
-      if (aim) { endAim(); return; }
+      if (decor.isAiming) { decor.endAim(); return; }
       // 図鑑やあそびかたを開いていたら、まずそれを閉じる
       if (walkBookOpen) { setWalkBook(false); return; }
       if (walkGuideOpen) { setWalkGuide(false); return; }
@@ -3227,9 +2371,9 @@ document.addEventListener('click', (e) => {
       // 円卓に着いていたら、まず席を立つ(その回からは抜ける)
       if (walk?.isSeated) { meetSend('retire'); walk.standUp(); return; }
       // 弓を構えていたら、まず弓をおろす(押し間違いで島から出さない)
-      if (walk?.isAiming) { stopArchery(); return; }
+      if (walk?.isAiming) { archery.stop(); return; }
       // 釣っている途中なら、まず竿をしまう(押し間違いで島から出さない)
-      if (!fishQuit()) exitWalk();
+      if (!fishing.quit()) exitWalk();
       return;
     case 'walk-shop': setWalkShop(true); return;
     case 'walk-shop-close': setWalkShop(false); return;
@@ -3266,65 +2410,16 @@ document.addEventListener('click', (e) => {
       walkNote(`${g?.icon ?? ''} ${g?.name ?? ''}にした`);
       return;
     }
-    // 持ち物から押したら、すぐ置かずに**下見**に入る。持ち物は閉じる
-    // ── 開いたままだと島が止まって、歩いて位置を決められない。
-    case 'decor-place': {
-      if (stockOf(progress, arg) <= 0) { walkNote('もうありません'); return; }
-      aim = newAim(arg);
-      setWalkBag(false);
-      walk?.setGhost(arg);
-      updateAim();
-      sfx.play('ui');
-      walkNote(`${ITEM_BY_ID[arg]?.icon ?? ''} 置く場所を決めて「ここに置く」`);
+    case 'decor-place':
+    case 'decor-near':
+    case 'decor-side':
+    case 'decor-turn':
+    case 'decor-look':
+    case 'decor-cancel':
+    case 'decor-put':
+    case 'decor-take':
+      decor.onAct(act, arg);
       return;
-    }
-    // 下見のあいだの手。遠さ・横・向きを刻む
-    case 'decor-near': aim = aimNudge(aim, Number(arg)); updateAim(); sfx.play('ui'); return;
-    case 'decor-side': aim = aimSide(aim, Number(arg)); updateAim(); sfx.play('ui'); return;
-    case 'decor-turn': aim = aimTurn(aim, Number(arg)); updateAim(); sfx.play('ui'); return;
-    // 柄を送る。**買い直さなくてよい** ── 1つ買えば、その品の柄は全部置ける
-    case 'decor-look': aim = aimLook(aim, Number(arg)); updateAim(); sfx.play('ui'); return;
-    case 'decor-cancel': endAim(); sfx.play('ui'); return;
-    // 決めた場所に置いて、島へ流し込む
-    case 'decor-put': {
-      if (!aim) return;
-      const why = whyCannotPlaceHere();
-      if (why) { walkNote(why); return; }
-      const id = aim.id;
-      // **柄は endAim の前に控える**(endAim が aim を捨てるので、
-      // あとから読むと undefined になる)
-      const kName = lookName(id, aim.look);
-      const r = placeDecor(progress, state.mode, id, decorSpot());
-      if (!r.ok) { walkNote(r.reason ?? '置けません'); return; }
-      progress = r.progress;
-      saveProgress(progress);
-      endAim();
-      syncDecor();
-      net?.setDecor(placedDecor(progress, state.mode));
-      renderBag();
-      sfx.play('ui');
-      walkNote(`${ITEM_BY_ID[id]?.icon ?? ''} ${ITEM_BY_ID[id]?.name ?? ''}`
-        + `${kName ? `(${kName})` : ''}を置いた`);
-      return;
-    }
-    // 目の前の飾りをしまう(手持ちへ戻す。捨てない)
-    case 'decor-take': {
-      const hit = walk?.atDecor;
-      if (!hit) { walkNote('しまえるものがそばにありません'); return; }
-      const mine = placedDecor(progress, state.mode);
-      const i = mine.findIndex((d) => d.id === hit.id && d.x === hit.x && d.z === hit.z);
-      if (i < 0) { walkNote('これは他の人が置いたものです'); return; }
-      const r = takeDecor(progress, state.mode, i);
-      if (!r.ok) { walkNote(r.reason ?? 'しまえません'); return; }
-      progress = r.progress;
-      saveProgress(progress);
-      syncDecor();
-      net?.setDecor(placedDecor(progress, state.mode));
-      renderBag();
-      sfx.play('ui');
-      walkNote(`${ITEM_BY_ID[r.id]?.icon ?? ''} ${ITEM_BY_ID[r.id]?.name ?? ''}をしまった`);
-      return;
-    }
     case 'walk-quests': setWalkQuests(true); return;
     case 'walk-quests-close': setWalkQuests(false); return;
     case 'walk-bag': setWalkBag(true); return;
@@ -3369,19 +2464,8 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'walk-sky-set': setSkyTime(arg); return;
-    case 'walk-map-toggle': toggleWalkMap(); return;
-    case 'walk-cast': {
-      if (!walk?.canCastDeep) return;
-      const deep = walk.toggleCastDeep();
-      sfx.play('ui');
-      updateCastButton();
-      // **何が変わるのかを毎回言う。** 「沖」とだけ出しても、何が釣れる
-      // ようになるのかが分からない(実際そう言われた)。
-      walkNote(deep
-        ? '🌊 沖へ遠投する ── 深場の魚だけが来る(港の魚は来ない)'
-        : '⚓ 港ぎわへ投げる ── いつもの魚と、その港のぬしが来る');
-      return;
-    }
+    case 'walk-map-toggle': walkMap.toggle(); return;
+    case 'walk-cast': fishing.toggleCast(); return;
     case 'walk-book': setWalkBook(true); return;
     case 'walk-book-close': setWalkBook(false); return;
     case 'walk-guide': setWalkGuide(true); return;
@@ -3430,25 +2514,12 @@ document.addEventListener('click', (e) => {
       refresh();
       return;
     // ---- 管理者の隠し口(admin.js)----
-    case 'admin-tap': adminTap(); return;
-    case 'admin-close': setAdmin(false); adminDropAsk = false; return;
+    case 'admin-tap':
+    case 'admin-close':
     case 'admin-coins':
-      progress = adminCoins(progress);
-      saveProgress(progress);
-      afterAdmin(`${COIN_ICON} 銀貨を ${GRANT} 足した`);
-      return;
     case 'admin-all':
-      progress = adminGrantAll(progress);
-      saveProgress(progress);
-      afterAdmin('🛍 店の品を全部持った');
-      return;
-    // 手放すのは戻せないので、**2回押させる**(記録を消すと同じ作法)
     case 'admin-drop':
-      if (!adminDropAsk) { adminDropAsk = true; renderAdmin(); return; }
-      adminDropAsk = false;
-      progress = adminDropAll(progress);
-      saveProgress(progress);
-      afterAdmin('↩️ 買った品を手放した');
+      admin.onAct(act);
       return;
     case 'demo': startDemo(arg, { rules: 'rules', demos: 'demos' }[screen] ?? 'title'); return;
     case 'reload-app': location.reload(); return;
@@ -3457,7 +2528,7 @@ document.addEventListener('click', (e) => {
     case 'goto-online':
       online.error = null;
       setScreen('online');
-      renderOnlinePanel();
+      onlinePanel.render();
       return;
     case 'net-create':
     case 'net-create-walk': {
@@ -3465,7 +2536,7 @@ document.addEventListener('click', (e) => {
       const name = document.getElementById('net-name')?.value.trim() || 'プレイヤー';
       online.busy = true;
       online.error = null;
-      renderOnlinePanel();
+      onlinePanel.render();
       createRoom(kind)
         .then((code) => {
           online.busy = false;
@@ -3479,7 +2550,7 @@ document.addEventListener('click', (e) => {
             ? 'サーバーに接続できませんでした'
             : e.message;
           online.error = `${why}(接続先: ${serverBase()})`;
-          renderOnlinePanel();
+          onlinePanel.render();
         });
       return;
     }
@@ -3489,7 +2560,7 @@ document.addEventListener('click', (e) => {
         .toUpperCase().replace(/[^A-Z]/g, '');
       if (code.length !== 4) {
         online.error = '合言葉は英字4文字です';
-        renderOnlinePanel();
+        onlinePanel.render();
         return;
       }
       online.busy = false;
@@ -3509,7 +2580,7 @@ document.addEventListener('click', (e) => {
       }
       online.error = null;
       ui.toast = `接続先を ${serverBase()} にしました`;
-      renderOnlinePanel();
+      onlinePanel.render();
       refresh();
       return;
     }

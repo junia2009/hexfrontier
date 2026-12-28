@@ -3,7 +3,7 @@
 // **壊れた原因そのものは静的に押さえられる**ので、ここで止める。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -72,7 +72,10 @@ test('島の帯: iPhone の幅に収まる(ボタンの数・大きさ・札の�
   assert.match(btn, /height:\s*44px/, 'アイコンのボタンの高さが 44px でない');
 
   // 上の帯に出る「✕ …」の札のうち、いちばん長いもの(釣り・弓・円卓で変わる)
-  const labels = [...main.matchAll(/'(✕[^']*)'/g)].map((m) => [...m[1]].length);
+  // 札を書き換えるのは main.js と、切り出した画面(src/ui/)
+  const ui = readdirSync(new URL('../src/ui/', import.meta.url))
+    .map((f) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), 'utf8')).join('\n');
+  const labels = [...(main + ui).matchAll(/'(✕[^']*)'/g)].map((m) => [...m[1]].length);
   assert.ok(labels.length >= 3, '✕ の札が見つからない(取り出し方が古い)');
   const longest = Math.max(...labels);
   const row = icons * 44 + (icons + 1) * gap + pad + (longest * 13 + wide * 2);
