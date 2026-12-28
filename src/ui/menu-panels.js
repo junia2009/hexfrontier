@@ -11,38 +11,54 @@ import { SPECIES } from '../minigame/species.js';
 import { setTitle } from '../progress.js';
 import { setHTML } from '../render/dom.js';
 import { islandNoteHtml } from '../render/meet-guide.js';
+import { modeListHtml, modeSegHtml } from '../render/mode-list.js';
 import { gearPanelHtml, recordsHtml } from '../render/records.js';
 import { rulesHtml } from '../render/rules-content.js';
-import { modeOptions } from '../state.js';
 import { dialogOf } from '../ui-sync.js';
 
 /** @param {App} app */
 export function createMenuPanels(app) {
   // ルール選択画面の描画(settings と連動)
+  // 主役は「どの島で遊ぶか」。相手や出目は前に決めたままのことが多いので、
+  // いまの中身を1行で見せて、変えたい人だけが開く。
+  let setupOpen = false;
   function renderSelectPanel() {
     const panel = document.getElementById('select-panel');
     if (!panel || app.screen !== 'select') return;
-    // 選択肢が4つ以上ならタイル状(2列)に畳む
+    const s = app.settings;
+    const diffs = [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']];
+    const dices = [['random', '純ランダム'], ['balanced', 'バランス']];
     /** @type {(act: string, options: string[][], current: string) => string} */
     const seg = (act, options, current) =>
-      `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
+      `<div class="seg">${options
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
         .join('')}</div>`;
+    /** @type {(options: string[][], v: string) => string} */
+    const nameOf = (options, v) => options.find((o) => o[0] === v)?.[1] ?? '';
+    const more = !setupOpen ? '' : `<div class="setup-body">
+        <div class="srow"><span>相手</span>${seg('set-cpu', [['2', '2人'], ['3', '3人']], String(s.cpuCount))}</div>
+        <div class="srow"><span>強さ</span>${seg('set-diff', diffs, s.difficulty)}</div>
+        <div class="srow"><span>出目</span>${seg('set-dice', dices, s.diceMode)}</div>
+        <div class="srow"><span>BGM</span>${seg('set-bgm', [['on', 'オン'], ['off', 'オフ']], s.bgm ? 'on' : 'off')}</div>
+        <div class="srow"><span>効果音</span>${seg('set-sfx', [['on', 'オン'], ['off', 'オフ']], s.sfx ? 'on' : 'off')}</div>
+        <div class="srow"><span>シード</span><input id="seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${s.seed}"></div>
+        <div class="srow"><span>見た目</span>
+          <button class="gear-open" data-act="goto-gear">${gearLine(app.progress)}</button></div>
+        <div class="row end"><button data-act="goto-rules:setup">選択肢の説明</button></div>
+      </div>`;
+    // シードを入れたまま閉じると、同じ島ばかり出る理由が分からなくなる
+    const seed = String(s.seed ?? '').trim() ? '・シード指定' : '';
     panel.innerHTML = `
-      <h3>ゲーム設定</h3>
-      <div class="srow"><span>ルール</span>${seg('set-mode', modeOptions(), app.settings.mode)}</div>
-      <div class="srow"><span>CPU</span>${seg('set-cpu', [['2', '2体'], ['3', '3体']], String(app.settings.cpuCount))}</div>
-      <div class="srow"><span>強さ</span>${seg('set-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], app.settings.difficulty)}</div>
-      <div class="srow"><span>出目</span>${seg('set-dice', [['random', '純ランダム'], ['balanced', 'バランス']], app.settings.diceMode)}</div>
-      <div class="srow"><span>BGM</span>${seg('set-bgm', [['on', '🔊 オン'], ['off', '🔇 オフ']], app.settings.bgm ? 'on' : 'off')}</div>
-      <div class="srow"><span>効果音</span>${seg('set-sfx', [['on', '🔔 オン'], ['off', '🔕 オフ']], app.settings.sfx ? 'on' : 'off')}</div>
-      <div class="srow"><span>シード</span><input id="seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${app.settings.seed}"></div>
-      <div class="srow"><span>見た目</span>
-        <button class="gear-open" data-act="goto-gear">${gearLine(app.progress)}</button></div>
-      <div class="row end">
-        <button data-act="goto-rules:setup">選択肢の説明</button>
-        <button data-act="goto-title">← タイトル</button>
-        <button class="primary" data-act="start-game">ゲーム開始</button>
+      <h3>どの島で遊ぶ?</h3>
+      ${modeListHtml('set-mode', s.mode)}
+      <div class="setup-more ${setupOpen ? 'open' : ''}">
+        <button class="setup-line" data-act="setup-more" aria-expanded="${setupOpen}">
+          <span>相手${s.cpuCount}人・${nameOf(diffs, s.difficulty)}・出目は${nameOf(dices, s.diceMode)}${seed}</span>
+          <small>${setupOpen ? '閉じる' : '変える'}</small></button>${more}
+      </div>
+      <div class="setup-go">
+        <button data-act="goto-title">戻る</button>
+        <button class="primary" data-act="start-game">この島ではじめる</button>
       </div>`;
   }
 
@@ -50,7 +66,7 @@ export function createMenuPanels(app) {
   // 「盤まわり ›」だけだと、中に何があるのか・いま何なのかが分からない
   /** @param {Progress} p */
   function gearLine(p) {
-    return `${SLOT_IDS.map((s) => gearOf(p, s)?.icon ?? '').join(' ')} 盤まわり ›`;
+    return `${SLOT_IDS.map((s) => gearOf(p, s)?.icon ?? '').join(' ')} 盤まわりを選ぶ`;
   }
 
   // あそびかたの一覧。**台本は動的に読む** ── demo/script.js はルール
@@ -141,7 +157,7 @@ export function createMenuPanels(app) {
     // ひとりで歩くときは「自分の見た目を決めてから出る」ほうが自然)
     setHTML(panel, `
       <h3>島を歩く</h3>
-      <div class="srow"><span>島</span>${seg('walkset-mode', modeOptions(), walkSetup.mode)}</div>
+      <div class="srow"><span>島</span>${modeSegHtml('walkset-mode', walkSetup.mode)}</div>
       ${islandNoteHtml(walkSetup.mode)}
       <div class="srow"><span>すがた</span>${seg('walkset-look',
         SPECIES.map((sp) => [String(sp.id), `${sp.icon} ${sp.label}`]), String(app.myLook))}</div>
@@ -235,6 +251,12 @@ export function createMenuPanels(app) {
    */
   function onAct(act, arg) {
     switch (act) {
+      case 'setup-more':
+        setupOpen = !setupOpen;
+        app.refresh();
+        // 小さい画面では中身が「はじめる」の下に隠れるので、開いたところまで送る
+        if (setupOpen) document.querySelector('.setup-more')?.scrollIntoView({ block: 'start' });
+        return true;
       case 'goto-select': app.setScreen('select'); return true;
       case 'goto-gear': app.setScreen('gear'); return true;
       case 'goto-demos': app.setScreen('demos'); return true;

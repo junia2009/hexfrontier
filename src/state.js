@@ -58,13 +58,14 @@ export function zeroResources() {
 // 一覧を持っていると、モードを足したときに必ずどこかが取り残される
 // (実際、以前は同じ配列が6か所に散らばっていた)。
 // 並び順がそのまま画面の並び順になる。
-/** @type {{ id: Mode, label: string, note: string }[]} */
+// label は狭いところ、name と desc は選ぶ画面(render/mode-list.js)で使う。
+/** @type {{ id: Mode, label: string, name: string, desc: string }[]} */
 export const MODES = [
-  { id: 'base', label: '基本', note: '基本ルール' },
-  { id: 'cak', label: '都市と騎士', note: '都市と騎士' },
-  { id: 'dragon', label: '🐉ドラゴン', note: 'ドラゴンの巣' },
-  { id: 'fish', label: '🐟漁師', note: '漁師たち' },
-  { id: 'sea', label: '⛵航海者', note: '航海者たち。盤が半径4に広がり海と船が入る' },
+  { id: 'base', label: '基本', name: '基本の島', desc: '道と町を広げる。最初はここ' },
+  { id: 'cak', label: '都市と騎士', name: '都市と騎士', desc: '騎士を立て、蛮族を防ぐ' },
+  { id: 'dragon', label: 'ドラゴン', name: 'ドラゴンの島', desc: '竜が焼いた土地は実らない' },
+  { id: 'fish', label: '漁師', name: '漁師たち', desc: '魚を集めて、資源や道に替える' },
+  { id: 'sea', label: '航海者', name: '航海者たち', desc: '船で海を渡り、新しい島へ' },
 ];
 export const MODE_IDS = MODES.map((m) => m.id);
 /**
@@ -72,8 +73,6 @@ export const MODE_IDS = MODES.map((m) => m.id);
  * @returns {m is Mode}
  */
 export const isMode = (m) => MODE_IDS.includes(m);
-// 画面の seg() が欲しい形([id, ラベル] の並び)
-export const modeOptions = () => MODES.map((m) => [m.id, m.label]);
 
 // humanIndex: 人間プレイヤーの位置(-1 なら全員CPU、セルフプレイ用)
 // mode: MODES の id のどれか

@@ -27,7 +27,7 @@ import { COMMODITIES, COM_JP, PROGRESS_CARDS, diplomatMovable, weddingGiftSize }
 import { FISH_USES, fishCount, hasOldShoe, shoeTargets } from '../rules/fish.js';
 import { tradeRate } from '../rules/trade.js';
 import { computePoints } from '../rules/victory.js';
-import { DEV_JP, RESOURCES, RES_JP, modeOptions } from '../state.js';
+import { DEV_JP, RESOURCES, RES_JP } from '../state.js';
 import { entriesOf } from '../typed.js';
 import { avatarSvg } from './avatars.js';
 import { PLAYER_COLORS } from './board-render.js';
@@ -36,6 +36,8 @@ import {
   COM_ICON, DEV_DESC, DEV_ICON, DICE_TOTALS, HUMAN, RES_ICON, TRACK_ICON,
   cardCount, cardIcon, cardJp, contextOf, devPlayableWhy, diceCountOf, isSpectator, playerTitle, progressPlayable, rollTotal,
 } from './hud-common.js';
+import { icon } from './icons.js';
+import { modeSegHtml } from './mode-list.js';
 
 // 出目の記録。2〜12 が何回出たかを棒グラフで出す。
 /** @param {GameState} state */
@@ -60,8 +62,8 @@ function diceLogHtml(state) {
     <p>これまで<b>${rolls}回</b>ふりました(7は<b>${seven}回</b>)。</p>
     <div class="dchart">${bars}</div>
     <p><small>${state.diceMode === 'balanced'
-      ? '⚖️ バランスダイス: 36通りの山札から引いています'
-      : '🎰 純ランダム: 毎回ゼロから2個振っています'}</small></p>
+      ? 'バランスダイス: 36通りの山札から引いています'
+      : '純ランダム: 毎回ゼロから2個振っています'}</small></p>
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
 }
 
@@ -118,7 +120,7 @@ function dlgTrade(state, ui, d, p) {
         相手が持っているかは分かりません。</small></p>
       <div class="row end">
         <button class="primary" data-act="pt-offer" ${err ? 'disabled' : ''} title="${err ?? ''}">
-          🤝 全員に提案<span class="stock ${left === 0 ? 'out' : ''}">${left}</span></button>
+          全員に提案<span class="stock ${left === 0 ? 'out' : ''}">${left}</span></button>
         <button data-act="dialog-cancel">閉じる</button>
       </div>`;
   }
@@ -154,8 +156,8 @@ function dlgFish(state, ui, d, p) {
   const n = fishCount(p);
   const tokens = (p.fish ?? [])
     .map((t) => (t === 'shoe'
-      ? '<span class="pick tchip">👞 古い靴</span>'
-      : `<span class="pick tchip sel"><span class="picon">🐟</span>${t}匹</span>`))
+      ? '<span class="pick tchip">古い靴</span>'
+      : `<span class="pick tchip sel"><span class="picon">${icon('fish')}</span>${t}匹</span>`))
     .join('');
   const head = `<h3>魚トークン(${n}匹)</h3><div class="row">${tokens || '<small>まだ持っていません</small>'}</div>`;
   const back = '<div class="row end"><button data-act="fish-back">← 戻る</button></div>';
@@ -196,7 +198,7 @@ function dlgFish(state, ui, d, p) {
     .map(([key, u]) => {
       const err = reason(key);
       return `<div class="drow fishuse">
-        <span>🐟×${u.cost} <b>${u.jp}</b><small>${err ?? u.desc}</small></span>
+        <span>${icon('fish')}×${u.cost} <b>${u.jp}</b><small>${err ?? u.desc}</small></span>
         <button data-act="fish-use:${key}" ${err ? 'disabled' : ''} title="${err ?? ''}">使う</button>
       </div>`;
     })
@@ -210,7 +212,7 @@ function dlgFish(state, ui, d, p) {
         <span class="chip">${avatarSvg(id)}</span>${state.players[id].name}
         <small>${computePoints(state, id)}点</small></button>`)
       .join('');
-    shoe = `<p>👞 古い靴(勝利に必要な点数+1)</p>
+    shoe = `<p>古い靴(勝利に必要な点数+1)</p>
       <div class="row">${btns || '<small>自分と同点以上の相手がいないので、いまは渡せません</small>'}</div>`;
   }
   return `${head}
@@ -266,9 +268,9 @@ function dlgDiplomat(state, ui, d, p) {
     自分の道を別の場所へ無料で移し替えられます。</p>
     <div class="row">
       <button class="pick" data-act="diplo:remove">
-        <span class="picon">🚧</span>道を撤去</button>
+        <span class="picon">${icon('road')}</span>道を撤去</button>
       <button class="pick" data-act="diplo:move" ${canMove ? '' : 'disabled'}>
-        <span class="picon">🎒</span>自分の道を移設</button>
+        <span class="picon">${icon('move')}</span>自分の道を移設</button>
     </div>
     <div class="row end"><button data-act="dialog-cancel">やめる</button></div>`;
 }
@@ -399,7 +401,7 @@ function dlgImprove(state, ui, d, p) {
     const metroVid = state.metropolis[t];
     const metroMark =
       metroVid != null
-        ? `<small>🏙 ${state.players[state.buildings[metroVid]?.player]?.name ?? ''}</small>`
+        ? `<small>メトロポリス: ${state.players[state.buildings[metroVid]?.player]?.name ?? ''}</small>`
         : '';
     return `<div class="drow improve">
       <span>${TRACK_ICON[t]} ${TRACK_JP[t]} <b>Lv${lv}</b> ${cells} ${metroMark}
@@ -434,10 +436,10 @@ function dlgKnight(state, ui, d, p) {
     `<button data-act="${act}:${d.vertexId}" title="${title}">${label}</button>`;
   return `<h3>騎士 Lv${k.level}(${k.active ? '活性' : '不活性'})</h3>
     <div class="row">
-      ${!k.active ? btn('knight-activate', '🌾 活性化', '小麦1') : ''}
-      ${k.level < 3 ? btn('knight-promote', '⬆ 昇格', '羊毛1・鉱石1。Lv3は政治Lv3が必要') : ''}
-      ${k.active ? btn('knight-move', '👣 移動', '道づたいに移動(移動後は不活性)') : ''}
-      ${k.active ? btn('knight-chase', '🥷 盗賊を追い払う', '隣接ヘックスの盗賊を移動させる') : ''}
+      ${!k.active ? btn('knight-activate', '活性化', '小麦1') : ''}
+      ${k.level < 3 ? btn('knight-promote', '昇格', '羊毛1・鉱石1。Lv3は政治Lv3が必要') : ''}
+      ${k.active ? btn('knight-move', '移動', '道づたいに移動(移動後は不活性)') : ''}
+      ${k.active ? btn('knight-chase', '盗賊を追い払う', '隣接ヘックスの盗賊を移動させる') : ''}
     </div>
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
 }
@@ -577,7 +579,7 @@ function dlgSteal(state, ui, d, p) {
     return `<button class="pick" data-act="steal:${t}" style="--pc:${PLAYER_COLORS[t]}">
       <span class="chip">${avatarSvg(t)}</span>${tp.name}<small>手札${totalCards(tp)}枚</small></button>`;
   }).join('');
-  const head = d.pirate ? '🏴‍☠️ 海賊で誰から奪いますか?' : '🥷 誰から奪いますか?';
+  const head = d.pirate ? '海賊で誰から奪いますか?' : '誰から奪いますか?';
   return `<h3>${head}</h3><div class="row">${btns}</div>`;
 }
 
@@ -635,10 +637,10 @@ function dlgSettings(state, ui, d, p) {
       .join('')}</div>`;
   return `<h3>設定</h3>
     <div class="srow"><span>表示</span>${seg('set-view', [['3d', '3D'], ['2d', '2D']], s.view)}</div>
-    <div class="srow"><span>モード</span>${seg('set-mode', modeOptions(), s.mode)}</div>
+    <div class="srow"><span>モード</span>${modeSegHtml('set-mode', s.mode)}</div>
     <div class="srow"><span>CPU</span>${seg('set-cpu', [['2', '2体'], ['3', '3体']], String(s.cpuCount))}</div>
-    <div class="srow"><span>BGM</span>${seg('set-bgm', [['on', '🔊 オン'], ['off', '🔇 オフ']], s.bgm ? 'on' : 'off')}</div>
-    <div class="srow"><span>効果音</span>${seg('set-sfx', [['on', '🔔 オン'], ['off', '🔕 オフ']], s.sfx ? 'on' : 'off')}</div>
+    <div class="srow"><span>BGM</span>${seg('set-bgm', [['on', 'オン'], ['off', 'オフ']], s.bgm ? 'on' : 'off')}</div>
+    <div class="srow"><span>効果音</span>${seg('set-sfx', [['on', 'オン'], ['off', 'オフ']], s.sfx ? 'on' : 'off')}</div>
     <div class="srow"><span>シード</span><input id="seed-input" inputmode="numeric" placeholder="空欄でランダム" value="${s.seed}"></div>
     <p>モード・CPU・シードは「新しいゲーム」開始時に反映されます</p>
     <div class="row end">
@@ -674,7 +676,7 @@ function dlgDevInfo(state, ui, d, p) {
   const why = devPlayableWhy(state, card);
   return `<h3>${DEV_ICON[card.type]} ${DEV_JP[card.type]}</h3>
     <p>${DEV_DESC[card.type]}</p>
-    ${why ? `<p><small>⏳ ${why}</small></p>` : ''}
+    ${why ? `<p><small>${why}</small></p>` : ''}
     <div class="row end">
       <button class="primary" data-act="dev-use:${d.index}" ${why ? 'disabled' : ''}>使う</button>
       <button data-act="dialog-cancel">閉じる</button>
@@ -691,7 +693,7 @@ function dlgProgInfo(state, ui, d, p) {
   const card = p.progressCards[d.index];
   if (!card) return '';
   const def = PROGRESS_CARDS[card.id];
-  const deckJp = { trade: '🧵 交易', politics: '🪙 政治', science: '📜 科学' };
+  const deckJp = { trade: '交易', politics: '政治', science: '科学' };
   const playable = progressPlayable(state, card);
   const why = playable
     ? ''
@@ -703,7 +705,7 @@ function dlgProgInfo(state, ui, d, p) {
   return `<h3>${def.icon} ${def.name}</h3>
     <p><span class="badge">${deckJp[def.deck]}</span>${def.preRoll ? ' <span class="badge">ロール前</span>' : ''}</p>
     <p>${def.desc}</p>
-    ${why ? `<p><small>⏳ ${why}</small></p>` : ''}
+    ${why ? `<p><small>${why}</small></p>` : ''}
     <div class="row end">
       <button class="primary" data-act="prog-use:${d.index}" ${playable ? '' : 'disabled'}>使う</button>
       <button data-act="dialog-cancel">閉じる</button>
@@ -733,7 +735,7 @@ function dlgWinner(state, ui, d, p) {
     .map((pl) => ({ pl, pts: computePoints(state, pl.id, { includeHidden: true }) }))
     .sort((a, b) => b.pts - a.pts)
     .map(({ pl, pts }, i) => `<div class="wrow" style="--pc:${PLAYER_COLORS[pl.id]}">
-      <span>${i === 0 ? '🏆' : `${i + 1}位`}</span><span class="chip">${avatarSvg(pl.id)}</span>
+      <span>${i === 0 ? '1位' : `${i + 1}位`}</span><span class="chip">${avatarSvg(pl.id)}</span>
       <span class="pname">${pl.name}${
         pl.id === HUMAN && playerTitle ? `<span class="ptitle">〈${playerTitle}〉</span>` : ''
       }</span><b>${pts}点</b></div>`)
@@ -747,14 +749,14 @@ function dlgWinner(state, ui, d, p) {
   const got = shown
     .map((a) => `<div class="ach new"><span class="aicon">${a.icon}</span>
       <span><b>${a.name}</b><small>${a.desc}</small></span></div>`)
-    .join('') + (rest > 0 ? `<div class="ach new"><span class="aicon">🎖</span>
-      <span><b>ほか${rest}件</b><small>「🎖 実績」で確認できます</small></span></div>` : '');
+    .join('') + (rest > 0 ? `<div class="ach new"><span class="aicon">${icon('cup')}</span>
+      <span><b>ほか${rest}件</b><small>「実績」で確認できます</small></span></div>` : '');
   return `<h3 class="win-title">${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!</h3>
     ${rows}
-    ${got ? `<p class="ach-head">🎉 実績を解除しました</p>${got}` : ''}
+    ${got ? `<p class="ach-head">実績を解除しました</p>${got}` : ''}
     <div class="row end">
       <button data-act="goto-records:${all.length ? 'ach' : 'stats'}">
-        ${all.length ? '🎖 実績' : '📊 戦績'}</button>
+        ${all.length ? '実績' : '戦績'}</button>
       ${isSpectator() ? '' : '<button data-act="new-game">もう一度</button>'}
       <button class="primary" data-act="goto-title">タイトルへ</button>
     </div>`;
@@ -876,8 +878,8 @@ function dlgProgDice(state, ui, d, p) {
     .map((n) => `<button class="pick ${cls} ${sel === n ? 'sel' : ''}" data-act="${act}:${n}">${n}</button>`)
     .join('');
   return `${head}
-    <p>🔴 赤ダイス(小さいほど進歩カードが出やすい)</p><div class="row">${dieRow('pdice-r', d.red, 'die-red')}</div>
-    <p>🟡 黄ダイス</p><div class="row">${dieRow('pdice-y', d.yellow, 'die-yellow')}</div>
+    <p>赤ダイス(小さいほど進歩カードが出やすい)</p><div class="row">${dieRow('pdice-r', d.red, 'die-red')}</div>
+    <p>黄ダイス</p><div class="row">${dieRow('pdice-y', d.yellow, 'die-yellow')}</div>
     <div class="row end">
       <button class="primary" data-act="pdice-confirm" ${d.red && d.yellow ? '' : 'disabled'}>この出目にする</button>
       ${cancel}

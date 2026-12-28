@@ -7,13 +7,14 @@
 /** @import { App } from '../app.d.ts' */
 /** @import { LobbyInfo } from '../types.d.ts' */
 
-import { modeOptions } from '../state.js';
 import { PLAYER_COLORS } from '../render/board-render.js';
 import { meetFor } from '../minigame/meets.js';
 import { WALK_SEATS } from '../minigame/remote-st.js';
 import { SPECIES, speciesById } from '../minigame/species.js';
 import { savedName, serverBase } from '../net/client.js';
 import { inputEl } from '../render/dom.js';
+import { icon } from '../render/icons.js';
+import { modeSegHtml } from '../render/mode-list.js';
 
 /** @param {App} app */
 export function createOnlinePanel(app) {
@@ -28,7 +29,7 @@ export function createOnlinePanel(app) {
   function renderOnlinePanel() {
     const panel = document.getElementById('online-panel');
     if (!panel || app.screen !== 'online') return;
-    const err = app.online.error ? `<div class="net-err">⚠️ ${app.online.error}</div>` : '';
+    const err = app.online.error ? `<div class="net-err">${app.online.error}</div>` : '';
     // 再描画で入力中の文字が消えないように退避する
     const typed = {
       name: inputEl('net-name')?.value,
@@ -47,32 +48,30 @@ export function createOnlinePanel(app) {
     if (!app.online.lobby) {
       panel.innerHTML = `
         <h3>オンライン</h3>
-        <div class="net-note">部屋を作ると合言葉が出ます。それを友達に伝えて集まります。</div>
         <div class="srow"><span>名前</span>
           <input id="net-name" maxlength="12" placeholder="あなたの名前" value="${savedName()}"></div>
-        <div class="net-note">🎲 <b>対戦</b> ── 最大4人。空いた席はCPUが埋めます。</div>
-        <div class="row end">
-          <button class="primary" data-act="net-create" ${app.online.busy ? 'disabled' : ''}>対戦の部屋を作る</button>
+        <h4>部屋を作る</h4>
+        <div class="net-make">
+          <button data-act="net-create" ${app.online.busy ? 'disabled' : ''}>${icon('hex')}<b>対戦</b>
+            <small>最大4人。空席はCPU</small></button>
+          <button data-act="net-create-walk" ${app.online.busy ? 'disabled' : ''}>${icon('walk')}<b>散策</b>
+            <small>最大${WALK_SEATS}人で島を歩く</small></button>
         </div>
-        <div class="net-note">🚶 <b>散策</b> ── 最大${WALK_SEATS}人で同じ島を歩きます(対戦なし)。</div>
-        <div class="row end">
-          <button class="primary" data-act="net-create-walk" ${app.online.busy ? 'disabled' : ''}>散策の部屋を作る</button>
-        </div>
-        <div class="net-note">友達が作った部屋には、教わった合言葉で入れます。
-          対戦は、席に着かず<b>観戦</b>だけもできます(始まったあとでも入れます)。</div>
+        <h4>友達の部屋に入る</h4>
         <div class="srow"><span>合言葉</span>
-          <input id="net-code" maxlength="4" placeholder="ABCD" style="text-transform:uppercase"></div>
-        <div class="row end">
+          <input id="net-code" class="code-in" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off"></div>
+        <div class="setup-go">
           <button data-act="net-watch" ${app.online.busy ? 'disabled' : ''}>観戦する</button>
-          <button data-act="net-join" ${app.online.busy ? 'disabled' : ''}>この部屋に入る</button>
+          <button class="primary" data-act="net-join" ${app.online.busy ? 'disabled' : ''}>参加する</button>
         </div>
+        <div class="net-note">観戦は席に着かずに見るだけです。対戦が始まったあとでも入れます。</div>
         ${err}
         ${app.online.error ? `
           <div class="net-note">サーバーの場所が違う場合はここで変更できます</div>
           <div class="srow"><span>サーバー</span>
             <input id="net-server" placeholder="https://....workers.dev" value="${serverBase()}"></div>
           <div class="row end"><button data-act="net-server-save">接続先を保存</button></div>` : ''}
-        <div class="row end"><button data-act="goto-title">← タイトル</button></div>`;
+        <div class="row end"><button data-act="goto-title">タイトルへ戻る</button></div>`;
       restore();
       return;
     }
@@ -103,14 +102,14 @@ export function createOnlinePanel(app) {
     const watching = app.session.isWatching();
     const watchers = lb.watchers ?? [];   // 古い版のサーバーは送ってこない
     panel.innerHTML = `
-      <h3>${watching ? '👀 観戦の待機中' : '🌐 待機中'}</h3>
+      <h3>${watching ? '観戦の待機中' : '待機中'}</h3>
       <div class="code-box">
         <div class="code">${lb.code}</div>
         <small>この合言葉を友達に伝えてください</small>
       </div>
       <div class="seat-list">${seats}</div>
-      ${watchers.length ? `<div class="net-note">👀 観戦 ${watchers.length}人: ${watchers.join('・')}</div>` : ''}
-      <div class="srow"><span>ルール</span>${seg('net-mode', modeOptions(), lb.settings.mode, !host)}</div>
+      ${watchers.length ? `<div class="net-note">観戦 ${watchers.length}人: ${watchers.join('・')}</div>` : ''}
+      <div class="srow"><span>ルール</span>${modeSegHtml('net-mode', lb.settings.mode, !host)}</div>
       <div class="srow"><span>空席</span>${seg('net-fill', [['on', 'CPUで埋める'], ['off', '人だけ']], lb.settings.cpuFill ? 'on' : 'off', !host)}</div>
       ${lb.settings.cpuFill ? `<div class="srow"><span>強さ</span>${seg('net-diff', [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], lb.settings.difficulty, !host)}</div>` : ''}
       <div class="srow"><span>出目</span>${seg('net-dice', [['random', '純ランダム'], ['balanced', 'バランス']], lb.settings.diceMode ?? 'random', !host)}</div>
@@ -158,9 +157,9 @@ export function createOnlinePanel(app) {
       <div class="seat-list">${seats}</div>
       <div class="srow"><span>すがた</span>${seg('net-look',
         SPECIES.map((sp) => [String(sp.id), `${sp.icon} ${sp.label}`]), String(app.myLook), false)}</div>
-      <div class="srow"><span>島</span>${seg('net-mode', modeOptions(), lb.settings.mode, !host)}</div>
+      <div class="srow"><span>島</span>${modeSegHtml('net-mode', lb.settings.mode, !host)}</div>
       <div class="net-note meet-note">${meetFor(lb.settings.mode)
-        ? `🎪 この島では <b>${meetFor(lb.settings.mode).name}</b> が開けます(中心の受付から)`
+        ? `この島では <b>${meetFor(lb.settings.mode).name}</b> が開けます(中心の受付から)`
         : 'この島に受付はありません。ただ歩いて、港で釣りができます。'}</div>
       <div class="row center"><button data-act="goto-rules:meets">集まりのあそびかた</button></div>
       <div class="net-status ${app.online.status}"><span class="dot"></span>${STATUS_JP[app.online.status] ?? ''}</div>
@@ -195,7 +194,7 @@ export function createOnlinePanel(app) {
       // 札は題字と右のボタンの間に1行で収める。つながっていることは緑の点で分かるので、
       // 観戦の人数を出すときは「接続済み」を省く
       const status = watchers && app.online.status === 'online'
-        ? `👀${watchers}` : STATUS_JP[app.online.status] ?? '';
+        ? `観戦${watchers}人` : STATUS_JP[app.online.status] ?? '';
       // 観戦だけが残ると進行が止まる。止まった理由が分かるようにする
       const paused = lb?.phase === 'playing' && !lb.seats.some((s) => s.online);
       const who = app.session.isWatching()

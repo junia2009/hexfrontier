@@ -1921,7 +1921,7 @@
     border-radius: 10px; padding: 9px 11px;
   }
   .mg-solo .mg-dim { color: var(--dim); font-size: 11.5px; }
-  .mg-solo b { color: var(--accent2); }
+  .mg-solo b { color: var(--head); }
   /* あそびかた(集まり)。箇条書きと、大富豪の「入れるルール」の一覧 */
   .mg-list { padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
   .mg-note {
@@ -2081,10 +2081,48 @@
   .srow { display: flex; align-items: center; gap: 10px; }
   .srow > span { width: 64px; color: var(--dim); font-size: 13px; flex: none; }
   .srow input {
-    flex: 1; background: var(--well); color: var(--text);
+    flex: 1; min-width: 0; background: var(--well); color: var(--text);
     border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; font-size: 14px;
   }
+  /* どの島で遊ぶか(render/mode-list.js) */
+  .micon { display: inline-flex; vertical-align: -0.2em; color: var(--mc, currentColor); }
+  .m-base { --mc: #2a7f5f; } .m-cak { --mc: #6a55a0; } .m-dragon { --mc: #c8402f; }
+  .m-fish { --mc: #2a6fae; } .m-sea { --mc: #0b7f8a; }
+  .mlist { display: grid; gap: 7px; }
+  .mrow {
+    display: flex; align-items: center; gap: 13px; width: 100%;
+    padding: 10px 13px; text-align: left; white-space: normal;
+  }
+  .mrow .ic { width: 30px; height: 30px; }
+  .mtext { flex: 1; min-width: 0; }
+  .mtext b { display: block; font-size: 16px; font-weight: 800; }
+  .mtext small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--dim); line-height: 1.4; }
+  .mgoal { font-size: 12.5px; font-weight: 400; color: var(--dim); white-space: nowrap; }
+  /* 選んだ島は塗らずに太い紺の枠。絵の色で見分けるので、塗ると絵が沈む */
+  .mrow.sel { box-shadow: 0 0 0 2px var(--btn-line); background: var(--wash2); }
+  .mseg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .mseg button.sel .micon { color: inherit; }
+  .setup-more { border: 1px solid var(--line); border-radius: var(--r); }
+  .setup-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; padding: 11px 13px; border: none; background: none; text-align: left; white-space: normal;
+  }
+  .setup-line small { font-weight: 400; color: var(--dim); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+  .setup-body { display: grid; gap: 10px; padding: 4px 13px 13px; }
+  .setup-go { display: flex; gap: 8px; }
+  .setup-go button { padding: 14px 18px; font-size: 14.5px; }
+  .setup-go .primary { flex: 1; font-size: 17px; font-weight: 800; }
+  /* はじめるボタンは、中を開いて長くなっても下に貼りつけておく */
+  #select-panel { max-height: 94dvh; overflow-y: auto; padding-bottom: 0; }
+  #select-panel .setup-go { position: sticky; bottom: 0; z-index: 2; padding: 4px 2px 18px; background: var(--sheet-flat); }
   /* ---------- オンライン対戦 ---------- */
+  #online-panel h4 { font-size: 14px; color: var(--head); margin-top: 4px; }
+  .net-make { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .net-make button { display: grid; justify-items: center; gap: 4px; padding: 13px 6px; white-space: normal; }
+  .net-make .ic { width: 28px; height: 28px; }
+  .net-make b { font-size: 16px; }
+  .net-make small { font-size: 11.5px; font-weight: 400; color: var(--dim); }
+  .srow input.code-in { text-transform: uppercase; letter-spacing: 0.3em; font-weight: 700; font-size: 17px; }
   .code-box {
     text-align: center; background: var(--well);
     border: 1px solid var(--line); border-radius: 12px; padding: 12px 10px;

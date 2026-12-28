@@ -11,7 +11,6 @@
 /** @typedef {{ shelf?: string | null, open?: string | null }} ShopView */
 /** @typedef {ReturnType<typeof import('../market.js').marketBoard>[number]} MarketRow */
 /** @import { FishKind } from '../island.d.ts' */
-/** @import { Mode } from '../types.d.ts' */
 /** @import { ShopItem, SlotDef } from '../render.d.ts' */
 
 import {
@@ -30,11 +29,7 @@ import { dayLabel, questWhere } from '../quests.js';
 import { bandOf } from '../market.js';
 import { SLOTS, gearOf } from '../gear.js';
 import { gearSwatch } from './gear-swatch.js';
-
-/** @type {Record<Mode, string>} */
-const MODE_ICON = {
-  base: '⬡', cak: '🏰', dragon: '🐉', fish: '🐟', sea: '⛵',
-};
+import { modeIcon } from './mode-list.js';
 
 // 釣り図鑑。まだ釣っていないものは「?」で伏せる ── 何がいるか全部見えていると、
 // 港をめぐって探す楽しみが無くなる。等級だけは色で分かるようにしておく。
@@ -126,7 +121,7 @@ function statsTable(stats) {
     const m = stats.byMode[mode];
     const r = winRate(m);
     return `<tr>
-      <td>${MODE_ICON[mode]} ${MODE_JP[mode]}</td>
+      <td>${modeIcon(mode)} ${MODE_JP[mode]}</td>
       <td>${m.played ? `${m.won}/${m.played}` : dash}</td>
       <td>${r == null ? dash : `${r}%`}</td>
       <td>${num(m.bestPoints, '点')}</td>
@@ -279,7 +274,7 @@ export function recordsHtml(progress, { tab = 'stats', selected = null, confirmi
     <div class="panel-scroll">${body}</div>
     ${dock}
     ${confirmingClear
-      ? `<p class="ach-head">⚠️ 戦績も実績も称号も全て消えます。元には戻せません。</p>
+      ? `<p class="ach-head">戦績も実績も称号も全て消えます。元には戻せません。</p>
          <div class="row end rules-close">
            <button data-act="records-clear-do">消す</button>
            <button class="primary" data-act="records-clear-cancel">やめる</button>

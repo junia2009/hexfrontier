@@ -6,7 +6,7 @@
 /** @import { Cost, GameState, Pid, Piece, UiState } from '../types.d.ts' */
 
 import { PIECE_LIMITS } from '../rules/build.js';
-import { RESOURCES, RES_JP, DEV_JP, modeOptions } from '../state.js';
+import { RESOURCES, RES_JP, DEV_JP } from '../state.js';
 import { COSTS, WALL_COST, canAfford, piecesLeft, totalCards, wallsLeft } from '../rules/build.js';
 import { computePoints, pointsToWin } from '../rules/victory.js';
 import { tradeRate } from '../rules/trade.js';
@@ -82,14 +82,14 @@ function renderPlayers(state, ui) {
         state.longestRoad.player === p.id ? '<span class="badge">最長交易路</span>' : '',
         !cak && state.largestArmy.player === p.id ? '<span class="badge">最大騎士力</span>' : '',
         metro > 0 ? `<span class="badge">メトロポリス×${metro}</span>` : '',
-        cak && p.defenderPoints > 0 ? `<span class="badge">🛡×${p.defenderPoints}</span>` : '',
-        p.treasures > 0 ? `<span class="badge">💎×${p.treasures}</span>` : '',
+        cak && p.defenderPoints > 0 ? `<span class="badge">防衛×${p.defenderPoints}</span>` : '',
+        p.treasures > 0 ? `<span class="badge">財宝×${p.treasures}</span>` : '',
         // 魚トークンは場に公開して置くもの。全員ぶん見えてよい
-        fishCount(p) > 0 ? `<span class="badge">🐟×${fishCount(p)}</span>` : '',
-        hasOldShoe(p) ? '<span class="badge">👞 古い靴</span>' : '',
+        fishCount(p) > 0 ? `<span class="badge">魚×${fishCount(p)}</span>` : '',
+        hasOldShoe(p) ? '<span class="badge">古い靴</span>' : '',
         // 航海者たち: 本島以外に入植した島の数(1つ+2点)
         (p.islands ?? []).filter((i) => i !== 0).length > 0
-          ? `<span class="badge">🏝×${(p.islands ?? []).filter((i) => i !== 0).length}</span>`
+          ? `<span class="badge">新しい島×${(p.islands ?? []).filter((i) => i !== 0).length}</span>`
           : '',
       ].join('');
       // 残りコマは全員ぶん公開情報(盤上を数えれば分かる)。
@@ -192,7 +192,7 @@ function renderDice(state) {
  */
 function renderHand(state, ui) {
   if (isSpectator()) {
-    el('hand').innerHTML = '<div class="watch-note">👀 観戦中です。手札は全員ぶん伏せられています</div>';
+    el('hand').innerHTML = '<div class="watch-note">観戦中です。手札は全員ぶん伏せられています</div>';
     return;
   }
   const p = state.players[HUMAN];
@@ -302,9 +302,9 @@ export function controlsHtml(state, mobile) {
    * @param {string} city
    */
   const buildBtns = (road, settlement, city) => [
-    pieceBtn('mode:road', road, 'road', COSTS.road, '🪵1 🧱1'),
-    pieceBtn('mode:settlement', settlement, 'settlement', COSTS.settlement, '🪵1 🧱1 🐑1 🌾1'),
-    pieceBtn('mode:city', city, 'city', COSTS.city, '🌾2 🪨3'),
+    pieceBtn('mode:road', road, 'road', COSTS.road, '木材1 レンガ1'),
+    pieceBtn('mode:settlement', settlement, 'settlement', COSTS.settlement, '木材1 レンガ1 羊毛1 小麦1'),
+    pieceBtn('mode:city', city, 'city', COSTS.city, '小麦2 鉱石3'),
   ];
   /**
    * @param {string} knight
@@ -312,26 +312,26 @@ export function controlsHtml(state, mobile) {
    * @param {string} improve
    */
   const cakBtns = (knight, wall, improve) => [
-    btn('mode:knight', knight, myTurn && rolled && canAfford(p, KNIGHT_COSTS.build), '🐑1 🪨1(不活性で配置。各レベル2体まで)'),
+    btn('mode:knight', knight, myTurn && rolled && canAfford(p, KNIGHT_COSTS.build), '羊毛1 鉱石1(不活性で配置。各レベル2体まで)'),
     btn('mode:wall', wall, myTurn && rolled && canAfford(p, WALL_COST) && wallsLeft(state, HUMAN) > 0,
-      `🧱2(手札上限+2。残り${wallsLeft(state, HUMAN)}枚)`, wallsLeft(state, HUMAN)),
+      `レンガ2(手札上限+2。残り${wallsLeft(state, HUMAN)}枚)`, wallsLeft(state, HUMAN)),
     btn('improve-open', improve, myTurn && rolled, '商品で都市を改良'),
   ];
   const devLeft = state.bank.devDeck.length;
   /** @param {string} label */
   const devBtn = (label) =>
     btn('buy-dev', label, myTurn && rolled && canAfford(p, COSTS.devCard) && devLeft > 0,
-      devLeft > 0 ? `🐑1 🌾1 🪨1(山札の残り${devLeft}枚)` : '発展カードの山札がなくなりました', devLeft);
+      devLeft > 0 ? `羊毛1 小麦1 鉱石1(山札の残り${devLeft}枚)` : '発展カードの山札がなくなりました', devLeft);
   const dragonMode = state.mode === 'dragon';
   /** @param {string} label */
   const towerBtn = (label) =>
-    btn('mode:tower', label, myTurn && rolled && canAfford(p, TOWER_COST), '🪵1 🧱1 🪨1(隣接ヘックスの襲撃を撃退して財宝)');
+    btn('mode:tower', label, myTurn && rolled && canAfford(p, TOWER_COST), '木材1 レンガ1 鉱石1(隣接ヘックスの襲撃を撃退して財宝)');
   const seaMode = state.mode === 'sea';
   const shipsLeft = SHIP_LIMIT - Object.values(state.ships ?? {}).filter((x) => x.player === HUMAN).length;
   /** @param {string} label */
   const shipBtn = (label) =>
     btn('mode:ship', label, myTurn && rolled && canAfford(p, SHIP_COST) && shipsLeft > 0,
-      `🪵1 🐑1(海に面した辺。残り${shipsLeft}隻)`, shipsLeft);
+      `木材1 羊毛1(海に面した辺。残り${shipsLeft}隻)`, shipsLeft);
   /** @param {string} label */
   const moveShipBtn = (label) =>
     btn('mode:moveship', label,
@@ -402,7 +402,7 @@ export function statusText(state, ui) {
     if (aw.type === 'aqueduct') return '水道橋: もらう資源を選んでください';
     if (aw.type === 'moveRobber') {
       if (state.mode === 'dragon') return 'ドラゴンの移動先ヘックスを選んでください';
-      if (state.mode === 'sea') return '盗賊(陸)か 🏴‍☠️ 海賊(海)の移動先を選んでください';
+      if (state.mode === 'sea') return '盗賊(陸)か 海賊(海)の移動先を選んでください';
       return '盗賊の移動先ヘックスを選んでください';
     }
     if (aw.type === 'goldChoice') return '金鉱: もらう資源を選んでください';
@@ -427,10 +427,10 @@ export function statusText(state, ui) {
     if (aw.type === 'deserterPlace') return `騎士の配置待ち: ${waiting}`;
     if (aw.type === 'knightDisplace') return `追い出された騎士の移動先待ち: ${waiting}`;
     if (aw.type === 'merchantPick') {
-      return `👑 ${waiting}が${state.players[aw.context.target].name}の手札を覗いています`;
+      return `${waiting}が${state.players[aw.context.target].name}の手札を覗いています`;
     }
     if (aw.type === 'spyPick') {
-      return `🕵️ ${waiting}が${state.players[aw.context.target].name}の進歩カードを覗いています`;
+      return `${waiting}が${state.players[aw.context.target].name}の進歩カードを覗いています`;
     }
     if (aw.type === 'tradeOffer') {
       // 何人が応じたかはこの時点で全員に見えている情報(成立すれば公開される)
@@ -591,7 +591,7 @@ function renderStatus(state, ui) {
     <span class="msg">${statusText(state, ui)}</span>
     ${setupPieceToggle(state, ui)}
     ${roadPieceToggle(state, ui)}
-    ${confirmable ? '<button class="primary" data-act="confirm">✓ 確定</button>' : ''}
+    ${confirmable ? '<button class="primary" data-act="confirm">確定</button>' : ''}
     ${cancellable ? '<button data-act="cancel">↩ やり直す</button>' : ''}
   `;
 }

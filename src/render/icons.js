@@ -36,6 +36,10 @@ const SHAPES = {
   log: '<path d="M3 4h3v3H3zM8 4h13v3H8zM3 10.5h3v3H3zM8 10.5h13v3H8zM3 17h3v3H3zM8 17h13v3H8z"/>',
   menu: '<path d="M3 5h18v3H3zM3 11h18v3H3zM3 17h18v3H3z"/>',
   compass: '<path fill-rule="evenodd" d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm0 2.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 5l3 7-3 7-3-7z"/>',
+  cup: '<path d="M6 2h12v2h4v4c0 3-2 5-5 5-1 2-2 3-4 3v3h4v3H7v-3h4v-3c-2 0-3-1-4-3-3 0-5-2-5-5V4h4z"/>',
+  // ルール
+  hex: '<path d="M12 1 22 7v10l-10 6L2 17V7z"/>',
+  flame: '<path d="M12 1c1 5 7 7 7 14a7 7 0 0 1-14 0c0-4 3-5 3-8 2 1 3 3 3 5 2-3 2-7 1-11z"/>',
   // 入口
   play: '<path d="M5 2l15 10L5 22z"/>',
   book: '<path d="M2 4c4-1 7 0 9 2v15c-2-2-5-3-9-2zM22 4c-4-1-7 0-9 2v15c2-2 5-3 9-2z"/>',

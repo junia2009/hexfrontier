@@ -198,7 +198,7 @@ export function createBoardFx(app) {
    */
   function showTradeFx(aName, bName, give, receive) {
     tradeBanner('tradefx', `
-      <div class="tf-title">🤝 交易成立!</div>
+      <div class="tf-title">交易成立!</div>
       <div class="tf-line"><b>${aName}</b><span class="tf-items">${tradeItems(give)}</span><span class="tf-arrow">➜</span><b>${bName}</b></div>
       <div class="tf-line"><b>${aName}</b><span class="tf-arrow">⬅</span><span class="tf-items">${tradeItems(receive)}</span><b>${bName}</b></div>`);
   }
@@ -211,7 +211,7 @@ export function createBoardFx(app) {
    */
   function showTradeDenyFx(line, give, receive) {
     tradeBanner('tradefx deny', `
-      <div class="tf-title">🚫 交易は不成立</div>
+      <div class="tf-title">交易は不成立</div>
       <div class="tf-line">${line}</div>
       <div class="tf-line"><span class="tf-items">${tradeItems(give)}</span><span class="tf-arrow">⇄</span><span class="tf-items">${tradeItems(receive)}</span></div>`);
   }

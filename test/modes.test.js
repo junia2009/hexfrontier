@@ -11,8 +11,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  MODES, MODE_IDS, isMode, modeOptions, createGame,
+  MODES, MODE_IDS, isMode, createGame,
 } from '../src/state.js';
+import { modeGoal, modeIcon, modeListHtml, modeSegHtml } from '../src/render/mode-list.js';
+import { pointsToWin } from '../src/rules/victory.js';
 import { dispatch } from '../src/actions.js';
 import { chooseAction } from '../src/ai/cpu-player.js';
 
@@ -32,7 +34,7 @@ test('モード一覧: id が重複せず、ラベルが埋まっている', () 
   assert.equal(new Set(MODE_IDS).size, MODE_IDS.length, 'id が重複している');
   for (const m of MODES) {
     assert.match(m.id, /^[a-z]+$/, `id は小文字英字だけ: ${m.id}`);
-    assert.ok(m.label && m.note, `${m.id} のラベル/説明が空`);
+    assert.ok(m.label && m.name && m.desc, `${m.id} のラベル/説明が空`);
   }
   // 既存のモードが消えていないこと(消すと保存済みの設定が読めなくなる)
   for (const must of ['base', 'cak', 'dragon', 'fish', 'sea']) {
@@ -47,8 +49,18 @@ test('モード一覧: isMode は一覧のものだけを通す', () => {
   }
 });
 
-test('モード一覧: 画面用の形は [id, ラベル] の並びで、順番が一覧どおり', () => {
-  assert.deepEqual(modeOptions(), MODES.map((m) => [m.id, m.label]));
+test('モード一覧: 選ぶ画面には全部が一覧どおりに並び、勝利点はルールの正本と同じ', () => {
+  const list = modeListHtml('set-mode', 'cak');
+  const seg = modeSegHtml('net-mode', 'cak', true);
+  const ids = (html, act) => [...html.matchAll(new RegExp(`data-act="${act}:(\\w+)"`, 'g'))].map((m) => m[1]);
+  assert.deepEqual(ids(list, 'set-mode'), MODE_IDS);
+  assert.deepEqual(ids(seg, 'net-mode'), MODE_IDS);
+  assert.equal(seg.match(/disabled/g).length, MODE_IDS.length, 'ホスト以外が押せてしまう');
+  assert.equal(list.match(/aria-checked="true"/g).length, 1);
+  for (const id of MODE_IDS) {
+    assert.equal(modeGoal(id), pointsToWin(createGame({ seed: 1, mode: id })));
+    assert.ok(modeIcon(id).includes('<path'), `${id} の絵が無い`);
+  }
 });
 
 test('モード一覧: 載っているモードは全部ゲームが始まって、少し進む', () => {
@@ -102,6 +114,6 @@ test('モード一覧: 一覧を別に持ち直している場所がない', () 
   }
   assert.deepEqual(
     offenders, [],
-    `モード一覧を持ち直している場所がある。state.js の MODES / MODE_IDS / modeOptions() を使う`,
+    `モード一覧を持ち直している場所がある。state.js の MODES / MODE_IDS か render/mode-list.js を使う`,
   );
 });

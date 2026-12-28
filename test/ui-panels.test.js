@@ -12,6 +12,7 @@ import { createMeetPanel } from '../src/ui/meet-panel.js';
 import { createFishingPanel } from '../src/ui/fishing-panel.js';
 import { createArcheryPanel } from '../src/ui/archery-panel.js';
 import { createAdminPanel } from '../src/ui/admin-panel.js';
+import { createMenuPanels } from '../src/ui/menu-panels.js';
 import { createOnlinePanel } from '../src/ui/online-panel.js';
 import { createIslandPanels } from '../src/ui/island-panels.js';
 import { createIslandMeet } from '../src/ui/island-meet.js';
@@ -298,6 +299,29 @@ test('管理者の隠し口: 手放すのは2回押してから', () => {
   admin.onAct('admin-drop');
   assert.notEqual(JSON.stringify(app.progress), owned);
   assert.equal(admin.onAct('unknown'), false);
+});
+
+// ---- 対戦を始める画面 ----
+
+test('島えらび: 相手や出目は1行で見せ、「変える」で開く', () => {
+  const app = islandApp({
+    screen: 'select', progress: emptyProgress(),
+    settings: { mode: 'fish', cpuCount: 2, difficulty: 'hard', diceMode: 'balanced', seed: '', bgm: true, sfx: true },
+  });
+  const menu = createMenuPanels(app);
+  app.refresh = () => menu.renderAll();
+  document.querySelector = () => null;
+  menu.renderAll();
+  const html = () => el('select-panel').innerHTML;
+  assert.match(html(), /相手2人・強い・出目はバランス</);
+  assert.match(html(), /data-act="start-game"/);
+  assert.doesNotMatch(html(), /set-diff|seed-input/);
+  menu.onAct('setup-more');
+  assert.match(html(), /set-diff:easy/);
+  assert.match(html(), /id="seed-input"/);
+  app.settings.seed = '42';
+  menu.onAct('setup-more');
+  assert.match(html(), /シード指定/, '閉じるとシードを入れたことが分からない');
 });
 
 // ---- オンライン ----
