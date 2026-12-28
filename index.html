@@ -1954,14 +1954,21 @@
   /* タイトルは海図の表紙。島をそのまま見せて、ふちに目盛りの枠だけを回す */
   #screen-title { align-items: stretch; justify-content: stretch; background: none; }
   /* 目盛りの枠: 紙 → 紺と紙の交互 → 紙。押すのを邪魔しない */
+  /* 枠は時計やホームバーを避けた内側に引き、外は地の紺で埋める。画面の端に
+     合わせると、上はステータスバーにもぐり、iPad のホーム画面版では下に
+     地の紺が帯で残る(渡される高さがバーのぶん短い)ので、ずれて見える */
   #screen-title::before, #screen-title::after {
-    content: ''; position: fixed; inset: 0; pointer-events: none;
+    --f: 0px;
+    content: ''; position: fixed; pointer-events: none;
+    inset: calc(var(--f) + env(safe-area-inset-top, 0px)) calc(var(--f) + env(safe-area-inset-right, 0px))
+      calc(var(--f) + env(safe-area-inset-bottom, 0px)) calc(var(--f) + env(safe-area-inset-left, 0px));
     border: 14px solid var(--panel);
   }
+  #screen-title::before { box-shadow: 0 0 0 100vmax var(--bg); }
   #screen-title::after {
     --h: repeating-linear-gradient(90deg, var(--head) 0 22px, var(--panel) 22px 44px);
     --v: repeating-linear-gradient(180deg, var(--head) 0 22px, var(--panel) 22px 44px);
-    inset: 5px; border: 1px solid var(--head);
+    --f: 5px; border: 1px solid var(--head);
     background: var(--h) top / 100% 4px no-repeat, var(--h) bottom / 100% 4px no-repeat,
       var(--v) left / 4px 100% no-repeat, var(--v) right / 4px 100% no-repeat;
   }
@@ -2011,7 +2018,7 @@
   .title-dock button.off .di { opacity: 0.45; }
   /* 横持ちなど背の低い画面。上下を詰めて、島の見える帯を残す */
   @media (max-height: 560px) {
-    .title-inner { padding: 22px 26px 20px; gap: 8px; }
+    .title-inner { padding: calc(20px + env(safe-area-inset-top, 0px)) 26px calc(18px + env(safe-area-inset-bottom, 0px)); gap: 6px; }
     .title-head { padding: 9px 14px 8px; }
     .title-head, .title-foot { gap: 5px; }
     .title-logo { font-size: 28px; }
