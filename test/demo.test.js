@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { RESOURCES } from '../src/state.js';
 import { dispatch, validateAction } from '../src/actions.js';
@@ -125,8 +125,8 @@ test('デモ: 島の章の操作が、実在のボタンを指している', () 
   // `data-act="bag-shelf:${x.id}"` と組み立てるものがあるので、
   // 生成側の接頭辞も集める(接頭辞までしか見られないのは承知のうえ ──
   // 綴り間違いはほぼ接頭辞で起きる)
-  const srcs = ['index.html', 'src/render/records.js', 'src/render/hud-render.js', 'src/main.js',
-    'src/ui/meet-panel.js', 'src/ui/daifugo-panel.js']
+  const ui = readdirSync(new URL('../src/ui/', import.meta.url)).map((f) => `src/ui/${f}`);
+  const srcs = ['index.html', 'src/render/records.js', 'src/render/hud-render.js', 'src/main.js', ...ui]
     .map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n');
   const acts = new Set(
     [...srcs.matchAll(/data-act="([^"$]+)"/g)].map((m) => m[1]),

@@ -13,6 +13,11 @@ import { createFishingPanel } from '../src/ui/fishing-panel.js';
 import { createArcheryPanel } from '../src/ui/archery-panel.js';
 import { createAdminPanel } from '../src/ui/admin-panel.js';
 import { createOnlinePanel } from '../src/ui/online-panel.js';
+import { createIslandPanels } from '../src/ui/island-panels.js';
+import { createIslandMeet } from '../src/ui/island-meet.js';
+import { createCardPlay } from '../src/ui/card-play.js';
+import { createSkin } from '../src/ui/skin.js';
+import { ITEM_BY_ID } from '../src/shop.js';
 import { FISH_BY_ID } from '../src/minigame/fish.js';
 import { emptyProgress } from '../src/progress.js';
 
@@ -310,4 +315,207 @@ test('オンライン: 「対戦開始」はホストにだけ出る', () => {
     assert.equal(/data-act="net-start"/.test(el('online-panel').innerHTML), host);
     assert.match(el('online-panel').innerHTML, /接続済み/);
   }
+});
+
+// ---- 島のパネル ----
+
+function panelsApp(over = {}) {
+  document.querySelector = () => null;
+  const paused = [];
+  const app = islandApp({
+    progress: { ...emptyProgress(), coins: 5000 },
+    walk: { isFishing: false, spots: [], mode: 'base', setPaused: (v) => paused.push(v) },
+    settings: { mode: 'base' }, mapOn: false, skyTime: 'island', walkStickHide() {},
+    paused, ...over,
+  });
+  return app;
+}
+const shown = () => ['shop', 'bag', 'quests', 'book', 'guide', 'emotes', 'looks']
+  .filter((n) => el(`walk-${n}`).classList.contains('on'));
+
+test('島のパネル: 開くと島が止まり、閉じると動く', () => {
+  const app = panelsApp();
+  const p = createIslandPanels(app);
+  for (const name of ['shop', 'bag', 'quests', 'book', 'guide']) {
+    app.paused.length = 0;
+    assert.equal(p.onAct(`walk-${name}`), true);
+    assert.deepEqual(shown(), [name]);
+    assert.equal(app.paused.at(-1), true, `${name} を開いても島が動いている`);
+    p.onAct(`walk-${name}-close`);
+    assert.deepEqual(shown(), []);
+    assert.equal(app.paused.at(-1), false, `${name} を閉じても島が止まったまま`);
+  }
+});
+
+test('島のパネル: 図鑑の上にあそびかたを開くと入れ替わり、島は止まったまま', () => {
+  const app = panelsApp();
+  const p = createIslandPanels(app);
+  p.onAct('walk-book');
+  p.onAct('walk-guide');
+  assert.deepEqual(shown(), ['guide']);
+  assert.equal(p.bookOpen, false);
+  assert.equal(app.paused.at(-1), true);
+});
+
+test('島のパネル: 「もどる」は開いているものから1つずつ閉じる', () => {
+  const p = createIslandPanels(panelsApp());
+  assert.equal(p.closeTop(), false, '何も開いていないのに閉じたと言っている');
+  p.onAct('walk-emote');
+  p.onAct('walk-look');
+  assert.deepEqual(shown(), ['looks'], '一覧が2つ重なっている');
+  assert.equal(p.closeTop(), true);
+  assert.deepEqual(shown(), []);
+  p.onAct('walk-book');
+  assert.equal(p.closeTop(), true);
+  assert.equal(p.closeTop(), false);
+});
+
+test('島のパネル: 屋台を離れたら店が閉じる。掲示板は閉じない', () => {
+  const p = createIslandPanels(panelsApp());
+  p.onAct('walk-shop');
+  p.onShopNear(false);
+  assert.deepEqual(shown(), []);
+  p.onAct('walk-quests');
+  p.onShopNear(false);
+  assert.deepEqual(shown(), ['quests']);
+  p.onBoardNear(false);
+  assert.deepEqual(shown(), []);
+});
+
+test('島の店: 買うと銀貨が減って保存され、足りなければ何も変わらない', () => {
+  let applied = 0;
+  const app = panelsApp({ applyOwned: () => { applied += 1; } });
+  const p = createIslandPanels(app);
+  const { price } = ITEM_BY_ID.deepRod;
+  p.onAct('shop-buy', 'deepRod');
+  assert.equal(app.progress.coins, 5000 - price);
+  assert.equal(app.progress.owned.deepRod, true);
+  assert.deepEqual([app.saved, applied], [1, 1]);
+  app.progress = { ...emptyProgress(), coins: 0 };
+  p.onAct('shop-buy', 'deepRod');
+  assert.deepEqual([app.saved, applied], [1, 1], '買えていないのに保存している');
+});
+
+// ---- 島の集まり ----
+
+function islandMeetApp(over = {}) {
+  const calls = [];
+  const app = islandApp({
+    calls, progress: emptyProgress(), online: { lobby: null },
+    walk: {
+      setContestFishing: (v) => calls.push(['fishing', v]), setDragon() {},
+      putWalkers() {}, setWalkerNames: (r) => calls.push(['names', r.length]),
+      setLogRoll() {}, clearLogRoll() {}, onLogs: false,
+      standOnLogs: (i, n) => calls.push(['logs', i, n]),
+    },
+    dfg: { syncTable() {}, renderRules() {}, render() {} },
+    noteQuestsDone: (...a) => calls.push(['quests', a[2]]),
+    ...over,
+  });
+  for (const k of ['applySkyTime', 'updateCastButton', 'syncRaidContest', 'renderMeetPanel', 'syncMusic']) app[k] = () => {};
+  return app;
+}
+
+test('集まり: ひとりでも受付から始められ、席は0', () => {
+  const app = islandMeetApp();
+  const m = createIslandMeet(app);
+  assert.equal(m.mySeat(), null);
+  m.openLocal({ name: 'わたし', look: 1 });
+  assert.equal(m.mySeat(), 0);
+  assert.equal(m.seatName(0), 'わたし');
+  m.onAct('meet-cpu', '2');
+  m.onAct('meet-enter');
+  assert.equal(m.contest.cpus.length, 2);
+  assert.match(m.seatTag(m.contest.cpus[0].seat), /CPU/);
+  assert.equal(m.seatTag(0), '');
+  assert.ok(m.contest.entries.includes(0));
+  m.stopLocal();
+  m.reset();
+  assert.equal(m.contest, null);
+  assert.equal(m.mySeat(), null);
+});
+
+test('集まり: 部屋にいるときは、操作をサーバーへ送る', () => {
+  const sent = [];
+  const app = islandMeetApp({ net: { seat: 2, contest: (...a) => sent.push(a) } });
+  const m = createIslandMeet(app);
+  m.openLocal(null);
+  m.onAct('meet-enter');
+  assert.equal(m.mySeat(), 2);
+  assert.equal(sent[0][0], 'enter');
+});
+
+test('集まり: 結果は1回ぶん1度だけ数え、見ていただけの回は数えない', () => {
+  const app = islandMeetApp({ net: { seat: 0, code: 'ABCD' } });
+  const m = createIslandMeet(app);
+  const c = {
+    kind: 'raid', phase: 'result', round: 1, entries: [0, 1],
+    rank: [{ seat: 0, score: 9 }, { seat: 1, score: 2 }],
+  };
+  m.apply(c);
+  m.apply({ ...c });
+  assert.equal(app.saved, 1);
+  assert.ok(m.coins > 0, '銀貨が出ていない');
+  m.apply({ ...c, round: 2, entries: [1], rank: [{ seat: 1, score: 2 }] });
+  assert.equal(app.saved, 1, '見ていただけの回を数えている');
+  assert.equal(m.coins, 0, '前の回の銀貨が残っている');
+});
+
+test('丸太乗り: 1回に乗るのも、落ちたと言うのも1度だけ', () => {
+  const sent = [];
+  const app = islandMeetApp({ net: { seat: 1, contest: (...a) => sent.push(a[0]) } });
+  const m = createIslandMeet(app);
+  const c = {
+    kind: 'logroll', phase: 'running', round: 1, seed: 5, anchor: { x: 0, z: 0 },
+    total: 60, remain: 60, entries: [3, 1], shore: null,
+  };
+  m.apply(c);
+  m.apply({ ...c, remain: 59 });
+  assert.deepEqual(app.calls.filter((x) => x[0] === 'logs'), [['logs', 0, 2]]);
+  assert.equal(m.live, true);
+  m.noteLogFall();
+  m.noteLogFall();
+  assert.deepEqual(sent, ['fell']);
+});
+
+// ---- カードを使い始める ----
+
+test('カード: すぐ使えるものは手を出し、選ぶものは選択モードかダイアログへ', () => {
+  const acts = [];
+  const app = boardApp({ ui: {}, doAction: (a) => acts.push(a), refresh() {} });
+  const cards = createCardPlay(app);
+  cards.startDev('knight');
+  assert.deepEqual(acts, [{ type: 'PLAY_DEV_CARD', player: 0, card: 'knight' }]);
+  cards.startDev('yearOfPlenty');
+  assert.equal(app.ui.dialog.type, 'yop');
+  // 駒が1つも無い盤では、道を置ける場所が無い。札は減らさず理由を出す
+  app.ui = {};
+  cards.startDev('roadBuilding');
+  assert.match(app.ui.toast, /置ける場所がありません/);
+  assert.equal(app.ui.mode, undefined);
+  assert.equal(acts.length, 1);
+});
+
+// ---- 買った見た目 ----
+
+test('空の時刻: 砂時計を持っていて、大会に出ていないときだけ変えられる', () => {
+  const store = {};
+  const realStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; },
+  };
+  try {
+    const app = islandApp({ progress: emptyProgress(), renderer3d: {}, walk: {}, contestLive: false });
+    const skin = createSkin(app);
+    const before = skin.skyTime;
+    skin.setSkyTime('night');
+    assert.equal(skin.skyTime, before, '砂時計なしで変わっている');
+    app.progress = { ...emptyProgress(), owned: { skyGlass: true } };
+    skin.setSkyTime('night');
+    assert.equal(skin.skyTime, 'night');
+    assert.notEqual(app.renderer3d.skyPhaseOverride, null);
+    app.contestLive = true;
+    skin.applySkyTime();
+    assert.equal(app.renderer3d.skyPhaseOverride, null, '大会中も夜を選べている');
+  } finally { globalThis.localStorage = realStorage; }
 });

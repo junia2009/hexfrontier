@@ -15,7 +15,7 @@
 // (登録側は updateViaCache: 'none' で HTTP キャッシュを介さず sw.js を確認する)
 
 // >>> precache:generated (scripts/gen-precache.mjs で生成。手で編集しない)
-const PRECACHE_VERSION = '9e86b04eb44b';
+const PRECACHE_VERSION = 'ec183a3a55ea';
 const PRECACHE = [
   './',
   './icons/apple-touch-icon.png',
@@ -132,15 +132,20 @@ const PRECACHE = [
   './src/storage.js',
   './src/terrain.js',
   './src/ui-confirm.js',
+  './src/ui-highlights.js',
   './src/ui-sync.js',
   './src/ui/admin-panel.js',
   './src/ui/archery-panel.js',
   './src/ui/board-fx.js',
+  './src/ui/card-play.js',
   './src/ui/daifugo-panel.js',
   './src/ui/decor-panel.js',
   './src/ui/fishing-panel.js',
+  './src/ui/island-meet.js',
+  './src/ui/island-panels.js',
   './src/ui/meet-panel.js',
   './src/ui/online-panel.js',
+  './src/ui/skin.js',
   './src/ui/walk-map.js',
   './src/view-fit.js',
   './vendor/addons/controls/OrbitControls.js',
