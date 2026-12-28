@@ -1,3 +1,4 @@
+// @ts-check
 // 「確定」を押したときに、どのアクションになるか(設計書 §8.3)
 //
 // 盤面をタップして選びかけたものを、確定でルールエンジンへ渡す形にする
@@ -9,11 +10,18 @@
 // 飛んでエンジンに弾かれる。どちらも main.js の中にあったときは
 // 1行もテストが触っていなかった。
 
+/**
+ * @import {
+ *   Action, GameState, Pid, ProgressParams, RoadBuildingParams, UiMode, UiState,
+ * } from './types.d.ts'
+ */
+
 import { roadBuildingCount } from './rules/road-building.js';
 
 // 「やめる」で畳めるモード(自分から入ったもの)。
 // 割り込みで強いられて入るモード(初期配置・盗賊移動など)はここに入れない
 // ── 途中でやめられると、割り込みに応えられないまま止まる。
+/** @type {UiMode[]} */
 export const CANCELLABLE_MODES = [
   'build-road', 'fish-road', 'build-ship', 'move-ship', 'move-ship-to',
   'build-settlement', 'build-city', 'play-road-building',
@@ -22,6 +30,11 @@ export const CANCELLABLE_MODES = [
 ];
 
 // 頂点を1つ選んで確定するだけのモード → アクションの型
+/**
+ * @type {Partial<Record<UiMode, 'BUILD_SETTLEMENT' | 'BUILD_CITY' | 'PLACE_DISPLACED_KNIGHT'
+ *   | 'PICK_DESERTER' | 'PLACE_DESERTER' | 'BUILD_KNIGHT' | 'BUILD_WALL' | 'BUILD_TOWER'
+ *   | 'RAZE_CITY'>>}
+ */
 const VERTEX_ACTIONS = {
   'build-settlement': 'BUILD_SETTLEMENT',
   'build-city': 'BUILD_CITY',
@@ -35,15 +48,24 @@ const VERTEX_ACTIONS = {
 };
 
 // 街道建設で置く本数(置ける場所が1つしかなければ1本)
+/** @type {(state: GameState, human: Pid) => number} */
 const needRoads = (state, human) => roadBuildingCount(state, human);
+/** @type {(ui: UiState) => RoadBuildingParams} */
 const roadParams = (ui) => ({ edges: [...ui.pendingEdges], pieces: [...ui.pendingPieces] });
 // 進歩カードは「どの札か」が要る。index が無いまま送ると別の札が出る
-const prog = (ui, human, params) => ({
-  type: 'PLAY_PROGRESS_CARD', player: human, index: ui.progIndex, params,
+/** @type {(index: number, human: Pid, params: Partial<ProgressParams>) => Action} */
+const prog = (index, human, params) => ({
+  type: 'PLAY_PROGRESS_CARD', player: human, index, params,
 });
 
 // 選びかけが揃っていれば、そのアクションを返す。揃っていなければ null。
 // **null のときは何も起きないのが正しい**(中途半端なまま送らない)。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {Pid} human
+ * @returns {Action | null}
+ */
 export function actionForPending(state, ui, human) {
   const m = ui.mode;
   const p = ui.pending;
@@ -62,8 +84,9 @@ export function actionForPending(state, ui, human) {
   if (m === 'fish-road' && p?.edgeId) {
     return { type: 'SPEND_FISH', player: human, use: 'road', params: { edgeId: p.edgeId } };
   }
-  if (VERTEX_ACTIONS[m] && p?.vertexId) {
-    return { type: VERTEX_ACTIONS[m], player: human, vertexId: p.vertexId };
+  const vertexAction = VERTEX_ACTIONS[m];
+  if (vertexAction && p?.vertexId) {
+    return { type: vertexAction, player: human, vertexId: p.vertexId };
   }
   if (m === 'move-robber' && p?.hexId) {
     return { type: 'MOVE_ROBBER', player: human, hexId: p.hexId, targetPlayer: null };
@@ -85,28 +108,30 @@ export function actionForPending(state, ui, human) {
   }
 
   // ここから先は進歩カード(都市と騎士)。どれも札の index が要る
-  if (ui.progIndex == null) return null;
-  if (m === 'prog-hex' && p?.hexId) return prog(ui, human, { hexId: p.hexId });
-  if (m === 'prog-vertex' && p?.vertexId) return prog(ui, human, { vertexId: p.vertexId });
-  if (m === 'prog-edge' && p?.edgeId) return prog(ui, human, { edgeId: p.edgeId });
+  const index = ui.progIndex;
+  if (index == null) return null;
+  if (m === 'prog-hex' && p?.hexId) return prog(index, human, { hexId: p.hexId });
+  if (m === 'prog-vertex' && p?.vertexId) return prog(index, human, { vertexId: p.vertexId });
+  if (m === 'prog-edge' && p?.edgeId) return prog(index, human, { edgeId: p.edgeId });
   if (m === 'prog-hex2' && ui.pendingHexes.length === 2) {
-    return prog(ui, human, { a: ui.pendingHexes[0], b: ui.pendingHexes[1] });
+    return prog(index, human, { a: ui.pendingHexes[0], b: ui.pendingHexes[1] });
   }
   if (m === 'prog-moveroad' && ui.pendingEdges.length === 2) {
-    return prog(ui, human, { edgeId: ui.pendingEdges[0], to: ui.pendingEdges[1] });
+    return prog(index, human, { edgeId: ui.pendingEdges[0], to: ui.pendingEdges[1] });
   }
   if (m === 'prog-knights' && ui.pendingVertices.length >= 1) {
-    return prog(ui, human, { vertices: [...ui.pendingVertices] });
+    return prog(index, human, { vertices: [...ui.pendingVertices] });
   }
   if (m === 'prog-roads' && ui.pendingEdges.length > 0
       && ui.pendingEdges.length === needRoads(state, human)) {
-    return prog(ui, human, roadParams(ui));
+    return prog(index, human, roadParams(ui));
   }
   return null;
 }
 
 // 「やめる」。選びかけを残したまま畳むと、次に別のものを建てるときに
 // 古い選択が混ざるので、**溜めるところは全部空にする**。
+/** @param {UiState} ui */
 export function cancelPending(ui) {
   if (ui.mode === 'setup-road') {
     // 初期配置は1つ前(開拓地選び)に戻すだけ。割り込みの途中なので抜けない

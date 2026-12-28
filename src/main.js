@@ -13,7 +13,7 @@ import { renderHUD, setHumanSeat, setPlayerTitle } from './render/hud-render.js'
 import { pickEdge, pickHex, pickVertex } from './input.js';
 import { installCrashHandler } from './crash.js';
 import { initAnalytics, track } from './analytics.js';
-import { syncUi as syncUiCore } from './ui-sync.js';
+import { freshUi, syncUi as syncUiCore } from './ui-sync.js';
 import { actionForPending, cancelPending } from './ui-confirm.js';
 import { applyBoardClick } from './board-click.js';
 import { computeHighlights } from './ui-highlights.js';
@@ -286,29 +286,6 @@ updateMobileClass();
 
 function isMobile() {
   return document.body.classList.contains('mobile');
-}
-
-function freshUi() {
-  return {
-    mode: 'idle',
-    pending: null, // { vertexId } | { edgeId } | { hexId }
-    pendingVertex: null, // 初期配置で選んだ開拓地
-    setupPiece: 'road', // 初期配置で開拓地と一緒に置く駒(航海者たちは船も選べる)
-    pendingEdges: [], // 街道建設カード・外交官の移設
-    pendingPieces: [], // 街道建設で辺ごとに置く駒('road' | 'ship')
-    roadPiece: 'road', // 街道建設で次に置く駒(航海者たちだけ切り替えられる)
-    pendingHexes: [], // 発明家(数字トークン交換)
-    pendingVertices: [], // 鍛冶屋(昇格させる騎士)
-    sentAwaiting: null, // オンライン: サーバーへ応答を送った割り込み(返信待ち)
-    knightFrom: null, // 騎士の移動元
-    progIndex: null, // 使用中の進歩カード
-    dialog: null,
-    toast: null,
-    highlights: {},
-    selected: null,
-    expandedPlayer: null, // モバイルのプレイヤーチップ展開
-    unlocked: [], // 直前の対戦で新しく解除した実績(勝敗ダイアログで出す)
-  };
 }
 
 function newGame() {

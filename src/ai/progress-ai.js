@@ -1,6 +1,14 @@
+// @ts-check
 // 進歩カードの CPU 使用判断(設計書 §7.4)
 // カードごとの評価関数プラグイン: SCORERS[id](state, pid) → { score, params } | null
 // score が閾値以上のカードのうち最高スコアのものを使う。
+
+/**
+ * @import {
+ *   Action, CardScore, EdgeId, GameState, HexId, Pid, Player, ProgressParams, Resource,
+ *   VertexId,
+ * } from '../types.d.ts'
+ */
 
 import { LAYOUT, PIPS, TERRAIN_RESOURCE } from '../rules/board.js';
 import { RESOURCES } from '../state.js';
@@ -9,7 +17,7 @@ import { tradeRate } from '../rules/trade.js';
 import { computePoints } from '../rules/victory.js';
 import { canPromoteKnight } from '../rules/cak/knights.js';
 import {
-  TRACKS, TRACK_COMMODITY, MAX_IMPROVEMENT, canBuyImprovement, improvementCost,
+  TRACKS, TRACK_COMMODITY, MAX_IMPROVEMENT, canBuyImprovement, improvementCost, trackOf,
 } from '../rules/cak/improvements.js';
 import {
   COMMODITIES, PROGRESS_CARDS, diplomatMovable, diplomatDestinations,
@@ -21,12 +29,21 @@ import {
 } from './evaluator.js';
 import { legalRobberHexes } from './legal-moves.js';
 import { nextGoal } from './cpu-player.js';
+import { entriesOf, keysOf } from '../typed.js';
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function othersOf(state, pid) {
   return state.players.filter((o) => o.id !== pid);
 }
 
 // 自分の建物が隣接する土地ヘックス一覧
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function myLandHexes(state, pid) {
   return state.board.hexIds.filter((hid) => {
     if (!TERRAIN_RESOURCE[state.board.hexes[hid].terrain]) return false;
@@ -35,6 +52,11 @@ function myLandHexes(state, pid) {
 }
 
 // そのヘックスに置く自分の建物数(都市は2)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {HexId} hid
+ */
 function myWeightOn(state, pid, hid) {
   let w = 0;
   for (const vid of LAYOUT.hexVertices[hid]) {
@@ -44,6 +66,7 @@ function myWeightOn(state, pid, hid) {
   return w;
 }
 
+/** @type {Record<string, (state: GameState, pid: Pid) => CardScore | null>} */
 const SCORERS = {
   merchant(state, pid) {
     // 保持で+1点なのでほぼ常に使う。自分の産出が多い資源のヘックスに置く
@@ -51,7 +74,8 @@ const SCORERS = {
     let bestHex = null;
     let bestW = -1;
     for (const hid of myLandHexes(state, pid)) {
-      const res = TERRAIN_RESOURCE[state.board.hexes[hid].terrain];
+      // myLandHexes は資源の出る土地だけを返す
+      const res = /** @type {Resource} */ (TERRAIN_RESOURCE[state.board.hexes[hid].terrain]);
       const w = prod[res] + myWeightOn(state, pid, hid);
       if (w > bestW) { bestW = w; bestHex = hid; }
     }
@@ -65,7 +89,7 @@ const SCORERS = {
     const goal = nextGoal(state, pid);
     if (!goal) return null;
     const surplus = surplusOver(state.players[pid], goal.cost);
-    for (const [r, n] of Object.entries(surplus)) {
+    for (const [r, n] of entriesOf(surplus)) {
       if (n >= 2 && tradeRate(state, pid, r) > 2) {
         return { score: 2, params: { key: r } };
       }
@@ -76,6 +100,7 @@ const SCORERS = {
   resourceMonopoly(state, pid) {
     const goal = nextGoal(state, pid);
     const missing = goal ? missingFor(state.players[pid], goal.cost) : {};
+    /** @type {CardScore | null} */
     let best = null;
     for (const r of RESOURCES) {
       const take = othersOf(state, pid).reduce((a, o) => a + Math.min(2, o.resources[r]), 0);
@@ -86,10 +111,11 @@ const SCORERS = {
   },
 
   tradeMonopoly(state, pid) {
+    /** @type {CardScore | null} */
     let best = null;
     for (const c of COMMODITIES) {
       const take = othersOf(state, pid).filter((o) => o.commodities[c] > 0).length;
-      const wantTrack = TRACKS.find((t) => TRACK_COMMODITY[t] === c);
+      const wantTrack = trackOf(c);
       const useful = state.players[pid].improvements[wantTrack] < MAX_IMPROVEMENT ? 1.3 : 1.0;
       const score = take * 1.2 * useful;
       if (!best || score > best.score) best = { score, params: { commodity: c } };
@@ -114,8 +140,8 @@ const SCORERS = {
     if (!holders) return null;
     const goal = nextGoal(state, pid);
     const surplus = surplusOver(state.players[pid], goal?.cost ?? {});
-    const r = Object.keys(surplus).sort((a, b) => surplus[b] - surplus[a])[0];
-    if (!r || surplus[r] < holders) return null; // 渡す分が足りないなら温存
+    const r = keysOf(surplus).sort((a, b) => (surplus[b] ?? 0) - (surplus[a] ?? 0))[0];
+    if (!r || (surplus[r] ?? 0) < holders) return null; // 渡す分が足りないなら温存
     return { score: holders * 1.3, params: { resource: r } };
   },
 
@@ -136,6 +162,7 @@ const SCORERS = {
     );
     if (!targets.length) return null;
     // 騎士戦力が最大の相手から奪う
+    /** @param {Player} o */
     const strength = (o) =>
       Object.values(state.knights)
         .filter((k) => k.player === o.id)
@@ -146,9 +173,11 @@ const SCORERS = {
 
   diplomat(state, pid) {
     // 敵の開いた道の撤去(交易路首位を優先)と、自分の開いた道の移設を比べる
+    /** @type {CardScore | null} */
     let best = null;
+    /** @type {(score: number, params: Partial<ProgressParams>) => void} */
     const consider = (score, params) => {
-      if (PROGRESS_CARDS.diplomat.validate(state, pid, params)) return;
+      if (PROGRESS_CARDS.diplomat.validate(state, pid, /** @type {ProgressParams} */ (params))) return;
       if (!best || score > best.score) best = { score, params };
     };
     for (const [eid, road] of Object.entries(state.roads)) {
@@ -156,6 +185,7 @@ const SCORERS = {
       consider(state.longestRoad.player === road.player ? 3 : 1.2, { edgeId: eid });
     }
     // 移設: いま伸びている先より価値の高い辺へ移せるなら
+    /** @param {EdgeId} eid */
     const edgeReach = (eid) => Math.max(
       ...LAYOUT.edges[eid].v.map((v) => (state.buildings[v] ? 0 : vertexValue(state, pid, v))),
     );
@@ -267,12 +297,14 @@ const SCORERS = {
       const t = state.board.hexes[hid].token;
       return t && ![2, 6, 8, 12].includes(t);
     });
+    /** @param {HexId} hid */
+    const tokenOf = (hid) => /** @type {number} */ (state.board.hexes[hid].token);
     let best = null;
     for (const a of movable) {
       for (const b of movable) {
         if (a >= b) continue;
-        const ta = state.board.hexes[a].token;
-        const tb = state.board.hexes[b].token;
+        const ta = tokenOf(a);
+        const tb = tokenOf(b);
         if (ta === tb) continue;
         const wa = myWeightOn(state, pid, a);
         const wb = myWeightOn(state, pid, b);
@@ -317,6 +349,7 @@ const SCORERS = {
   smith(state, pid) {
     // 高レベル優先で2体まで。コマの残数は昇格ごとに変わるので順に当てはめる。
     const sim = { ...state, knights: structuredClone(state.knights) };
+    /** @type {VertexId[]} */
     const vertices = [];
     for (let i = 0; i < 2; i++) {
       const vid = Object.keys(sim.knights)
@@ -333,6 +366,12 @@ const SCORERS = {
 
 // 手札から最良の進歩カードプレイを選ぶ(ロール後用)。
 // preRoll カード(錬金術師)は含めない。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {{ threshold?: number | null }} [opts]
+ * @returns {Action | null}
+ */
 export function pickProgressPlay(state, pid, { threshold = null } = {}) {
   // 弱いCPUはカードの使いどころを逃しがち(高い閾値)
   if (threshold == null) {
@@ -349,6 +388,7 @@ export function pickProgressPlay(state, pid, { threshold = null } = {}) {
     if (!scorer) continue;
     const r = scorer(state, pid);
     if (!r || r.score < threshold) continue;
+    /** @type {Action} */
     const action = { type: 'PLAY_PROGRESS_CARD', player: pid, index: i, params: r.params };
     if (validateAction(state, action) !== null) continue;
     if (!best || r.score > best.score) best = { score: r.score, action };
@@ -359,6 +399,10 @@ export function pickProgressPlay(state, pid, { threshold = null } = {}) {
 // 手札上限で1枚捨てるとき、いちばん手放していいカードの位置を返す。
 // 「いま使えるか」ではなく「持っている価値」で見る ── 今は対象がいなくても
 // 場が変われば効くカードがあるので、スコアが出ないものを一律に最下位とはしない。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function pickProgressDiscard(state, pid) {
   const cards = state.players[pid].progressCards;
   let worst = 0;
@@ -379,6 +423,11 @@ export function pickProgressDiscard(state, pid) {
 
 // スパイで奪う1枚の位置を返す。捨て札の逆で、自分が持ったときの価値が高いもの。
 // (勝利点カードは引いた瞬間に公開されるので、そもそも手札には並ばない)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Pid} target
+ */
 export function pickProgressSteal(state, pid, target) {
   const cards = state.players[target].progressCards;
   let bestIdx = 0;
@@ -397,6 +446,11 @@ export function pickProgressSteal(state, pid, target) {
 }
 
 // ロール前の錬金術師使用判断
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 export function pickAlchemist(state, pid) {
   const p = state.players[pid];
   const i = p.progressCards.findIndex(
@@ -405,6 +459,7 @@ export function pickAlchemist(state, pid) {
   if (i < 0) return null;
   const r = SCORERS.alchemist(state, pid);
   if (!r) return null;
+  /** @type {Action} */
   const action = { type: 'PLAY_PROGRESS_CARD', player: pid, index: i, params: r.params };
   return validateAction(state, action) === null ? action : null;
 }

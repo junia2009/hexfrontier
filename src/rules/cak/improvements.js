@@ -11,6 +11,8 @@ export const TRACKS = ['trade', 'politics', 'science'];
 export const TRACK_JP = { trade: '交易', politics: '政治', science: '科学' };
 /** @type {Record<Track, Commodity>} */
 export const TRACK_COMMODITY = { trade: 'cloth', politics: 'coin', science: 'paper' };
+/** その商品で育てる系統 @type {(c: Commodity) => Track} */
+export const trackOf = (c) => /** @type {Track} */ (TRACKS.find((t) => TRACK_COMMODITY[t] === c));
 export const MAX_IMPROVEMENT = 5;
 
 // 次のレベルのコスト(Lv n へは商品 n 枚)。クレーン使用ターンは1枚引き。

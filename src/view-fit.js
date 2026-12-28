@@ -1,3 +1,4 @@
+// @ts-check
 // 画面の形が変わったとき、構図を取り直すかどうかの判断。
 //
 // 描画から切り離してあるのは、**ここが一番こじれたところ**だから
@@ -23,6 +24,10 @@ const TO_LANDSCAPE = 0.95; // 縦構図から横構図へ出る線
 const REFIT_LOG = 0.12;
 
 // いまの形が縦構図か。was は直前の判定(ヒステリシスに要る)。
+/**
+ * @param {number} aspect
+ * @param {boolean} [wasPortrait]
+ */
 export function isPortrait(aspect, wasPortrait = false) {
   if (!Number.isFinite(aspect) || aspect <= 0) return wasPortrait;
   return wasPortrait ? aspect < TO_LANDSCAPE : aspect < TO_PORTRAIT;
@@ -34,6 +39,11 @@ export function isPortrait(aspect, wasPortrait = false) {
 //   wasPortrait 直前の構図
 // **基準は「前回の resize」ではなく「最後に取り直したとき」。**
 // そうしないと、小さな変化が積み重なったときに取りこぼす。
+/**
+ * @param {number} aspect
+ * @param {number} fitAspect
+ * @param {boolean} [wasPortrait]
+ */
 export function needsRefit(aspect, fitAspect, wasPortrait = false) {
   if (!Number.isFinite(aspect) || aspect <= 0) return false;
   if (!Number.isFinite(fitAspect) || fitAspect <= 0) return true;

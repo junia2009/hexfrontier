@@ -1,7 +1,10 @@
+// @ts-check
 // 盤のどこを光らせるか(= いま選べる場所)。設計書 §8.3
 //
 // ここが返す候補から board-click.js が選び、ui-confirm.js がアクションにする。
 // **DOM に触らない**ので、そのまま検証できる(test/ui-highlights.test.js)。
+
+/** @import { Action, GameState, Highlights, Pid, ProgressParams, UiState } from './types.d.ts' */
 
 import { validateAction } from './actions.js';
 import {
@@ -17,6 +20,12 @@ import { pieceForEdge, roadBuildingSpots } from './rules/road-building.js';
 import { movableShips } from './rules/sea.js';
 
 // 光らせる場所を { vertices | edges | hexes } で返す。無ければ {}
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {Pid} human
+ * @returns {Highlights}
+ */
 export function computeHighlights(state, ui, human) {
   const m = ui.mode;
   if (m === 'setup-settlement') {
@@ -54,12 +63,13 @@ export function computeHighlights(state, ui, human) {
     };
   }
   if (m === 'move-knight' && ui.knightFrom) {
+    const from = ui.knightFrom;
     return {
       vertices: boardVertexIds(state.board).filter(
         (v) =>
           validateAction(state, {
             type: 'MOVE_KNIGHT', player: human,
-            fromVertexId: ui.knightFrom, toVertexId: v,
+            fromVertexId: from, toVertexId: v,
           }) === null,
       ),
     };
@@ -74,8 +84,11 @@ export function computeHighlights(state, ui, human) {
   }
 
   // ---- 進歩カード(対象を validate 総当たりでハイライト)----
+  // prog-* に入るときは、必ずどの札かを progIndex に入れてある
+  const index = /** @type {number} */ (ui.progIndex);
+  /** @type {(params: Partial<ProgressParams>) => Action} */
   const progAct = (params) =>
-    ({ type: 'PLAY_PROGRESS_CARD', player: human, index: ui.progIndex, params });
+    ({ type: 'PLAY_PROGRESS_CARD', player: human, index, params });
   if (m === 'prog-hex') {
     return {
       hexes: state.board.hexIds.filter((h) => validateAction(state, progAct({ hexId: h })) === null),
@@ -110,7 +123,10 @@ export function computeHighlights(state, ui, human) {
       ),
     };
   }
-  if (m === 'knight-displace') return { vertices: state.awaiting?.context?.spots ?? [] };
+  if (m === 'knight-displace') {
+    const aw = state.awaiting;
+    return { vertices: aw?.type === 'knightDisplace' ? aw.context.spots : [] };
+  }
   if (m === 'desert-pick') return { vertices: deserterKnights(state, human) };
   if (m === 'desert-place') return { vertices: deserterSpots(state, human) };
   if (m === 'prog-moveroad') {
@@ -136,6 +152,11 @@ export function computeHighlights(state, ui, human) {
 
 // 街道建設で今タップできる辺。すでに選んだぶんを置いた前提で、
 // いま選んでいる駒('road' か 'ship')の候補だけを光らせる。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {Pid} human
+ */
 function roadBuildingHighlights(state, ui, human) {
   const placed = roadBuildingPicks(state, ui);
   const piece = state.mode === 'sea' ? ui.roadPiece : 'road';
@@ -145,6 +166,10 @@ function roadBuildingHighlights(state, ui, human) {
 }
 
 // 選択中の駒を [{ edgeId, piece }] で返す
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function roadBuildingPicks(state, ui) {
   return ui.pendingEdges.map((edgeId, i) => ({
     edgeId,

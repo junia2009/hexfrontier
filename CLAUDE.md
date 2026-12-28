@@ -29,8 +29,8 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
 
 ## 型
 
-ルールと通信(`src/rules/` `src/net/` `server/` と `actions.js` `state.js` `rng.js`)には
-型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
+ルール・通信・CPU(`src/rules/` `src/net/` `server/` `src/ai/` と `actions.js` `state.js` `rng.js`)と、
+盤の操作(`ui-sync.js` `ui-highlights.js` `ui-confirm.js` `board-click.js` `input.js`)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
 形の定義だけを `src/types.d.ts` に置く(実行されるコードは無い)。
 
 - 検査するのは、先頭に `// @ts-check` のあるファイルだけ。新しく型を付けるときは

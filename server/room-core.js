@@ -475,9 +475,10 @@ export class RoomCore {
    * @returns {Result | null}
    */
   stepAuto() {
+    const { state } = this;
     const pid = this.autoPlayer();
-    if (pid == null) return null;
-    const action = chooseAction(this.state, pid);
+    if (pid == null || !state) return null;
+    const action = chooseAction(state, pid);
     if (!action) return null;
     const res = this._apply(action);
     if (res.error) {

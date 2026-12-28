@@ -14,10 +14,13 @@ const dir = (d) => readdirSync(url(`${d}/`)).filter((f) => f.endsWith('.js')).ma
 const TYPED = [
   'src/actions.js', 'src/state.js', 'src/rng.js', 'src/storage.js', 'src/typed.js',
   ...dir('src/rules'), ...dir('src/rules/cak'), ...dir('src/net'), ...dir('server'),
+  ...dir('src/ai'),
+  'src/ui-sync.js', 'src/ui-highlights.js', 'src/ui-confirm.js', 'src/board-click.js',
+  'src/input.js', 'src/view-fit.js',
 ];
 
-test('型: ルールと通信のファイルは、全部検査の対象になっている', () => {
+test('型: ルール・通信・CPU・盤の操作のファイルは、全部検査の対象になっている', () => {
   const missing = TYPED.filter((f) => !readFileSync(url(f), 'utf8').startsWith('// @ts-check\n'));
   assert.deepEqual(missing, []);
-  assert.ok(TYPED.length >= 25, `拾えたファイルが少なすぎる(${TYPED.length}件)`);
+  assert.ok(TYPED.length >= 35, `拾えたファイルが少なすぎる(${TYPED.length}件)`);
 });

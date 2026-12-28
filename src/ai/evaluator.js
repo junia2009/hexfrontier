@@ -1,4 +1,12 @@
+// @ts-check
 // 盤面評価関数(設計書 §7.2)
+
+/**
+ * @import {
+ *   Cost, EdgeId, GameState, HexId, Pid, Player, Resource, RoadBuildingParams, VertexId,
+ * } from '../types.d.ts'
+ */
+/** @import { Placement } from '../rules/road-building.js' */
 
 import { LAYOUT, PIPS, TERRAIN_RESOURCE, vertexHexesOf } from '../rules/board.js';
 import { islandAtVertex } from '../rules/sea.js';
@@ -9,18 +17,25 @@ const GOLD_WEIGHT = 1.3;
 // 新しい島の +2 点ぶん。都市化1回に匹敵する重みにしてある
 const NEW_ISLAND_BONUS = 10;
 import { RESOURCES } from '../state.js';
+import { entriesOf } from '../typed.js';
 
 // わずかな資源希少度の重み(小麦・鉱石を優先)
+/** @type {Record<Resource, number>} */
 const RES_WEIGHT = { wood: 1.0, brick: 1.0, sheep: 0.9, wheat: 1.15, ore: 1.1 };
 
 // 難易度 = 評価関数のノイズ量(設計書 §7.4: 強はノイズ0、弱は大きなランダム項)。
 // 乱数状態を消費しない決定的ノイズ(シード・ターン・対象キーのハッシュ)。
+/** @param {GameState} state */
 export function evalNoiseAmp(state) {
   if (state.difficulty === 'easy') return 3.0;
   if (state.difficulty === 'normal') return 0.9;
   return 0; // 'hard'(既定)= ノイズなし
 }
 
+/**
+ * @param {GameState} state
+ * @param {string} key
+ */
 export function evalNoise(state, key) {
   const amp = evalNoiseAmp(state);
   if (!amp) return 0;
@@ -34,6 +49,10 @@ export function evalNoise(state, key) {
 }
 
 // 頂点に接するヘックスの出目確率合計(pips)
+/**
+ * @param {GameState} state
+ * @param {VertexId} vid
+ */
 export function pipsOfVertex(state, vid) {
   let sum = 0;
   for (const hid of vertexHexesOf(state.board, vid)) {
@@ -44,7 +63,12 @@ export function pipsOfVertex(state, vid) {
 }
 
 // プレイヤーの資源別産出量(pips 単位)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 export function playerProduction(state, pid) {
+  /** @type {Record<Resource, number>} */
   const prod = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
   for (const [vid, b] of Object.entries(state.buildings)) {
     if (b.player !== pid) continue;
@@ -59,6 +83,11 @@ export function playerProduction(state, pid) {
 }
 
 // 頂点の入植価値: 産出期待値 + 多様性ボーナス + 港ボーナス
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {VertexId} vid
+ */
 export function vertexValue(state, pid, vid) {
   const prod = playerProduction(state, pid);
   let value = 0;
@@ -96,6 +125,11 @@ export function vertexValue(state, pid, vid) {
 }
 
 // 盗賊の置き先としての価値: 相手の産出を最も阻害する(自分に隣接しない)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {HexId} hid
+ */
 export function robberHexValue(state, pid, hid) {
   const hex = state.board.hexes[hid];
   if (!hex.token) return -1; // 砂漠は無意味
@@ -110,16 +144,28 @@ export function robberHexValue(state, pid, hid) {
 }
 
 // 目標に対する不足資源
+/**
+ * @param {Player} player
+ * @param {Cost} cost
+ * @returns {Cost}
+ */
 export function missingFor(player, cost) {
+  /** @type {Cost} */
   const missing = {};
-  for (const [r, n] of Object.entries(cost)) {
+  for (const [r, n] of entriesOf(cost)) {
     const lack = n - player.resources[r];
     if (lack > 0) missing[r] = lack;
   }
   return missing;
 }
 
+/**
+ * @param {Player} player
+ * @param {Cost} cost
+ * @returns {Cost}
+ */
 export function surplusOver(player, cost) {
+  /** @type {Cost} */
   const surplus = {};
   for (const r of RESOURCES) {
     const extra = player.resources[r] - (cost[r] ?? 0);
@@ -129,6 +175,11 @@ export function surplusOver(player, cost) {
 }
 
 // 道の先の拡張価値(空き頂点で隣に建物がない = 将来の入植候補)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {EdgeId} eid
+ */
 export function roadEdgeValue(state, pid, eid) {
   let v = 0.1;
   for (const vid of LAYOUT.edges[eid].v) {
@@ -143,9 +194,15 @@ export function roadEdgeValue(state, pid, eid) {
 // 街道建設で置く駒の組み合わせを選ぶ。公式どおり「置ける数はきっちり置く」ので、
 // 貪欲に選んだ1本目のせいで2本目が消えるときは、その1本目を諦めて選び直す。
 // 航海者たちでは船も候補に混ざる(道か船かは駒ごとに持つ)。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {RoadBuildingParams | null}
+ */
 export function chooseRoadBuilding(state, pid) {
   const need = roadBuildingCount(state, pid);
   if (need === 0) return null;
+  /** @param {Placement} s */
   const value = (s) => roadEdgeValue(state, pid, s.edgeId) + (s.piece === 'ship' ? -0.05 : 0);
   const firsts = [...roadBuildingSpots(state, pid)].sort((a, b) => value(b) - value(a));
   if (need === 1) {

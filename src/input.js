@@ -1,9 +1,20 @@
+// @ts-check
 // クリック → 盤面要素の逆引き(設計書 §8.3)
 // 最近傍探索、閾値付き。候補リストの中からのみ選ぶ。
 
 import { LAYOUT } from './rules/board.js';
 import { toPixel, hexCenterOf } from './render/board-render.js';
 
+/** @typedef {{ ox: number, oy: number, scale: number }} View */
+
+/**
+ * @param {string[]} items
+ * @param {(id: string) => number[]} getXY
+ * @param {number} px
+ * @param {number} py
+ * @param {number} maxDist
+ * @returns {string | null}
+ */
 function nearest(items, getXY, px, py, maxDist) {
   let bestId = null;
   let bestD = maxDist;
@@ -18,6 +29,12 @@ function nearest(items, getXY, px, py, maxDist) {
   return bestId;
 }
 
+/**
+ * @param {View} view
+ * @param {number} px
+ * @param {number} py
+ * @param {string[]} candidates
+ */
 export function pickVertex(view, px, py, candidates) {
   return nearest(
     candidates,
@@ -27,6 +44,12 @@ export function pickVertex(view, px, py, candidates) {
   );
 }
 
+/**
+ * @param {View} view
+ * @param {number} px
+ * @param {number} py
+ * @param {string[]} candidates
+ */
 export function pickEdge(view, px, py, candidates) {
   return nearest(
     candidates,
@@ -36,6 +59,12 @@ export function pickEdge(view, px, py, candidates) {
   );
 }
 
+/**
+ * @param {View} view
+ * @param {number} px
+ * @param {number} py
+ * @param {string[]} candidates
+ */
 export function pickHex(view, px, py, candidates) {
   return nearest(
     candidates,

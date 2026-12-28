@@ -1,6 +1,14 @@
+// @ts-check
 // CPU 思考ルーチン(設計書 §7)
 // chooseAction(state, pid) は「次の1手」を返す。コントローラが繰り返し呼ぶ。
 // awaiting への応答は即時に決定できる。返す前に必ず validate を通す。
+
+/**
+ * @import {
+ *   Action, CardKey, Cards, DevCardType, EdgeId, GameState, Goal, HexId, Pid, Player, Resource,
+ *   VertexId,
+ * } from '../types.d.ts'
+ */
 
 import { validateAction } from '../actions.js';
 import { LAYOUT, boardVertexIds } from '../rules/board.js';
@@ -15,15 +23,16 @@ import {
 } from '../rules/sea.js';
 import { tradeRate } from '../rules/trade.js';
 import { computePoints } from '../rules/victory.js';
-import { RESOURCES } from '../state.js';
+import { RESOURCES, isResource } from '../state.js';
+import { entriesOf, keysOf } from '../typed.js';
 import { KNIGHT_COSTS, canPlaceKnight } from '../rules/cak/knights.js';
 import { TOWER_COST } from '../rules/dragon.js';
 import { knightContribution, razableCities } from '../rules/cak/barbarians.js';
 import {
-  TRACKS, TRACK_COMMODITY, MAX_IMPROVEMENT, canBuyImprovement,
+  TRACKS, TRACK_COMMODITY, MAX_IMPROVEMENT, canBuyImprovement, trackOf,
 } from '../rules/cak/improvements.js';
 import {
-  COMMODITIES, PROGRESS_CARDS, weddingGiftSize,
+  COMMODITIES, isCommodity, weddingGiftSize,
   deserterKnights, deserterSpots,
 } from '../rules/cak/progress-cards.js';
 import {
@@ -42,10 +51,21 @@ import {
   chooseRoadBuilding, missingFor, pipsOfVertex, robberHexValue, roadEdgeValue, vertexValue,
 } from './evaluator.js';
 
+/**
+ * @param {GameState} state
+ * @param {Action | null} action
+ * @returns {Action | null}
+ */
 function valid(state, action) {
   return action && validateAction(state, action) === null ? action : null;
 }
 
+/**
+ * @template T
+ * @param {readonly T[]} items
+ * @param {(it: T) => number} scoreFn
+ * @returns {T | null}
+ */
 function best(items, scoreFn) {
   let bestItem = null;
   let bestScore = -Infinity;
@@ -59,43 +79,70 @@ function best(items, scoreFn) {
   return bestItem;
 }
 
+// 必ず選べるものがあるとき用(選ぶものが無い割り込みは立たない)
+/**
+ * @template T
+ * @param {readonly T[]} items
+ * @param {(it: T) => number} scoreFn
+ */
+function bestOf(items, scoreFn) {
+  return /** @type {T} */ (best(items, scoreFn));
+}
+
 // ---- awaiting 応答 ----
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action}
+ */
 function chooseInitialPlacement(state, pid) {
   const vids = legalSetupVertices(state, pid);
-  const vid = best(vids, (v) => vertexValue(state, pid, v));
+  const vid = bestOf(vids, (v) => vertexValue(state, pid, v));
   // 航海者たちでも初手は道にしておく。2軒目までは本島に置くので、
   // 隣の頂点の価値で選ぶかぎり陸へ伸ばすほうがまず得になる。
   const edges = legalSetupEdges(state, vid, 'road');
-  const eid = best(edges, (e) => {
-    const other = LAYOUT.edges[e].v.find((v) => v !== vid);
+  const eid = bestOf(edges, (e) => {
+    const [a, b] = LAYOUT.edges[e].v;
+    const other = a === vid ? b : a;
     return vertexValue(state, pid, other);
   });
   return { type: 'PLACE_INITIAL', player: pid, vertexId: vid, edgeId: eid };
 }
 
-function chooseDiscard(state, pid) {
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {number} need
+ * @returns {Action}
+ */
+function chooseDiscard(state, pid, need) {
   return {
     type: 'DISCARD', player: pid,
-    resources: chooseCardsToGive(state, pid, state.awaiting.context.required[pid]),
+    resources: chooseCardsToGive(state, pid, need),
   };
 }
 
 // 手放してよい札を need 枚選ぶ(捨て札・王家の婚礼で共通)。
 // 目標コストを超えた余剰が多いものから。商品は価値が高いので温存する。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {number} need
+ */
 function chooseCardsToGive(state, pid, need) {
   const p = state.players[pid];
   const goal = nextGoal(state, pid);
-  const keep = { ...(goal?.cost ?? {}) };
-  const counts = {};
-  for (const r of RESOURCES) counts[r] = p.resources[r];
-  for (const c of COMMODITIES) counts[c] = p.commodities[c];
+  /** @type {Cards} */
+  const keep = goal?.cost ?? {};
+  const counts = { ...p.resources, ...p.commodities };
+  /** @type {Cards} */
   const out = {};
   const keys = [...RESOURCES, ...COMMODITIES];
   for (let i = 0; i < need; i++) {
     const r = best(keys.filter((x) => counts[x] > 0), (x) => {
       const surplus = counts[x] - (keep[x] ?? 0);
-      const commodityPenalty = COMMODITIES.includes(x) ? -8 : 0;
+      const commodityPenalty = isCommodity(x) ? -8 : 0;
       return surplus * 10 + counts[x] + commodityPenalty;
     });
     if (r == null) break; // 手札が尽きた
@@ -107,20 +154,26 @@ function chooseCardsToGive(state, pid, need) {
 
 // from の手札から need 枚もらう(豪商)。目標に足りない資源を優先し、
 // 同点なら商品を取る(商品は改良にしか使えないぶん手に入りにくい)。
+/**
+ * @param {GameState} state
+ * @param {Pid} from
+ * @param {Pid} pid
+ * @param {number} need
+ */
 function chooseCardsToTake(state, from, pid, need) {
   const src = state.players[from];
   const goal = nextGoal(state, pid);
+  /** @type {Cards} */
   const want = goal ? missingFor(state.players[pid], goal.cost) : {};
-  const counts = {};
-  for (const r of RESOURCES) counts[r] = src.resources[r];
-  for (const c of COMMODITIES) counts[c] = src.commodities[c];
+  const counts = { ...src.resources, ...src.commodities };
+  /** @type {Cards} */
   const out = {};
   const keys = [...RESOURCES, ...COMMODITIES];
   for (let i = 0; i < need; i++) {
     const r = best(keys.filter((x) => counts[x] > 0), (x) => {
       const taken = out[x] ?? 0;
       const needed = Math.max(0, (want[x] ?? 0) - taken);
-      return needed * 10 + (COMMODITIES.includes(x) ? 3 : 0);
+      return needed * 10 + (isCommodity(x) ? 3 : 0);
     });
     if (r == null) break; // 相手の手札が尽きた
     counts[r] -= 1;
@@ -129,9 +182,15 @@ function chooseCardsToTake(state, from, pid, need) {
   return out;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action}
+ */
 function chooseRobberMove(state, pid) {
   const hexes = legalRobberHexes(state);
   // 航海者たち: 海のヘックスを選ぶと海賊が動く。船を持つ相手から奪えるなら価値がある。
+  /** @param {HexId} h */
   const valueOf = (h) => {
     if (state.mode === 'sea' && isSeaHex(state.board, h)) {
       const targets = pirateTargets(state, h, pid).filter((t) => totalCards(state.players[t]) > 0);
@@ -140,7 +199,7 @@ function chooseRobberMove(state, pid) {
     }
     return robberHexValue(state, pid, h);
   };
-  const hid = best(hexes, valueOf);
+  const hid = bestOf(hexes, valueOf);
   const sea = state.mode === 'sea' && isSeaHex(state.board, hid);
   const targets = sea
     ? pirateTargets(state, hid, pid).filter((t) => totalCards(state.players[t]) > 0)
@@ -151,10 +210,15 @@ function chooseRobberMove(state, pid) {
   return { type: 'MOVE_ROBBER', player: pid, hexId: hid, targetPlayer: target };
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action}
+ */
 function chooseRaze(state, pid) {
   const cities = razableCities(state, pid);
   // 最も価値の低い都市を差し出す
-  const vid = best(cities, (v) => -vertexValue(state, pid, v));
+  const vid = bestOf(cities, (v) => -vertexValue(state, pid, v));
   return { type: 'RAZE_CITY', player: pid, vertexId: vid };
 }
 
@@ -167,6 +231,11 @@ function chooseRaze(state, pid) {
 export const DEV_BUY_SHORT_BY = 2;
 
 // 次に建てたい物を1つ決める(交易・捨て札の基準)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Goal | null}
+ */
 export function nextGoal(state, pid) {
   if (legalCityVertices(state, pid).length > 0 && countPieces(state, pid, 'city') < PIECE_LIMITS.city) {
     return { kind: 'city', cost: COSTS.city };
@@ -194,23 +263,31 @@ export function nextGoal(state, pid) {
   return null;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Goal | null} goal
+ * @returns {Action | null}
+ */
 function tryTradeTowardGoal(state, pid, goal) {
   if (!goal) return null;
   const p = state.players[pid];
   const missing = missingFor(p, goal.cost);
-  const missingRes = Object.keys(missing);
+  const missingRes = keysOf(missing);
   if (missingRes.length === 0) return null;
+  /** @type {CardKey[]} */
   const giveKeys = state.mode === 'cak' ? [...RESOURCES, ...COMMODITIES] : RESOURCES;
+  /** @type {Cards} */
+  const cost = goal.cost;
   for (const give of giveKeys) {
     const rate = tradeRate(state, pid, give);
-    const have = RESOURCES.includes(give) ? p.resources[give] : p.commodities[give];
-    const surplus = have - (goal.cost[give] ?? 0);
+    const surplus = cardCountOf(p, give) - (cost[give] ?? 0);
     // 商品は改良に使うので、2:1 レートのときだけ手放す
-    if (COMMODITIES.includes(give) && rate > 2) continue;
+    if (isCommodity(give) && rate > 2) continue;
     if (surplus >= rate) {
-      const receive = best(missingRes, (r) => missing[r]);
-      const action = { type: 'TRADE_BANK', player: pid, give, receive };
-      if (valid(state, action)) return action;
+      const receive = bestOf(missingRes, (r) => missing[r] ?? 0);
+      const a = valid(state, { type: 'TRADE_BANK', player: pid, give, receive });
+      if (a) return a;
     }
   }
   return null;
@@ -218,32 +295,46 @@ function tryTradeTowardGoal(state, pid, goal) {
 
 // ---- プレイヤー間交易 ----
 
+/**
+ * @param {Player} player
+ * @param {CardKey} key
+ */
 function cardCountOf(player, key) {
-  return RESOURCES.includes(key) ? player.resources[key] : player.commodities[key];
+  return isResource(key) ? player.resources[key] : player.commodities[key];
 }
 
 // pid が「incoming をもらい outgoing を渡す」取引を受けるかどうか。
 // 次の目標への不足資源は高く、余剰は安く評価し、明確に得なときだけ受ける。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Cards} incoming
+ * @param {Cards} outgoing
+ */
 export function cpuAcceptsTrade(state, pid, incoming, outgoing) {
   const p = state.players[pid];
-  for (const [r, n] of Object.entries(outgoing)) {
+  for (const [r, n] of entriesOf(outgoing)) {
     if (cardCountOf(p, r) < n) return false;
   }
   const goal = nextGoal(state, pid);
+  /** @type {Cards} */
+  const cost = goal?.cost ?? {};
+  /** @type {Cards} */
   const missing = goal ? missingFor(p, goal.cost) : {};
 
+  /** @type {(r: CardKey, forIncoming: boolean) => number} */
   const valueOf = (r, forIncoming) => {
-    let v = COMMODITIES.includes(r) ? 1.35 : 1.0;
+    let v = isCommodity(r) ? 1.35 : 1.0;
     if (missing[r]) v += forIncoming ? 1.0 : 1.3; // 不足資源は欲しいし、手放したくない
-    const surplus = cardCountOf(p, r) - (goal?.cost?.[r] ?? 0);
+    const surplus = cardCountOf(p, r) - (cost[r] ?? 0);
     if (!forIncoming && surplus >= 3) v -= 0.3; // 余りは安く出せる
     return v;
   };
 
   let inValue = 0;
-  for (const [r, n] of Object.entries(incoming)) inValue += valueOf(r, true) * n;
+  for (const [r, n] of entriesOf(incoming)) inValue += valueOf(r, true) * n;
   let outValue = 0;
-  for (const [r, n] of Object.entries(outgoing)) outValue += valueOf(r, false) * n;
+  for (const [r, n] of entriesOf(outgoing)) outValue += valueOf(r, false) * n;
 
   // 枚数差が大きすぎる取引は数量で損(手札上限・柔軟性)
   const countDiff = Object.values(outgoing).reduce((a, b) => a + b, 0) -
@@ -257,10 +348,16 @@ export function cpuAcceptsTrade(state, pid, incoming, outgoing) {
 
 // まだ自分が入植していない島の頂点から幅優先で距離を測る。
 // 「あと何本で島に届くか」が分かるので、船を伸ばす向きを決められる。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function distanceToNewIslands(state, pid) {
   const board = state.board;
   const mine = new Set(state.players[pid].islands ?? []);
+  /** @type {Record<VertexId, number>} */
   const dist = {};
+  /** @type {VertexId[]} */
   const queue = [];
   for (const vid of boardVertexIds(board)) {
     const island = islandAtVertex(board, vid);
@@ -284,6 +381,10 @@ function distanceToNewIslands(state, pid) {
 }
 
 // まだ入植していない島に、空いている頂点が残っているか
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function hasIslandTarget(state, pid) {
   const mine = new Set(state.players[pid].islands ?? []);
   return boardVertexIds(state.board).some((vid) => {
@@ -293,6 +394,11 @@ function hasIslandTarget(state, pid) {
 }
 
 // 島へ近づく船を1隻建てる。行き先がなければ null。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryBuildShip(state, pid) {
   if (state.mode !== 'sea') return null;
   const p = state.players[pid];
@@ -302,6 +408,7 @@ function tryBuildShip(state, pid) {
   if (edges.length === 0) return null;
 
   // その辺を引いたとき、両端のうち島に近いほうの距離。小さいほど良い。
+  /** @param {EdgeId} eid */
   const reach = (eid) => {
     const [a, b] = LAYOUT.edges[eid].v;
     const da = dist[a] ?? 99;
@@ -316,6 +423,10 @@ function tryBuildShip(state, pid) {
 // ---- 漁師たち: 魚トークン ----
 
 // 盗賊が自分の産地に居座っているか
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function robberHurtsMe(state, pid) {
   const hex = state.board.robber;
   if (hex == null || hex === state.board.lake) return false;
@@ -323,6 +434,12 @@ function robberHurtsMe(state, pid) {
 }
 
 // 魚の使い道を決める。お釣りが出ないので、払える中でいちばん高い使い道から試す。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Goal | null} goal
+ * @returns {Action | null}
+ */
 function trySpendFish(state, pid, goal) {
   if (state.mode !== 'fish') return null;
   const p = state.players[pid];
@@ -353,7 +470,7 @@ function trySpendFish(state, pid, goal) {
   }
   // 4匹: 目標に足りない資源を1枚
   if (n >= 4 && goal) {
-    const r = Object.keys(missingFor(p, goal.cost)).find((x) => state.bank.resources[x] > 0);
+    const r = keysOf(missingFor(p, goal.cost)).find((x) => state.bank.resources[x] > 0);
     if (r) {
       const a = valid(state, {
         type: 'SPEND_FISH', player: pid, use: 'resource', params: { resource: r },
@@ -376,6 +493,11 @@ function trySpendFish(state, pid, goal) {
 }
 
 // 古い靴は持っているだけ損なので、渡せる相手(自分と同点以上)がいれば渡す。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryPassShoe(state, pid) {
   if (state.mode !== 'fish' || !hasOldShoe(state.players[pid])) return null;
   const targets = shoeTargets(state, pid, (id) => computePoints(state, id));
@@ -387,13 +509,19 @@ function tryPassShoe(state, pid) {
 // CPU が全員に 1:1 交易を持ちかける(不足資源 ⇄ 余剰資源)。
 // 誰が持っているかは見ずに提案し、応じた人の中から後で選ぶ。
 // 人間から見て提案が連打にならないよう、CPU は1手番に1回だけ持ちかける。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Goal | null} goal
+ * @returns {Action | null}
+ */
 function tryTradeWithPlayers(state, pid, goal) {
   if (!goal) return null;
   const p = state.players[pid];
   if ((state.turnFlags.offers ?? 0) > 0) return null; // この手番はもう提案した
   if ((p.offerCooldown ?? 0) > state.turn) return null; // 直前の提案が全員に断られた
   const missing = missingFor(p, goal.cost);
-  const missingRes = Object.keys(missing);
+  const missingRes = keysOf(missing);
   if (!missingRes.length) return null;
 
   const surpluses = RESOURCES.filter(
@@ -403,11 +531,11 @@ function tryTradeWithPlayers(state, pid, goal) {
   // 空振りは1手番1回の制限とクールダウンで抑える。
   for (const want of missingRes) {
     for (const give of surpluses) {
-      const action = {
+      const a = valid(state, {
         type: 'OFFER_TRADE', player: pid,
         give: { [give]: 1 }, receive: { [want]: 1 },
-      };
-      if (valid(state, action)) return action;
+      });
+      if (a) return a;
     }
   }
   return null;
@@ -416,6 +544,11 @@ function tryTradeWithPlayers(state, pid, goal) {
 // 複数が応じたときに、CPU がどの相手と成立させるか。
 // 内容は全員同じなので、盤面で最も遅れている(勝利点が低い)相手を選び、
 // 同点なら手札の少ない相手 → 席順で決定的に決める。
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @param {Pid[]} accepted
+ */
 function pickTradePartner(state, pid, accepted) {
   return [...accepted].sort((a, b) => {
     const pa = computePoints(state, a, { includeHidden: true });
@@ -430,9 +563,15 @@ function pickTradePartner(state, pid, accepted) {
 
 // ---- 基本ルール: 発展カード ----
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryPlayDevCard(state, pid) {
   if (state.mode === 'cak') return null;
   const p = state.players[pid];
+  /** @param {DevCardType} type */
   const playable = (type) =>
     p.devCards.some((c) => c.type === type && c.boughtTurn < state.turn) &&
     !state.turnFlags.playedDev;
@@ -463,8 +602,9 @@ function tryPlayDevCard(state, pid) {
     const goal = nextGoal(state, pid);
     if (goal) {
       const missing = missingFor(state.players[pid], goal.cost);
+      /** @type {Resource[]} */
       const list = [];
-      for (const [r, n] of Object.entries(missing)) {
+      for (const [r, n] of entriesOf(missing)) {
         for (let i = 0; i < n && list.length < 2; i++) list.push(r);
       }
       if (list.length === 2) {
@@ -478,11 +618,11 @@ function tryPlayDevCard(state, pid) {
   }
 
   if (playable('monopoly')) {
-    const totals = RESOURCES.map((r) => [
-      r,
-      state.players.reduce((s, o) => (o.id === pid ? s : s + o.resources[r]), 0),
-    ]);
-    const [res, n] = best(totals, ([, cnt]) => cnt);
+    const totals = RESOURCES.map((r) => ({
+      res: r,
+      n: state.players.reduce((s, o) => (o.id === pid ? s : s + o.resources[r]), 0),
+    }));
+    const { res, n } = bestOf(totals, (t) => t.n);
     if (n >= 5) {
       const a = valid(state, {
         type: 'PLAY_DEV_CARD', player: pid, card: 'monopoly', params: { resource: res },
@@ -495,6 +635,10 @@ function tryPlayDevCard(state, pid) {
 
 // ---- 都市と騎士: 防衛・改良・進歩カード ----
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ */
 function myCityCount(state, pid) {
   return Object.values(state.buildings).filter(
     (b) => b.player === pid && b.type === 'city',
@@ -502,6 +646,11 @@ function myCityCount(state, pid) {
 }
 
 // 蛮族が近いときの防衛行動(活性化 > 建設 > 昇格)
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryDefense(state, pid) {
   const cities = myCityCount(state, pid);
   if (cities === 0) return null; // 都市がなければ降格リスクなし
@@ -527,7 +676,7 @@ function tryDefense(state, pid) {
       (v) => canPlaceKnight(state, pid, v) === null,
     );
     const vid = best(spots, (v) => vertexValue(state, pid, v) * 0.1 + 1);
-    const a = vid && valid(state, { type: 'BUILD_KNIGHT', player: pid, vertexId: vid });
+    const a = vid ? valid(state, { type: 'BUILD_KNIGHT', player: pid, vertexId: vid }) : null;
     if (a) return a;
   }
 
@@ -545,6 +694,11 @@ function tryDefense(state, pid) {
   return null;
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryImprovement(state, pid) {
   const p = state.players[pid];
   const order = [...TRACKS].sort(
@@ -559,10 +713,20 @@ function tryImprovement(state, pid) {
 }
 
 // カード別の評価プラグイン(ai/progress-ai.js)に委譲
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryPlayProgressCard(state, pid) {
   return pickProgressPlay(state, pid);
 }
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 function tryChaseRobber(state, pid) {
   const robberHex = state.board.robber;
   const blocksMe = LAYOUT.hexVertices[robberHex]?.some(
@@ -579,6 +743,11 @@ function tryChaseRobber(state, pid) {
 
 // ---- 本体 ----
 
+/**
+ * @param {GameState} state
+ * @param {Pid} pid
+ * @returns {Action | null}
+ */
 export function chooseAction(state, pid) {
   if (state.phase === 'ended') return null;
 
@@ -586,17 +755,17 @@ export function chooseAction(state, pid) {
   if (aw) {
     if (!aw.players.includes(pid)) return null;
     if (aw.type === 'setupPlacement') return chooseInitialPlacement(state, pid);
-    if (aw.type === 'discard') return chooseDiscard(state, pid);
+    if (aw.type === 'discard') return chooseDiscard(state, pid, aw.context.required[pid]);
     if (aw.type === 'moveRobber') return chooseRobberMove(state, pid);
     if (aw.type === 'barbarianDefense') return chooseRaze(state, pid);
     if (aw.type === 'knightDisplace') {
       // 追い出された騎士の行き先。入植価値の高い頂点へ逃がす。
-      const vid = best(aw.context.spots, (v) => vertexValue(state, pid, v));
+      const vid = bestOf(aw.context.spots, (v) => vertexValue(state, pid, v));
       return { type: 'PLACE_DISPLACED_KNIGHT', player: pid, vertexId: vid };
     }
     if (aw.type === 'deserterPick') {
       // 差し出す騎士。いちばん惜しくないもの(不活性・低レベル優先)。
-      const vid = best(
+      const vid = bestOf(
         deserterKnights(state, pid),
         (v) => -(state.knights[v].level * 2 + (state.knights[v].active ? 1 : 0)),
       );
@@ -604,16 +773,16 @@ export function chooseAction(state, pid) {
     }
     if (aw.type === 'deserterPlace') {
       // 受け取った騎士の置き場所。将来の入植価値が高い頂点へ。
-      const vid = best(deserterSpots(state, pid), (v) => vertexValue(state, pid, v));
+      const vid = bestOf(deserterSpots(state, pid), (v) => vertexValue(state, pid, v));
       return { type: 'PLACE_DESERTER', player: pid, vertexId: vid };
     }
     if (aw.type === 'harborGive') {
       // 商業港。改良に使わない系統の商品から手放す。
       const p = state.players[pid];
-      const commodity = best(
+      const commodity = bestOf(
         COMMODITIES.filter((c) => p.commodities[c] > 0),
         (c) => {
-          const track = TRACKS.find((t) => TRACK_COMMODITY[t] === c);
+          const track = trackOf(c);
           // まだ育てる余地がある系統の商品ほど手放したくない
           return -(p.improvements[track] < MAX_IMPROVEMENT ? 2 : 0) + p.commodities[c] * 0.1;
         },
@@ -650,7 +819,7 @@ export function chooseAction(state, pid) {
       // 山が尽きている系統は避ける。
       const decks = state.bank.progressDecks;
       const track = best(
-        ['trade', 'politics', 'science'].filter((t) => decks[t]?.length),
+        TRACKS.filter((t) => decks?.[t]?.length),
         (t) => state.players[pid].improvements[t],
       ) ?? 'trade';
       return { type: 'PICK_DEFENDER_DECK', player: pid, track };
@@ -658,16 +827,18 @@ export function chooseAction(state, pid) {
     if (aw.type === 'goldChoice') {
       // 目標に足りない資源を優先、なければ在庫のあるものを
       const goal = nextGoal(state, pid);
-      const missing = goal ? Object.keys(missingFor(state.players[pid], goal.cost)) : [];
-      const pick = [...missing, ...RESOURCES].find((r) => state.bank.resources[r] > 0);
+      const missing = goal ? keysOf(missingFor(state.players[pid], goal.cost)) : [];
+      const pick = /** @type {Resource} */ (
+        [...missing, ...RESOURCES].find((r) => state.bank.resources[r] > 0)
+      );
       return { type: 'PICK_GOLD', player: pid, resource: pick };
     }
     if (aw.type === 'aqueduct') {
       // 目標に足りない資源を優先、なければ在庫のあるものを選ぶ
       const goal = nextGoal(state, pid);
-      const missing = goal ? Object.keys(missingFor(state.players[pid], goal.cost)) : [];
-      const pick = [...missing, ...RESOURCES].find(
-        (r) => state.bank.resources[r] > 0,
+      const missing = goal ? keysOf(missingFor(state.players[pid], goal.cost)) : [];
+      const pick = /** @type {Resource} */ (
+        [...missing, ...RESOURCES].find((r) => state.bank.resources[r] > 0)
       );
       return { type: 'PICK_AQUEDUCT', player: pid, resource: pick };
     }
@@ -718,7 +889,7 @@ export function chooseAction(state, pid) {
   if (canAfford(p, COSTS.city)) {
     const vids = legalCityVertices(state, pid);
     const vid = best(vids, (v) => vertexValue(state, pid, v));
-    const a = valid(state, { type: 'BUILD_CITY', player: pid, vertexId: vid });
+    const a = vid ? valid(state, { type: 'BUILD_CITY', player: pid, vertexId: vid }) : null;
     if (a) return a;
   }
 
@@ -726,7 +897,7 @@ export function chooseAction(state, pid) {
   if (canAfford(p, COSTS.settlement)) {
     const vids = legalSettlementVertices(state, pid);
     const vid = best(vids, (v) => vertexValue(state, pid, v));
-    const a = valid(state, { type: 'BUILD_SETTLEMENT', player: pid, vertexId: vid });
+    const a = vid ? valid(state, { type: 'BUILD_SETTLEMENT', player: pid, vertexId: vid }) : null;
     if (a) return a;
   }
 

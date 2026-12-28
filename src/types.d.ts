@@ -235,7 +235,7 @@ export type Action =
   | (Act<'BUILD_KNIGHT' | 'ACTIVATE_KNIGHT' | 'PROMOTE_KNIGHT' | 'CHASE_ROBBER'> & { vertexId: VertexId })
   | (Act<'MOVE_KNIGHT'> & { fromVertexId: VertexId; toVertexId: VertexId })
   | (Act<'BUY_IMPROVEMENT' | 'PICK_DEFENDER_DECK'> & { track: Track })
-  | (Act<'PLAY_PROGRESS_CARD'> & { index: number; params?: Partial<ProgressParams> })
+  | (Act<'PLAY_PROGRESS_CARD'> & { index: number; params?: Partial<ProgressParams> | null })
   | (Act<'DISCARD_PROGRESS' | 'PICK_SPY'> & { index: number })
   | (Act<'RAZE_CITY' | 'PLACE_DISPLACED_KNIGHT' | 'PICK_DESERTER' | 'PLACE_DESERTER'> & { vertexId: VertexId })
   | (Act<'GIVE_HARBOR'> & { commodity: Commodity })
@@ -247,6 +247,95 @@ export type Action =
 
 export type ActionType = Action['type'];
 export type ActionOf<T extends ActionType> = Extract<Action, { type: T }>;
+
+// ---- CPU ----
+
+/** 次に建てたいもの。交易や捨て札は、これに足りるかどうかで決める */
+export interface Goal {
+  kind: 'city' | 'settlement' | 'ship' | 'road' | 'knight' | 'devCard';
+  cost: Cost;
+}
+/** 進歩カードをいま使う価値と、そのときに添える中身 */
+export interface CardScore { score: number; params: Partial<ProgressParams> | null }
+
+// ---- 画面の入力 ----
+
+/** 盤をタップしたときに何を選ぶ場面か */
+export type UiMode =
+  | 'idle'
+  // 割り込みで強いられて入るもの
+  | 'setup-settlement' | 'setup-road' | 'move-robber' | 'raze-city'
+  | 'desert-pick' | 'desert-place' | 'knight-displace'
+  // 自分から入るもの
+  | 'build-road' | 'build-ship' | 'build-settlement' | 'build-city'
+  | 'build-knight' | 'build-wall' | 'build-tower'
+  | 'move-ship' | 'move-ship-to' | 'move-knight' | 'fish-road' | 'play-road-building'
+  | 'prog-hex' | 'prog-vertex' | 'prog-edge' | 'prog-hex2' | 'prog-roads'
+  | 'prog-knights' | 'prog-moveroad';
+
+export type CountingDialogType = 'discard' | 'weddingGift' | 'merchantPick';
+
+/** 開くときに添えるものが無い、返事のダイアログ */
+type PlainReplyType = 'tradeOffer' | 'tradeChoose' | 'aqueduct' | 'gold' | 'defenderDeck'
+  | 'progressLimit' | 'harborGive' | 'spyPick';
+export type ReplyDialogType = CountingDialogType | PlainReplyType | 'steal';
+
+export type Dialog =
+  // 割り込みへの返事
+  | { type: CountingDialogType; counts: Record<CardKey, number> }
+  | { type: 'steal'; hexId: HexId; targets: Pid[]; pirate: boolean }
+  | { type: PlainReplyType }
+  // 自分で開くもの
+  | { type: 'winner' | 'log' | 'dicelog' | 'improve' | 'monopoly' }
+  | { type: 'knight'; vertexId: VertexId }
+  | { type: 'yop'; picks: Resource[] }
+  | { type: 'fish'; pick: FishUse | null }
+  | { type: 'trade'; tab: string; give: CardKey | null; receive: CardKey | null; pgive: Cards; precv: Cards }
+  | { type: 'dev-info' | 'prog-info'; index: number }
+  | { type: 'prog-commodity' | 'prog-resource' | 'prog-cardkey' | 'prog-player' | 'diplomat'; index: number }
+  | { type: 'prog-dice'; index: number; red: number | null; yellow: number | null }
+  | { type: 'rules'; tab: string; openAll?: boolean }
+  | { type: 'settings'; settings: Record<string, any> };
+
+export type DialogType = Dialog['type'];
+
+/** 選びかけの場所。どれか1つだけが入る */
+export interface Pending { vertexId?: VertexId; edgeId?: EdgeId; hexId?: HexId }
+
+/** 光らせる場所(= いま選べる場所) */
+export interface Highlights { vertices?: VertexId[]; edges?: EdgeId[]; hexes?: HexId[] }
+
+/** 画面側の状態。対戦の state とは別で、保存も送信もしない(main.js の freshUi が作る) */
+export interface UiState {
+  mode: UiMode;
+  pending: Pending | null;
+  /** 初期配置で選んだ開拓地と、一緒に置く駒 */
+  pendingVertex: VertexId | null;
+  setupPiece: Piece;
+  /** 街道建設・外交官の移設 */
+  pendingEdges: EdgeId[];
+  pendingPieces: Piece[];
+  roadPiece: Piece;
+  /** 発明家 */
+  pendingHexes: HexId[];
+  /** 鍛冶屋 */
+  pendingVertices: VertexId[];
+  /** オンラインで返事を送った割り込み(返信待ち) */
+  sentAwaiting: Awaiting | null;
+  knightFrom: VertexId | null;
+  shipFrom: EdgeId | null;
+  /** 使っている進歩カードの、手札での位置 */
+  progIndex: number | null;
+  dialog: Dialog | null;
+  toast: string | null;
+  highlights: Highlights;
+  selected: Pending | null;
+  expandedPlayer: Pid | null;
+  unlocked: string[];
+}
+
+/** 候補の中からタップした場所を拾う(2D と 3D で実装が違う) */
+export type Pick = (kind: 'vertex' | 'edge' | 'hex', candidates: string[]) => string | null;
 
 // ---- 進歩カードの定義 ----
 

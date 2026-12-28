@@ -1,3 +1,4 @@
+// @ts-check
 // 盤面をタップしたときに、何を選びかけるか(設計書 §8.3)
 //
 // 拾いかたは外から渡す ── 2D は最近傍探索、3D はレイキャストで実装が違うが、
@@ -8,12 +9,15 @@
 // 光っていないものが選べてしまう。main.js の中にあったときは
 // 1行もテストが触っていなかった。
 
+/** @import { GameState, Pick, Pid, UiMode, UiState } from './types.d.ts' */
+
 import { totalCards } from './rules/build.js';
 import { stealableTargets } from './rules/robber.js';
 import { isSeaHex, pirateTargets } from './rules/sea.js';
 import { roadBuildingCount } from './rules/road-building.js';
 
 // 頂点を1つ選んで溜めるだけのモード
+/** @type {UiMode[]} */
 const VERTEX_MODES = [
   'build-settlement', 'build-city',
   'build-knight', 'build-wall', 'build-tower', 'move-knight', 'raze-city',
@@ -21,11 +25,19 @@ const VERTEX_MODES = [
   'prog-vertex',
 ];
 // 辺を1つ選んで溜めるだけのモード
+/** @type {UiMode[]} */
 const EDGE_MODES = ['setup-road', 'build-road', 'fish-road', 'build-ship', 'move-ship-to', 'prog-edge'];
 // ヘックスを1つ選んで溜めるだけのモード
+/** @type {UiMode[]} */
 const HEX_MODES = ['prog-hex'];
 
 // 街道建設の辺を1つ選ぶ。必要数まで溜めてから確定する。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {Pid} human
+ * @param {Pick} pick
+ */
 function pickRoadBuildingEdge(state, ui, human, pick) {
   const eid = pick('edge', ui.highlights.edges ?? []);
   if (!eid || ui.pendingEdges.length >= roadBuildingCount(state, human)) return;
@@ -34,6 +46,12 @@ function pickRoadBuildingEdge(state, ui, human, pick) {
 }
 
 // ui をその場で書き換える。pick(kind, candidates) → id | null
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {Pid} human
+ * @param {Pick} pick
+ */
 export function applyBoardClick(state, ui, human, pick) {
   const m = ui.mode;
   ui.toast = null;
