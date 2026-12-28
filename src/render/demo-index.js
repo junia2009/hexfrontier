@@ -1,3 +1,4 @@
+// @ts-check
 // あそびかたの一覧(短編を選ぶ画面)。
 //
 // **前は入口がボタン3つしか無かった。** タイトルの「あそびかた」と、
@@ -13,6 +14,7 @@
 // **丸めたぶんを繰り上げる。** 110秒を「1分」と「50秒→60秒」に分けて
 // 出したら **「約1分60秒」** になった(実機の一覧で見つけた)。
 // 先に15秒単位へ丸めてから、分と秒に割る。
+/** @param {number} sec */
 export function lengthLabel(sec) {
   const n = Math.max(5, Math.round(Math.max(0, sec) / 5) * 5);
   if (n < 60) return `約${n}秒`;
@@ -22,6 +24,10 @@ export function lengthLabel(sec) {
   return r ? `約${m}分${r}秒` : `約${m}分`;
 }
 
+/**
+ * @param {{ id: string, title: string, lead: string, seconds: number }} ch
+ * @param {number} i
+ */
 function rowHtml(ch, i) {
   return `<button class="demo-row" data-act="demo:${ch.id}">
     <span class="demo-no">${i + 1}</span>

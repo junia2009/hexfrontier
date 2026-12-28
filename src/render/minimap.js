@@ -1,9 +1,12 @@
+// @ts-check
 // 島の地図を描く(店の「島の見取り図」で出る小さな地図)。
 //
 // Canvas 2D だけ。THREE も DOM も知らない ── ctx を受け取って描くので、
 // 記録用の偽 ctx を渡せばテストから中身を確かめられる。
 //
 // 形と目印の座標は minigame/island-map.js(純粋な計算)。ここは色と順序だけ。
+
+/** @import { GameState } from '../types.d.ts' */
 
 import { islandMapData } from '../minigame/island-map.js';
 
@@ -25,7 +28,7 @@ const MARK_SIZE = 11;
 // 回すと目印が逆さになって読めない)。
 /**
  * @param {CanvasRenderingContext2D} ctx
- * @param {any} state
+ * @param {GameState} state
  * @param {{
  *   size?: number, dpr?: number, pad?: number,
  *   at?: { x: number, z: number, facing: number } | null,

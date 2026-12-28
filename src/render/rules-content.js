@@ -1,7 +1,11 @@
+// @ts-check
 // ルール説明書(タイトル画面・設定シートから開く)
 // 進歩カードの一覧は PROGRESS_CARDS から自動生成するので実装と常に一致する。
 
+/** @import { Track } from '../types.d.ts' */
+
 import { PROGRESS_CARDS } from '../rules/cak/progress-cards.js';
+import { TRACKS } from '../rules/cak/improvements.js';
 import { meetsGuideHtml } from './meet-guide.js';
 import { collapsible, sectionCount } from './sections.js';
 
@@ -21,6 +25,11 @@ export const RULES_TABS = [
 // **章の id は実在するものだけ。** 知らない id は findChapter が黙って
 // 先頭の章に倒すので、間違えても「なぜか初期配置が始まる」だけで気づけない
 // ── test/demo.test.js が、ここに書いた id を実在する章と突き合わせている。
+/**
+ * @param {string} chapter
+ * @param {string} label
+ * @param {string} note
+ */
 const demoCta = (chapter, label, note) =>
   `<button class="demo-cta" data-act="demo:${chapter}">▶ ${label}<small>${note}</small></button>`;
 
@@ -29,9 +38,15 @@ const demoAll = () =>
   '<button class="demo-cta" data-act="goto-demos">▶ あそびかたの動画を一覧から選ぶ'
   + '<small>話題ごとの短編。見たいところだけ見られます</small></button>';
 
+/**
+ * @param {string} icon
+ * @param {string} name
+ * @param {string} cost
+ */
 const costRow = (icon, name, cost) =>
   `<div class="rrow"><span class="ricon">${icon}</span><b>${name}</b><span class="rcost">${cost}</span></div>`;
 
+/** @param {boolean} demo */
 function basicHtml(demo) {
   return `
   ${demo ? demoCta('setup', '① はじめの配置を動画で見る', '開拓地と道の置き方・実際の画面が動きます') : ''}
@@ -73,6 +88,7 @@ function basicHtml(demo) {
   <p>途切れない自分の道が<b>5本以上</b>で最長のプレイヤーに<b>+2点</b>。</p>`;
 }
 
+/** @param {boolean} demo */
 function cakHtml(demo) {
   return `
   ${demo ? demoCta('cak-dice', '都市と騎士を動画で見る', '商品・都市改良・騎士・蛮族の襲来') : ''}
@@ -120,8 +136,9 @@ function cakHtml(demo) {
 }
 
 function cardsHtml() {
+  /** @type {Record<Track, string>} */
   const deckJp = { trade: '🧵 交易(黄)', politics: '🪙 政治(青)', science: '📜 科学(緑)' };
-  const sections = ['trade', 'politics', 'science'].map((deck) => {
+  const sections = TRACKS.map((deck) => {
     const rows = Object.values(PROGRESS_CARDS)
       .filter((def) => def.deck === deck)
       .map(
@@ -192,6 +209,7 @@ function setupHtml() {
   <p>「人だけ」を選ぶと2人でも3人でも、集まった人数でそのまま対戦します。</p>`;
 }
 
+/** @param {boolean} demo */
 function dragonHtml(demo) {
   return `
   ${demo ? demoCta('dragon-nest', 'ドラゴンの島を動画で見る', '暴走と炎上・見張り塔・財宝') : ''}
@@ -224,6 +242,7 @@ function dragonHtml(demo) {
   騎士カードでドラゴンを追い払うのは冒険者の腕の見せどころ。</p>`;
 }
 
+/** @param {boolean} demo */
 function fishHtml(demo) {
   return `
   ${demo ? demoCta('fish-catch', '漁師たちを動画で見る', '湖と漁場・魚の使い道・古い靴') : ''}
@@ -259,6 +278,7 @@ function fishHtml(demo) {
   湖からは資源が出ないので、湖のまわりは<b>魚だけが目当ての土地</b>になります。</p>`;
 }
 
+/** @param {boolean} demo */
 function seaHtml(demo) {
   return `
   ${demo ? demoCta('sea-ship', '航海者たちを動画で見る', '船・航路・新しい島・海賊') : ''}
@@ -306,6 +326,10 @@ function seaHtml(demo) {
 //
 // demo: 動画デモへの導線を出すか(対戦中に開いたときは出さない ── 進行中の盤面を捨てさせないため)
 // openAll: 章を全部開くか。既定は**どれも開かない**(まず目次を見せる)
+/**
+ * @param {string} [tab]
+ * @param {{ demo?: boolean, openAll?: boolean }} [opts]
+ */
 export function rulesHtml(tab = 'basic', { demo = true, openAll = false } = {}) {
   const tabs = `<div class="seg rules-tabs">${RULES_TABS.map(
     ([id, label]) =>

@@ -1,7 +1,15 @@
+// @ts-check
 // Canvas 盤面描画(設計書 §8)
 // ロジックは一切持たない。GameState と UI 状態を受け取って描くだけ。
 // 静的レイヤー(海・島・地形・トークン・港)はオフスクリーンにキャッシュし、
 // 動的レイヤー(盗賊・道・建物・ハイライト)を毎回上描きする。
+
+/**
+ * @import {
+ *   Board, GameState, Highlights, Knight, Pending, Pid, Resource, Terrain, UiState,
+ * } from '../types.d.ts'
+ */
+/** @import { BoardGear, BoardView, Rng, RoofShape } from '../render.d.ts' */
 
 import { LAYOUT, PIPS, LAKE_NUMBERS, boardVertexIds } from '../rules/board.js';
 import { boardBottom, boardTop } from '../gear.js';
@@ -9,6 +17,7 @@ import { boardBottom, boardTop } from '../gear.js';
 export const PLAYER_COLORS = ['#e04848', '#3d7dd8', '#f0973c', '#9d5fd8'];
 export const PLAYER_COLORS_DARK = ['#9c2626', '#22508f', '#b3651a', '#6a3a99'];
 
+/** @type {Record<Terrain, { top: string, bottom: string }>} */
 export const TERRAIN_STYLE = {
   forest:   { top: '#4a8a58', bottom: '#2f6340' },
   pasture:  { top: '#a4cf62', bottom: '#7fb244' },
@@ -24,6 +33,7 @@ export const TERRAIN_STYLE = {
 
 // ---- 決定的な擬似乱数(装飾モチーフの配置用、hexId から生成) ----
 
+/** @param {string} s */
 function hashStr(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -33,6 +43,10 @@ function hashStr(s) {
   return h >>> 0;
 }
 
+/**
+ * @param {number} seed
+ * @returns {Rng}
+ */
 function localRng(seed) {
   let s = seed || 1;
   return () => {
@@ -45,6 +59,12 @@ function localRng(seed) {
 
 // 盤に実際にあるヘックスだけに合わせて拡大率と原点を決める。
 // レイアウトは航海者たち用に広めに作ってあるので、盤の頂点だけを見ること。
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {Board} board
+ * @returns {BoardView}
+ */
 export function computeView(width, height, board) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const vid of boardVertexIds(board)) {
@@ -67,12 +87,19 @@ export function computeView(width, height, board) {
   };
 }
 
-/** @returns {[number, number]} */
+/**
+ * @param {BoardView} view
+ * @param {number} x
+ * @param {number} y
+ * @returns {[number, number]}
+ */
 export function toPixel(view, x, y) {
   return [view.ox + x * view.scale, view.oy + y * view.scale];
 }
 
+/** @type {Record<string, { x: number, y: number }>} */
 const hexCenters = {};
+/** @param {string} hid */
 export function hexCenterOf(hid) {
   if (!hexCenters[hid]) {
     let x = 0, y = 0;
@@ -85,6 +112,12 @@ export function hexCenterOf(hid) {
   return hexCenters[hid];
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ * @param {number} [shrink]
+ */
 function hexPath(ctx, view, hid, shrink = 1) {
   const c = hexCenterOf(hid);
   ctx.beginPath();
@@ -98,6 +131,13 @@ function hexPath(ctx, view, hid, shrink = 1) {
 
 // ---- 地形モチーフ(手続き描画) ----
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ * @param {Rng} rng
+ */
 function drawTree(ctx, x, y, s, rng) {
   const lean = (rng() - 0.5) * s * 0.2;
   ctx.fillStyle = '#5d4025';
@@ -118,6 +158,12 @@ function drawTree(ctx, x, y, s, rng) {
   }
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawSheep(ctx, x, y, s) {
   ctx.fillStyle = '#f7f4ea';
   ctx.strokeStyle = 'rgba(0,0,0,0.25)';
@@ -139,6 +185,13 @@ function drawSheep(ctx, x, y, s) {
   ctx.stroke();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ * @param {Rng} rng
+ */
 function drawWheat(ctx, x, y, s, rng) {
   ctx.strokeStyle = '#b9871f';
   ctx.lineWidth = Math.max(1, s * 0.08);
@@ -159,6 +212,12 @@ function drawWheat(ctx, x, y, s, rng) {
   }
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawBricks(ctx, x, y, s) {
   const bw = s * 0.42, bh = s * 0.2, gap = s * 0.05;
   ctx.strokeStyle = 'rgba(0,0,0,0.2)';
@@ -179,6 +238,12 @@ function drawBricks(ctx, x, y, s) {
   }
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawPeak(ctx, x, y, s) {
   const g = ctx.createLinearGradient(x, y - s, x, y);
   g.addColorStop(0, '#8b97a8');
@@ -202,6 +267,12 @@ function drawPeak(ctx, x, y, s) {
   ctx.fill();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawDune(ctx, x, y, s) {
   ctx.strokeStyle = 'rgba(150,120,60,0.55)';
   ctx.lineWidth = Math.max(1, s * 0.08);
@@ -211,6 +282,12 @@ function drawDune(ctx, x, y, s) {
   ctx.stroke();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawCactus(ctx, x, y, s) {
   ctx.strokeStyle = '#4f7a3a';
   ctx.lineCap = 'round';
@@ -223,6 +300,12 @@ function drawCactus(ctx, x, y, s) {
 }
 
 // トークン(r≈0.37)を避けたリング帯に配置する
+/**
+ * @param {Rng} rng
+ * @param {number} count
+ * @param {number} [rMin]
+ * @param {number} [rMax]
+ */
 function ringPositions(rng, count, rMin = 0.42, rMax = 0.6) {
   const out = [];
   const step = (Math.PI * 2) / count;
@@ -234,6 +317,12 @@ function ringPositions(rng, count, rMin = 0.42, rMax = 0.6) {
   return out;
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ * @param {Terrain} terrain
+ */
 function drawTerrainDecor(ctx, view, hid, terrain) {
   const rng = localRng(hashStr(hid + terrain));
   const c = hexCenterOf(hid);
@@ -300,6 +389,12 @@ function drawTerrainDecor(ctx, view, hid, terrain) {
 }
 
 // 金塊(金鉱の装飾)
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawNugget(ctx, x, y, s) {
   ctx.fillStyle = '#fff3b0';
   ctx.strokeStyle = 'rgba(120,85,10,0.7)';
@@ -319,6 +414,12 @@ function drawNugget(ctx, x, y, s) {
 }
 
 // 魚影(湖の装飾と漁場マーカーで共用)
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawFishShape(ctx, x, y, s) {
   ctx.beginPath();
   ctx.moveTo(x - s, y);
@@ -335,6 +436,12 @@ function drawFishShape(ctx, x, y, s) {
 
 // ---- 静的レイヤー ----
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {BoardView} view
+ */
 function drawSea(ctx, width, height, view) {
   const g = ctx.createRadialGradient(
     width / 2, height / 2, view.scale,
@@ -364,10 +471,16 @@ function drawSea(ctx, width, height, view) {
   }
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {Board} board
+ */
 function drawIslandBase(ctx, view, board) {
   // 砂浜(盤の陸ヘックスを拡大して下敷きに)。海のヘックスには敷かない。
   const land = board.hexIds.filter((hid) => board.hexes[hid].terrain !== 'sea');
-  for (const [color, scale] of [['rgba(0,0,0,0.28)', 1.13], ['#e8d5a0', 1.1], ['#d9bf82', 1.045]]) {
+  for (const [color, scale] of /** @type {[string, number][]} */ (
+    [['rgba(0,0,0,0.28)', 1.13], ['#e8d5a0', 1.1], ['#d9bf82', 1.045]])) {
     ctx.fillStyle = color;
     for (const hid of land) {
       hexPath(ctx, view, hid, scale);
@@ -376,6 +489,12 @@ function drawIslandBase(ctx, view, board) {
   }
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ * @param {Terrain} terrain
+ */
 function drawHexTile(ctx, view, hid, terrain) {
   const c = hexCenterOf(hid);
   const [cx, cy] = toPixel(view, c.x, c.y);
@@ -399,6 +518,12 @@ function drawHexTile(ctx, view, hid, terrain) {
   ctx.stroke();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ * @param {number} token
+ */
 function drawToken(ctx, view, hid, token) {
   const c = hexCenterOf(hid);
   const [px, py] = toPixel(view, c.x, c.y);
@@ -445,8 +570,14 @@ function drawToken(ctx, view, hid, token) {
   }
 }
 
+/** @type {Record<Resource, string>} */
 const PORT_EMOJI = { wood: '🪵', brick: '🧱', sheep: '🐑', wheat: '🌾', ore: '🪨' };
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {GameState} state
+ */
 function drawPorts(ctx, view, state) {
   for (const port of state.board.ports) {
     const e = LAYOUT.edges[port.edgeId];
@@ -501,6 +632,11 @@ function drawPorts(ctx, view, state) {
 }
 
 // 漁師たち: 湖の出目(2/3/11/12)を1枚の札にまとめて中央に置く
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {GameState} state
+ */
 function drawLakeNumbers(ctx, view, state) {
   const lake = state.board.lake;
   if (!lake) return;
@@ -535,6 +671,11 @@ function drawLakeNumbers(ctx, view, state) {
 }
 
 // 漁師たち: 海岸辺の漁場(数字つき)
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {GameState} state
+ */
 function drawFisheries(ctx, view, state) {
   for (const f of state.board.fisheries ?? []) {
     const e = LAYOUT.edges[f.edgeId];
@@ -570,17 +711,24 @@ function drawFisheries(ctx, view, state) {
 }
 
 // 静的レイヤーのキャッシュ
-let staticCache = { key: null, canvas: null };
+/** @type {{ key: string, canvas: HTMLCanvasElement } | null} */
+let staticCache = null;
 
+/**
+ * @param {GameState} state
+ * @param {number} width
+ * @param {number} height
+ * @param {number} dpr
+ */
 function getStaticLayer(state, width, height, dpr) {
   // board.version は発明家(数字トークン交換)で進む
   const key = `${state.seed}:${state.board.version ?? 0}:${width}x${height}@${dpr}:${boardShiftKey}`;
-  if (staticCache.key === key) return staticCache.canvas;
+  if (staticCache?.key === key) return staticCache.canvas;
 
   const off = document.createElement('canvas');
   off.width = Math.round(width * dpr);
   off.height = Math.round(height * dpr);
-  const ctx = off.getContext('2d');
+  const ctx = /** @type {CanvasRenderingContext2D} */ (off.getContext('2d'));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const view = computeView(width, height, state.board);
 
@@ -617,6 +765,11 @@ function getStaticLayer(state, width, height, dpr) {
 // ---- 動的レイヤー ----
 
 // 商人(進歩カード): 持ち主の色のテント型マーカー
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {{ hexId: string, player: number }} merchant
+ */
 function drawMerchant(ctx, view, merchant) {
   const c = hexCenterOf(merchant.hexId);
   const [px, py] = toPixel(view, c.x + 0.45, c.y - 0.35);
@@ -644,6 +797,11 @@ function drawMerchant(ctx, view, merchant) {
 }
 
 // ドラゴン(ドラゴンの島): 赤い翼のシルエット
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ */
 function drawDragon(ctx, view, hid) {
   const c = hexCenterOf(hid);
   const [px, py] = toPixel(view, c.x, c.y - 0.05);
@@ -689,6 +847,12 @@ function drawDragon(ctx, view, hid) {
 }
 
 // 炎上ヘックス(ドラゴンの島): ゆらめく炎
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ * @param {number} [time]
+ */
 function drawFlames(ctx, view, hid, time = 0) {
   const c = hexCenterOf(hid);
   ctx.save();
@@ -714,6 +878,12 @@ function drawFlames(ctx, view, hid, time = 0) {
 }
 
 // 見張り塔(ドラゴンの島): 建物の隣に立つ石の塔
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} vid
+ * @param {Pid} pid
+ */
 function drawTower(ctx, view, vid, pid) {
   const v = LAYOUT.vertices[vid];
   const [px, py] = toPixel(view, v.x + 0.16, v.y - 0.14);
@@ -734,6 +904,11 @@ function drawTower(ctx, view, vid, pid) {
   ctx.restore();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ */
 function drawRobber(ctx, view, hid) {
   const c = hexCenterOf(hid);
   const [px, py] = toPixel(view, c.x, c.y - 0.02);
@@ -766,11 +941,20 @@ function drawRobber(ctx, view, hid) {
 // 海岸線の辺では中点が岸そのものなので、海側へ少しずらして水に浮かべる。
 const SHIP_SHORE_OFFSET = 0.22;
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} eid
+ * @param {Pid} pid
+ * @param {Board} board
+ * @param {number} [alpha]
+ */
 function drawShip(ctx, view, eid, pid, board, alpha = 1) {
   const e = LAYOUT.edges[eid];
   const [v1, v2] = e.v.map((v) => LAYOUT.vertices[v]);
   let ex = e.x;
   let ey = e.y;
+  /** @param {string} h */
   const isSea = (h) => board?.hexes[h]?.terrain === 'sea';
   const seaHex = e.hexes.find(isSea);
   if (seaHex && e.hexes.some((h) => board?.hexes[h] && !isSea(h))) {
@@ -817,6 +1001,11 @@ function drawShip(ctx, view, eid, pid, board, alpha = 1) {
 }
 
 // 航海者たち: 海賊船(黒い帆)
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} hid
+ */
 function drawPirate(ctx, view, hid) {
   const c = hexCenterOf(hid);
   const [px, py] = toPixel(view, c.x, c.y);
@@ -859,6 +1048,13 @@ function drawPirate(ctx, view, hid) {
   ctx.restore();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} eid
+ * @param {Pid} pid
+ * @param {number} [alpha]
+ */
 function drawRoad(ctx, view, eid, pid, alpha = 1) {
   const [v1, v2] = LAYOUT.edges[eid].v.map((v) => LAYOUT.vertices[v]);
   const t = 0.16;
@@ -883,7 +1079,9 @@ function drawRoad(ctx, view, eid, pid, alpha = 1) {
 // コマの柄(gear.js の piece)。**屋根の形だけ**を差し替える ──
 // 胴の大きさも席の色も変えないので、開拓地と都市の見分けは崩れない。
 // 3D盤の ROOF_FORM と対になる(名前は gear.js の ROOF_SHAPES)。
+/** @type {RoofShape} */
 let pieceRoof = 'cone';
+/** @param {RoofShape | null | undefined} roof */
 export function setPieceRoof(roof) {
   pieceRoof = roof ?? 'cone';
 }
@@ -892,13 +1090,22 @@ export function setPieceRoof(roof) {
 // (palette)を持つことがあり、変換(shift)だけでは足りない。
 // **静的レイヤーのキャッシュ鍵に入れること** ── 海と地形は1枚に焼いて
 // 使い回しているので、鍵に入れないと柄を変えても古い絵が出たままになる。
+/** @type {BoardGear | null} */
 let boardSkin = null;
 let boardShiftKey = 'default';
+/** @param {BoardGear | null | undefined} skin */
 export function setBoardSkin(skin) {
   boardSkin = skin ?? null;
   boardShiftKey = skin?.id ?? 'default';
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} vid
+ * @param {Pid} pid
+ * @param {'settlement' | 'city'} type
+ */
 function drawBuilding(ctx, view, vid, pid, type) {
   const v = LAYOUT.vertices[vid];
   const [px, py] = toPixel(view, v.x, v.y);
@@ -966,6 +1173,12 @@ function drawBuilding(ctx, view, vid, pid, type) {
 }
 
 // 騎士: 盾型のコマ。レベルはピップ、不活性はグレー表示。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} vid
+ * @param {Knight} k
+ */
 function drawKnight(ctx, view, vid, k) {
   const v = LAYOUT.vertices[vid];
   const [px, py] = toPixel(view, v.x, v.y);
@@ -1013,6 +1226,11 @@ function drawKnight(ctx, view, vid, k) {
 }
 
 // 城壁: 都市の下の石積みリング
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} vid
+ */
 function drawWall(ctx, view, vid) {
   const v = LAYOUT.vertices[vid];
   const [px, py] = toPixel(view, v.x, v.y);
@@ -1032,6 +1250,11 @@ function drawWall(ctx, view, vid) {
 }
 
 // メトロポリス: 都市の上の金の冠
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} vid
+ */
 function drawMetropolis(ctx, view, vid) {
   const v = LAYOUT.vertices[vid];
   const [px, py] = toPixel(view, v.x, v.y - 0.3);
@@ -1056,12 +1279,20 @@ function drawMetropolis(ctx, view, vid) {
   ctx.restore();
 }
 
+/** @param {number} time */
 function pulse(time) {
   return 0.55 + 0.35 * Math.sin(time / 260);
 }
 
 // 辺のハイライト: 道と同じ向き・長さの帯で描く。
 // 辺はヘックスの境界線(薄い砂色)の上に乗るので、濃い縁取りを付けないと埋もれる。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string} eid
+ * @param {number} a
+ * @param {boolean} sel
+ */
 function edgeMark(ctx, view, eid, a, sel) {
   const [v1, v2] = LAYOUT.edges[eid].v.map((id) => LAYOUT.vertices[id]);
   const [x1, y1] = toPixel(view, v1.x, v1.y);
@@ -1071,6 +1302,10 @@ function edgeMark(ctx, view, eid, a, sel) {
   const dx = (x2 - x1) * 0.62;
   const dy = (y2 - y1) * 0.62;
   const w = Math.max(5, view.scale * 0.13);
+  /**
+   * @param {number} width
+   * @param {string} style
+   */
   const line = (width, style) => {
     ctx.lineWidth = width;
     ctx.strokeStyle = style;
@@ -1086,8 +1321,21 @@ function edgeMark(ctx, view, eid, a, sel) {
   ctx.restore();
 }
 
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {Highlights} highlights
+ * @param {Pending | null} selected
+ * @param {number} time
+ */
 function drawHighlights(ctx, view, highlights, selected, time) {
   const a = pulse(time);
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {number} r
+   * @param {boolean} sel
+   */
   const mark = (x, y, r, sel) => {
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -1134,6 +1382,14 @@ function drawHighlights(ctx, view, highlights, selected, time) {
 }
 
 // メイン描画。time はパルスアニメーション用(ms)。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {number} [time]
+ */
 export function drawBoard(ctx, width, height, state, ui, time = 0) {
   const dpr = window.devicePixelRatio || 1;
   const view = computeView(width, height, state.board);

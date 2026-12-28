@@ -1,3 +1,4 @@
+// @ts-check
 // 盤まわりの「見本」。
 //
 // **色の品を、文で売っていた。** 盤の柄を選ぶ手がかりが
@@ -14,6 +15,9 @@
 // TERRAIN_STYLE を gear.js の boardTop に通して作る(2D盤・3D盤と同じ関数)
 // ── 別表に色を書き写すと、柄を足したときに見本だけ古い色のまま残る。
 
+/** @import { Terrain } from '../types.d.ts' */
+/** @import { BoardGear, DiceGear, GearSlot, LightGear, PieceGear, RoofShape } from '../render.d.ts' */
+
 import { GEAR_BY_ID, ROOF_SHAPES, boardTop } from '../gear.js';
 import { TERRAIN_STYLE } from './board-render.js';
 
@@ -22,9 +26,15 @@ import { TERRAIN_STYLE } from './board-render.js';
 // 選んだのは「柄で動きの大きい順」── 畑と丘は夕暮れで赤みが差すところ、
 // 森と牧草地はいちばん近い2色(ここが潰れていないかを見せる)、
 // 山と砂漠は寒暖の向きが出るところ。
+/** @type {Terrain[]} */
 export const SWATCH_TERRAINS = ['forest', 'pasture', 'field', 'hill', 'mountain', 'desert'];
 
 // 六角形の頂点(平頂 flat-top)。r は外接円の半径
+/**
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} r
+ */
 function hexPoints(cx, cy, r) {
   const pts = [];
   for (let i = 0; i < 6; i += 1) {
@@ -36,6 +46,7 @@ function hexPoints(cx, cy, r) {
 
 // 盤 ── 地形を小さな蜂の巣に並べる。**チップの列ではなく六角形にする**:
 // 「これは盤の話だ」が、名前を読まなくても分かる
+/** @param {BoardGear} item */
 function boardSwatch(item) {
   const R = 5.6;
   const dx = R * 1.5;
@@ -54,6 +65,7 @@ function boardSwatch(item) {
 // サイコロ ── 地は face→edge のグラデ(2D 盤と同じ塗り)、目は pip。
 // **edge も出す。** 下のほうの目は edge の上に乗るので、edge を暗くしすぎた
 // 柄はここで目が沈んで見える(そこを直したのが gear.js の履歴)
+/** @param {DiceGear} item */
 function diceSwatch(item) {
   const g = `gsw-${item.id}`;
   const pips = [[8, 8], [18, 8], [13, 13], [8, 18], [18, 18]]
@@ -70,12 +82,14 @@ function diceSwatch(item) {
 // **胴に色を置かない。** 席の色は柄で変わらない決めごと(gear.js の2つめ)
 // なので、見本に赤を置くと「赤くなる品」に見えてしまう。灰で形を見せて、
 // 変わるところ(屋根の形・つや)だけを出す。
+/** @type {Record<RoofShape, string>} */
 const ROOF_PATH = {
   cone: 'M3 13 L13 4 L23 13 Z',        // 三角屋根
   tall: 'M4 13 L13 1 L22 13 Z',        // とがった天幕
   box: 'M3 13 L3 10 L23 10 L23 13 Z',  // 平らな陸屋根
 };
 
+/** @param {PieceGear} item */
 function pieceSwatch(item) {
   const roof = ROOF_PATH[item.roof] ?? ROOF_PATH.cone;
   // **0.4 は「金属かどうか」の境目。** ここの > を >= にしても振る舞いは
@@ -94,6 +108,7 @@ function pieceSwatch(item) {
 
 // 卓の灯り ── 夜の地に、明るさぶんの灯り。
 // **灯りなしも見本を出す**(暗いまま)。並べて初めて「どれだけ変わるか」が分かる
+/** @param {LightGear} item */
 function lightSwatch(item) {
   const g = `gsw-${item.id}`;
   const glow = Math.max(0, Math.min(1, item.glow ?? 0));
@@ -109,6 +124,7 @@ function lightSwatch(item) {
     <rect x="1" y="1" width="24" height="24" rx="5" fill="#1b2438"/>${halo}</svg>`;
 }
 
+/** @type {Record<GearSlot, (item: any) => string>} */
 const BY_SLOT = {
   board: boardSwatch,
   dice: diceSwatch,
@@ -118,10 +134,11 @@ const BY_SLOT = {
 
 // 盤まわりの品の見本。**知らない id では空を返す**(絵文字のまま出る)──
 // 持ち物も店も、盤まわり以外の品を同じ関数に通すので落としてはいけない
+/** @param {string} id */
 export function gearSwatch(id) {
   const item = GEAR_BY_ID[id];
   if (!item) return '';
-  const make = BY_SLOT[item.slot];
+  const make = item.slot && BY_SLOT[item.slot];
   return make ? make(item) : '';
 }
 

@@ -5,7 +5,7 @@
 // 作る関数の戻り値をそのまま型にしているので、口を増やせば自動で付いてくる。
 
 import type {
-  Action, ContestView, DiceMode, Difficulty, GameState, Mode, Pid, ServerMessageOf, UiState,
+  Action, ContestView, Decor, DiceMode, Difficulty, GameState, Mode, Pid, ServerMessageOf, UiState,
 } from './types.d.ts';
 
 // ---- 設定と戦績 ----
@@ -24,8 +24,27 @@ export interface Settings {
 
 export type Screen = 'title' | 'select' | 'online' | 'game' | 'walkset' | 'walk' | 'demos' | 'rules' | 'records' | 'gear';
 
-/** 端末に残す戦績・銀貨・持ち物(progress.js の emptyProgress が作る) */
-export type Progress = ReturnType<typeof import('./progress.js').emptyProgress>;
+type Blank = ReturnType<typeof import('./progress.js').emptyProgress>;
+/** 端末に残す戦績・銀貨・持ち物。空の形は progress.js の emptyProgress、中身はここ */
+export interface Progress extends Omit<Blank,
+  'achievements' | 'title' | 'fish' | 'meets' | 'seen' | 'owned' | 'worn' | 'stock' | 'decor'> {
+  /** 取った実績。対戦の外で取ったものは mode が null */
+  achievements: Record<string, { at: number; mode: Mode | null }>;
+  /** 名乗っている称号(実績の id) */
+  title: string | null;
+  fish: Record<string, { n: number; best: number; at: number }>;
+  meets: Record<string, ReturnType<typeof import('./progress.js').emptyMeet>>;
+  /** 見つけたもの → 見つけた時刻 */
+  seen: Record<string, number>;
+  owned: Record<string, boolean>;
+  worn: Record<string, string | null>;
+  stock: Record<string, number>;
+  /** 島の種類 → 置いた飾り */
+  decor: Partial<Record<Mode, Decor[]>>;
+}
+
+/** 戦績の1行ぶん。勝っていなければ bestTurns は null */
+export interface ScoreLine { played: number; won: number; bestPoints: number; bestTurns: number | null }
 
 // ---- 島 ----
 

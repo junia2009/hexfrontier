@@ -1,3 +1,4 @@
+// @ts-check
 // ダイアログの中身(HTML を組み立てるだけ。state は読むのみ)。
 //
 // もとは hud-render.js の dialogHtml が 606 行・31 分岐の 1 関数だった。
@@ -10,6 +11,14 @@
 // 以前は空文字が返って**空のダイアログが黙って出る**だけだった。
 // いまは test/dialogs.test.js が、立つ型と表の鍵の一致を見張っている。
 
+/**
+ * @import {
+ *   CardKey, Cards, DialogOf, DialogType, FishUse, GameState, Pid, Player, ProgressParams,
+ *   UiState,
+ * } from '../types.d.ts'
+ */
+/** @import { DialogMaker } from '../render.d.ts' */
+
 import { achievementById } from '../achievements.js';
 import { MAX_OFFERS_PER_TURN, validateAction } from '../actions.js';
 import { piecesLeft, totalCards } from '../rules/build.js';
@@ -19,15 +28,17 @@ import { FISH_USES, fishCount, hasOldShoe, shoeTargets } from '../rules/fish.js'
 import { tradeRate } from '../rules/trade.js';
 import { computePoints } from '../rules/victory.js';
 import { DEV_JP, RESOURCES, RES_JP, modeOptions } from '../state.js';
+import { entriesOf } from '../typed.js';
 import { avatarSvg } from './avatars.js';
 import { PLAYER_COLORS } from './board-render.js';
 import { rulesHtml } from './rules-content.js';
 import {
   COM_ICON, DEV_DESC, DEV_ICON, DICE_TOTALS, HUMAN, RES_ICON, TRACK_ICON,
-  devPlayableWhy, diceCountOf, playerTitle, progressPlayable, rollTotal,
+  cardCount, cardIcon, cardJp, contextOf, devPlayableWhy, diceCountOf, playerTitle, progressPlayable, rollTotal,
 } from './hud-common.js';
 
 // 出目の記録。2〜12 が何回出たかを棒グラフで出す。
+/** @param {GameState} state */
 function diceLogHtml(state) {
   const rolls = rollTotal(state);
   if (rolls === 0) {
@@ -54,12 +65,15 @@ function diceLogHtml(state) {
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'trade'>} d
+ * @param {Player} p
+ */
 function dlgTrade(state, ui, d, p) {
   const cak = state.mode === 'cak';
   const keys = cak ? [...RESOURCES, ...COMMODITIES] : RESOURCES;
-  const icon = (k) => RES_ICON[k] ?? COM_ICON[k];
-  const jp = (k) => RES_JP[k] ?? COM_JP[k];
-  const have = (k) => (RES_ICON[k] ? p.resources[k] : p.commodities[k]);
 
   const tabs = `<div class="seg">
     <button class="${d.tab === 'bank' ? 'sel' : ''}" data-act="trade-tab:bank">🏦 銀行/港</button>
@@ -67,14 +81,22 @@ function dlgTrade(state, ui, d, p) {
   </div>`;
 
   if (d.tab === 'players') {
+    /** @param {Cards} obj */
     const sum = (obj) => Object.values(obj).reduce((a, b) => a + b, 0);
     // showMax: 自分の手札のときだけ上限を出す。もらう側に数字を出すと
     // 「相手が何枚持っているか」に見えてしまうので出さない。
+    /**
+     * @param {Cards} selected
+     * @param {string} addAct
+     * @param {string} subAct
+     * @param {(k: CardKey) => number} maxOf
+     * @param {boolean} showMax
+     */
     const chipRow = (selected, addAct, subAct, maxOf, showMax) => keys.map((r) => {
       const n = selected[r] ?? 0;
       const ok = maxOf(r) > n;
       return `<button class="pick tchip ${n ? 'sel' : ''}" data-act="${addAct}:${r}" ${ok || n ? '' : 'disabled'}>
-        <span class="picon">${icon(r)}</span>${jp(r)}
+        <span class="picon">${cardIcon(r)}</span>${cardJp(r)}
         ${n ? `<span class="tbadge" data-act="${subAct}:${r}">− ${n}</span>` : showMax ? `<small>${maxOf(r)}</small>` : ''}
       </button>`;
     }).join('');
@@ -89,7 +111,7 @@ function dlgTrade(state, ui, d, p) {
     const left = MAX_OFFERS_PER_TURN - (state.turnFlags.offers ?? 0);
     return `<h3>⚖️ 交易</h3>${tabs}
       <p>渡すもの(タップで追加、バッジで減らす)</p>
-      <div class="row">${chipRow(d.pgive, 'ptg-add', 'ptg-sub', (r) => have(r), true)}</div>
+      <div class="row">${chipRow(d.pgive, 'ptg-add', 'ptg-sub', (r) => cardCount(p, r), true)}</div>
       <p>もらうもの</p>
       <div class="row">${chipRow(d.precv, 'ptr-add', 'ptr-sub', () => 6, false)}</div>
       <p><small>全員に同じ内容で持ちかけます。応じた人が複数なら、そのあと相手を選べます。
@@ -101,18 +123,16 @@ function dlgTrade(state, ui, d, p) {
       </div>`;
   }
 
-  const stock = (k) =>
-    RES_ICON[k] ? state.bank.resources[k] : state.bank.commodities[k];
   const giveBtns = keys.map((r) => {
     const rate = tradeRate(state, HUMAN, r);
-    const ok = have(r) >= rate;
+    const ok = cardCount(p, r) >= rate;
     return `<button class="pick ${d.give === r ? 'sel' : ''}" data-act="trade-give:${r}" ${ok ? '' : 'disabled'}>
-      <span class="picon">${icon(r)}</span>${jp(r)}<small>${rate}:1</small></button>`;
+      <span class="picon">${cardIcon(r)}</span>${cardJp(r)}<small>${rate}:1</small></button>`;
   }).join('');
   const recvBtns = keys.map((r) => {
-    const ok = stock(r) > 0 && r !== d.give;
+    const ok = cardCount(state.bank, r) > 0 && r !== d.give;
     return `<button class="pick ${d.receive === r ? 'sel' : ''}" data-act="trade-receive:${r}" ${ok ? '' : 'disabled'}>
-      <span class="picon">${icon(r)}</span>${jp(r)}</button>`;
+      <span class="picon">${cardIcon(r)}</span>${cardJp(r)}</button>`;
   }).join('');
   return `<h3>⚖️ 交易</h3>${tabs}
     <p>渡すもの</p><div class="row">${giveBtns}</div>
@@ -121,10 +141,15 @@ function dlgTrade(state, ui, d, p) {
       <button class="primary" data-act="trade-confirm" ${d.give && d.receive ? '' : 'disabled'}>交易する</button>
       <button data-act="dialog-cancel">閉じる</button>
     </div>`;
-  return '';
 }
 
   // 漁師たち: 魚トークンの使い道を選ぶ
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'fish'>} d
+ * @param {Player} p
+ */
 function dlgFish(state, ui, d, p) {
   const n = fishCount(p);
   const tokens = (p.fish ?? [])
@@ -155,6 +180,7 @@ function dlgFish(state, ui, d, p) {
   const rolled = state.turnFlags.rolled;
   const others = state.players.some((o) => o.id !== HUMAN && totalCards(o) > 0);
   const bankHasAny = RESOURCES.some((r) => state.bank.resources[r] > 0);
+  /** @param {FishUse} use */
   const reason = (use) => {
     const { cost } = FISH_USES[use];
     if (n < cost) return `魚が${cost}匹必要です`;
@@ -166,7 +192,7 @@ function dlgFish(state, ui, d, p) {
     if (use === 'dev' && state.bank.devDeck.length === 0) return '発展カードの山札がありません';
     return null;
   };
-  const rows = Object.entries(FISH_USES)
+  const rows = entriesOf(FISH_USES)
     .map(([key, u]) => {
       const err = reason(key);
       return `<div class="drow fishuse">
@@ -191,12 +217,17 @@ function dlgFish(state, ui, d, p) {
     <p><small>お釣りは出ません(ちょうど払えないときは超過した分が捨てになります)。</small></p>
     ${rows}${shoe}
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
-  return '';
 }
 
   // 航海者たち: 金鉱でもらう資源を選ぶ
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'gold'>} d
+ * @param {Player} p
+ */
 function dlgGold(state, ui, d, p) {
-  const left = state.awaiting?.context?.left?.[HUMAN] ?? 1;
+  const left = contextOf(state, 'goldChoice')?.left?.[HUMAN] ?? 1;
   const btns = RESOURCES.map(
     (r) => `<button class="pick" data-act="gold:${r}" ${state.bank.resources[r] > 0 ? '' : 'disabled'}>
       <span class="picon">${RES_ICON[r]}</span>${RES_JP[r]}</button>`,
@@ -204,9 +235,14 @@ function dlgGold(state, ui, d, p) {
   return `<h3>💰 金鉱</h3>
     <p>好きな資源をもらえます(あと${left}枚)</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'aqueduct'>} d
+ * @param {Player} p
+ */
 function dlgAqueduct(state, ui, d, p) {
   const btns = RESOURCES.map(
     (r) => `<button class="pick" data-act="aq:${r}" ${state.bank.resources[r] > 0 ? '' : 'disabled'}>
@@ -215,9 +251,14 @@ function dlgAqueduct(state, ui, d, p) {
   return `<h3>💧 水道橋(科学Lv3)</h3>
     <p>出目で資源がもらえなかったので、好きな資源を1枚もらえます</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'diplomat'>} d
+ * @param {Player} p
+ */
 function dlgDiplomat(state, ui, d, p) {
   const canMove = diplomatMovable(state, HUMAN).length > 0;
   return `<h3>🎖️ 外交官</h3>
@@ -230,9 +271,14 @@ function dlgDiplomat(state, ui, d, p) {
         <span class="picon">🎒</span>自分の道を移設</button>
     </div>
     <div class="row end"><button data-act="dialog-cancel">やめる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'progressLimit'>} d
+ * @param {Player} p
+ */
 function dlgProgresslimit(state, ui, d, p) {
   const p0 = state.players[HUMAN];
   const mine = state.currentPlayer === HUMAN;
@@ -245,12 +291,17 @@ function dlgProgresslimit(state, ui, d, p) {
     <p>進歩カードは<b>4枚まで</b>です${mine ? '(自分の手番のあいだだけ5枚持てますが、ターンを終える前に1枚捨てます)' : ''}。
     捨てるカードを選んでください。</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'defenderDeck'>} d
+ * @param {Player} p
+ */
 function dlgDefenderdeck(state, ui, d, p) {
   const btns = TRACKS.map((t) => {
-    const left = state.bank.progressDecks[t].length;
+    const left = state.bank.progressDecks?.[t].length ?? 0;
     return `<button class="pick" data-act="ddeck:${t}" ${left ? '' : 'disabled'}>
       <span class="picon">${TRACK_ICON[t]}</span>${TRACK_JP[t]}<small>残り${left}</small></button>`;
   }).join('');
@@ -258,22 +309,28 @@ function dlgDefenderdeck(state, ui, d, p) {
     <p>蛮族を防いだ功が並びました。守護者は出ませんが、
     <b>好きな系統の山から進歩カードを1枚</b>引けます。</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'tradeOffer'>} d
+ * @param {Player} p
+ */
 function dlgTradeoffer(state, ui, d, p) {
   const aw = state.awaiting;
   if (aw?.type !== 'tradeOffer') return '';
   const from = state.players[aw.context.from];
+  /** @param {Cards} obj */
   const chips = (obj) =>
-    Object.entries(obj)
+    entriesOf(obj)
       .map(
         ([r, n]) => `<span class="pick tchip sel">
-          <span class="picon">${RES_ICON[r] ?? COM_ICON[r]}</span>${RES_JP[r] ?? COM_JP[r]}<small>×${n}</small></span>`,
+          <span class="picon">${cardIcon(r)}</span>${cardJp(r)}<small>×${n}</small></span>`,
       )
       .join('');
-  const short = Object.entries(aw.context.receive).some(
-    ([r, n]) => (RES_ICON[r] ? p.resources[r] : p.commodities[r]) < n,
+  const short = entriesOf(aw.context.receive).some(
+    ([r, n]) => cardCount(p, r) < n,
   );
   return `<h3>💬 <span class="chip">${avatarSvg(from.id)}</span> ${from.name}からの交易提案</h3>
     <p>もらえるもの</p><div class="row">${chips(aw.context.give)}</div>
@@ -283,18 +340,24 @@ function dlgTradeoffer(state, ui, d, p) {
       <button class="primary" data-act="offer-accept" ${short ? 'disabled' : ''}>🤝 交換する</button>
       <button data-act="offer-decline">断る</button>
     </div>`;
-  return '';
 }
 
   // 一斉提案に複数が応じたとき、提案者がどの相手と成立させるかを選ぶ
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'tradeChoose'>} d
+ * @param {Player} p
+ */
 function dlgTradechoose(state, ui, d, p) {
   const aw = state.awaiting;
   if (aw?.type !== 'tradeChoose') return '';
+  /** @param {Cards} obj */
   const chips = (obj) =>
-    Object.entries(obj)
+    entriesOf(obj)
       .map(
         ([r, n]) => `<span class="pick tchip sel">
-          <span class="picon">${RES_ICON[r] ?? COM_ICON[r]}</span>${RES_JP[r] ?? COM_JP[r]}<small>×${n}</small></span>`,
+          <span class="picon">${cardIcon(r)}</span>${cardJp(r)}<small>×${n}</small></span>`,
       )
       .join('');
   const picks = aw.context.accepted
@@ -309,9 +372,14 @@ function dlgTradechoose(state, ui, d, p) {
     <p>もらうもの</p><div class="row">${chips(aw.context.receive)}</div>
     <p>応じた相手</p><div class="row">${picks}</div>
     <div class="row end"><button data-act="trade-pick:none">やめる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'improve'>} d
+ * @param {Player} p
+ */
 function dlgImprove(state, ui, d, p) {
   // 公式ルール: Lv3ごとの特殊能力は系統で異なる
   const TRACK_ABILITY = {
@@ -346,12 +414,22 @@ function dlgImprove(state, ui, d, p) {
     <p>各系統で最初にLv4到達でメトロポリス(+2点)。Lv3で系統ごとの特殊能力が解禁</p>
     ${rows}
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'knight'>} d
+ * @param {Player} p
+ */
 function dlgKnight(state, ui, d, p) {
   const k = state.knights[d.vertexId];
   if (!k) return '';
+  /**
+   * @param {string} act
+   * @param {string} label
+   * @param {string} [title]
+   */
   const btn = (act, label, title = '') =>
     `<button data-act="${act}:${d.vertexId}" title="${title}">${label}</button>`;
   return `<h3>⚔️ 騎士 Lv${k.level}(${k.active ? '活性' : '不活性'})</h3>
@@ -362,36 +440,44 @@ function dlgKnight(state, ui, d, p) {
       ${k.active ? btn('knight-chase', '🥷 盗賊を追い払う', '隣接ヘックスの盗賊を移動させる') : ''}
     </div>
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'discard'>} d
+ * @param {Player} p
+ */
 function dlgDiscard(state, ui, d, p) {
   // 割り込みが切り替わった直後に呼ばれても落ちないように、深い参照は全て安全側で読む
-  const need = state.awaiting?.context?.required?.[HUMAN] ?? 0;
+  const need = contextOf(state, 'discard')?.required?.[HUMAN] ?? 0;
   // 都市と騎士では商品も手札上限に数えるため、捨て札の対象にする
   const keys = state.mode === 'cak' ? [...RESOURCES, ...COMMODITIES] : RESOURCES;
-  const have = (k) => (RESOURCES.includes(k) ? p.resources[k] : p.commodities[k]);
-  const icon = (k) => RES_ICON[k] ?? COM_ICON[k];
-  const label = (k) => RES_JP[k] ?? COM_JP[k];
   const sum = keys.reduce((s, k) => s + (d.counts[k] ?? 0), 0);
   const rows = keys.map(
     (r) => `<div class="drow">
-      <span>${icon(r)} ${label(r)}(${have(r)})</span>
+      <span>${cardIcon(r)} ${cardJp(r)}(${cardCount(p, r)})</span>
       <button data-act="discard-minus:${r}" ${(d.counts[r] ?? 0) > 0 ? '' : 'disabled'}>−</button>
       <b>${d.counts[r] ?? 0}</b>
-      <button data-act="discard-plus:${r}" ${(d.counts[r] ?? 0) < have(r) && sum < need ? '' : 'disabled'}>+</button>
+      <button data-act="discard-plus:${r}" ${(d.counts[r] ?? 0) < cardCount(p, r) && sum < need ? '' : 'disabled'}>+</button>
     </div>`,
   ).join('');
   return `<h3>🂠 捨て札(${sum}/${need}枚)</h3>${rows}
     <div class="row end">
       <button class="primary" data-act="discard-confirm" ${sum === need ? '' : 'disabled'}>捨てる</button>
     </div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'harborGive'>} d
+ * @param {Player} p
+ */
 function dlgHarborgive(state, ui, d, p) {
-  const ctx = state.awaiting?.context ?? {};
-  const to = state.players[ctx.to ?? 0];
+  const ctx = contextOf(state, 'harborGive');
+  if (!ctx) return '';
+  const to = state.players[ctx.to];
   const btns = COMMODITIES.map(
     (c) => `<button class="pick" data-act="harbor:${c}" ${p.commodities[c] > 0 ? '' : 'disabled'}>
       <span class="picon">${COM_ICON[c]}</span>${COM_JP[c]}<small>${p.commodities[c]}枚</small></button>`,
@@ -401,23 +487,25 @@ function dlgHarborgive(state, ui, d, p) {
     ${RES_ICON[ctx.resource]} <b>${RES_JP[ctx.resource]}</b>を1枚受け取ります。
     渡す商品は自分で選べます。</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'weddingGift'>} d
+ * @param {Player} p
+ */
 function dlgWeddinggift(state, ui, d, p) {
-  const to = state.players[state.awaiting?.context?.to ?? 0];
+  const to = state.players[contextOf(state, 'weddingGift')?.to ?? 0];
   const need = weddingGiftSize(state, HUMAN);
   const keys = [...RESOURCES, ...COMMODITIES];
-  const have = (k) => (RESOURCES.includes(k) ? p.resources[k] : p.commodities[k]);
-  const icon = (k) => RES_ICON[k] ?? COM_ICON[k];
-  const label = (k) => RES_JP[k] ?? COM_JP[k];
   const sum = keys.reduce((x, k) => x + (d.counts[k] ?? 0), 0);
   const rows = keys.map(
     (r) => `<div class="drow">
-      <span>${icon(r)} ${label(r)}(${have(r)})</span>
+      <span>${cardIcon(r)} ${cardJp(r)}(${cardCount(p, r)})</span>
       <button data-act="wed-minus:${r}" ${(d.counts[r] ?? 0) > 0 ? '' : 'disabled'}>−</button>
       <b>${d.counts[r] ?? 0}</b>
-      <button data-act="wed-plus:${r}" ${(d.counts[r] ?? 0) < have(r) && sum < need ? '' : 'disabled'}>+</button>
+      <button data-act="wed-plus:${r}" ${(d.counts[r] ?? 0) < cardCount(p, r) && sum < need ? '' : 'disabled'}>+</button>
     </div>`,
   ).join('');
   return `<h3>💒 王家の婚礼(${sum}/${need}枚)</h3>
@@ -426,25 +514,27 @@ function dlgWeddinggift(state, ui, d, p) {
     <div class="row end">
       <button class="primary" data-act="wed-confirm" ${sum === need ? '' : 'disabled'}>贈る</button>
     </div>`;
-  return '';
 }
 
   // 豪商: 覗いた手札から奪う札を選ぶ(オンラインでは自分にだけ内訳が届いている)
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'merchantPick'>} d
+ * @param {Player} p
+ */
 function dlgMerchantpick(state, ui, d, p) {
-  const ctx = state.awaiting?.context ?? {};
-  const from = state.players[ctx.target ?? 0];
-  const need = ctx.count ?? 0;
+  const ctx = contextOf(state, 'merchantPick');
+  const from = state.players[ctx?.target ?? 0];
+  const need = ctx?.count ?? 0;
   const keys = [...RESOURCES, ...COMMODITIES];
-  const have = (k) => (RESOURCES.includes(k) ? from.resources[k] : from.commodities[k]);
-  const icon = (k) => RES_ICON[k] ?? COM_ICON[k];
-  const label = (k) => RES_JP[k] ?? COM_JP[k];
   const sum = keys.reduce((x, k) => x + (d.counts[k] ?? 0), 0);
-  const rows = keys.filter((k) => have(k) > 0).map(
+  const rows = keys.filter((k) => cardCount(from, k) > 0).map(
     (r) => `<div class="drow">
-      <span>${icon(r)} ${label(r)}(${have(r)})</span>
+      <span>${cardIcon(r)} ${cardJp(r)}(${cardCount(from, r)})</span>
       <button data-act="mer-minus:${r}" ${(d.counts[r] ?? 0) > 0 ? '' : 'disabled'}>−</button>
       <b>${d.counts[r] ?? 0}</b>
-      <button data-act="mer-plus:${r}" ${(d.counts[r] ?? 0) < have(r) && sum < need ? '' : 'disabled'}>+</button>
+      <button data-act="mer-plus:${r}" ${(d.counts[r] ?? 0) < cardCount(from, r) && sum < need ? '' : 'disabled'}>+</button>
     </div>`,
   ).join('');
   return `<h3>👑 豪商(${sum}/${need}枚)</h3>
@@ -453,12 +543,17 @@ function dlgMerchantpick(state, ui, d, p) {
     <div class="row end">
       <button class="primary" data-act="mer-confirm" ${sum === need ? '' : 'disabled'}>奪う</button>
     </div>`;
-  return '';
 }
 
   // スパイ: 覗いた進歩カードから奪う1枚を選ぶ
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'spyPick'>} d
+ * @param {Player} p
+ */
 function dlgSpypick(state, ui, d, p) {
-  const from = state.players[state.awaiting?.context?.target ?? 0];
+  const from = state.players[contextOf(state, 'spyPick')?.target ?? 0];
   const btns = from.progressCards.map((c, i) => {
     const def = PROGRESS_CARDS[c.id];
     return `<button class="pick" data-act="spy-take:${i}" title="${def.desc}">
@@ -468,9 +563,14 @@ function dlgSpypick(state, ui, d, p) {
     <p><b>${from.name}</b>の進歩カードです。1枚選んで奪います
     (奪ったカードはこのターンには使えません)。</p>
     <div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'steal'>} d
+ * @param {Player} p
+ */
 function dlgSteal(state, ui, d, p) {
   const btns = d.targets.map((t) => {
     const tp = state.players[t];
@@ -479,18 +579,28 @@ function dlgSteal(state, ui, d, p) {
   }).join('');
   const head = d.pirate ? '🏴‍☠️ 海賊で誰から奪いますか?' : '🥷 誰から奪いますか?';
   return `<h3>${head}</h3><div class="row">${btns}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'monopoly'>} d
+ * @param {Player} p
+ */
 function dlgMonopoly(state, ui, d, p) {
   const btns = RESOURCES.map(
     (r) => `<button class="pick" data-act="mono:${r}"><span class="picon">${RES_ICON[r]}</span>${RES_JP[r]}</button>`,
   ).join('');
   return `<h3>🎩 独占する資源を選んでください</h3><div class="row">${btns}</div>
     <div class="row end"><button data-act="dialog-cancel">やめる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'yop'>} d
+ * @param {Player} p
+ */
 function dlgYop(state, ui, d, p) {
   const btns = RESOURCES.map((r) => {
     const n = d.picks.filter((x) => x === r).length;
@@ -504,11 +614,21 @@ function dlgYop(state, ui, d, p) {
       <button class="primary" data-act="yop-confirm" ${d.picks.length === 2 ? '' : 'disabled'}>獲得</button>
       <button data-act="dialog-cancel">やめる</button>
     </div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'settings'>} d
+ * @param {Player} p
+ */
 function dlgSettings(state, ui, d, p) {
   const s = d.settings;
+  /**
+   * @param {string} act
+   * @param {string[][]} options
+   * @param {string} current
+   */
   const seg = (act, options, current) =>
     `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
       .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
@@ -527,17 +647,27 @@ function dlgSettings(state, ui, d, p) {
       <button class="primary" data-act="new-game">🔄 新しいゲーム</button>
       <button data-act="dialog-cancel">閉じる</button>
     </div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'rules'>} d
+ * @param {Player} p
+ */
 function dlgRules(state, ui, d, p) {
   return `<h3>📖 あそびかた</h3>
     ${rulesHtml(d.tab, { demo: false, openAll: !!d.openAll })}
     <div class="row end"><button class="primary" data-act="dialog-cancel">閉じる</button></div>`;
-  return '';
 }
 
   // 発展カード(基本モード)の説明。使えないときは理由を出す。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'dev-info'>} d
+ * @param {Player} p
+ */
 function dlgDevInfo(state, ui, d, p) {
   const card = p.devCards[d.index];
   if (!card) return '';
@@ -549,9 +679,14 @@ function dlgDevInfo(state, ui, d, p) {
       <button class="primary" data-act="dev-use:${d.index}" ${why ? 'disabled' : ''}>✨ 使う</button>
       <button data-act="dialog-cancel">閉じる</button>
     </div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-info'>} d
+ * @param {Player} p
+ */
 function dlgProgInfo(state, ui, d, p) {
   const card = p.progressCards[d.index];
   if (!card) return '';
@@ -573,16 +708,26 @@ function dlgProgInfo(state, ui, d, p) {
       <button class="primary" data-act="prog-use:${d.index}" ${playable ? '' : 'disabled'}>✨ 使う</button>
       <button data-act="dialog-cancel">閉じる</button>
     </div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'log'>} d
+ * @param {Player} p
+ */
 function dlgLog(state, ui, d, p) {
   return `<h3>📜 ログ</h3>
     <div class="logsheet">${state.log.slice(-80).map((l) => `<div>${l}</div>`).join('')}</div>
     <div class="row end"><button data-act="dialog-cancel">閉じる</button></div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'winner'>} d
+ * @param {Player} p
+ */
 function dlgWinner(state, ui, d, p) {
   const rows = state.players
     .map((pl) => ({ pl, pts: computePoints(state, pl.id, { includeHidden: true }) }))
@@ -596,7 +741,7 @@ function dlgWinner(state, ui, d, p) {
   // この対戦で新しく解除した実績があれば、順位表の下に出す。
   // 一度に何個も解除されることがあるので、並べるのは3つまで
   // (全部並べると「もう一度」ボタンが画面の外へ押し出される)。
-  const all = (ui.unlocked ?? []).map(achievementById).filter(Boolean);
+  const all = (ui.unlocked ?? []).map(achievementById).filter((a) => a != null);
   const shown = all.slice(0, 3);
   const rest = all.length - shown.length;
   const got = shown
@@ -604,7 +749,7 @@ function dlgWinner(state, ui, d, p) {
       <span><b>${a.name}</b><small>${a.desc}</small></span></div>`)
     .join('') + (rest > 0 ? `<div class="ach new"><span class="aicon">🎖</span>
       <span><b>ほか${rest}件</b><small>「🎖 実績」で確認できます</small></span></div>` : '');
-  return `<h3 class="win-title">🏆 ${state.players[state.winner].name}の勝利!</h3>
+  return `<h3 class="win-title">🏆 ${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!</h3>
     ${rows}
     ${got ? `<p class="ach-head">🎉 実績を解除しました</p>${got}` : ''}
     <div class="row end">
@@ -613,22 +758,33 @@ function dlgWinner(state, ui, d, p) {
       <button data-act="new-game">もう一度</button>
       <button class="primary" data-act="goto-title">タイトルへ</button>
     </div>`;
-  return '';
 }
 
 // 進歩カードのパラメータ選択に共通の前置き(カード名は index から引く)
+/**
+ * @param {GameState} state
+ * @param {{ index: number }} d
+ * @param {Player} p
+ */
 function progCtx(state, d, p) {
   const card = p.progressCards[d.index];
   const def = card ? PROGRESS_CARDS[card.id] : null;
   if (!def) return null;
   const head = `<h3>${def.icon} ${def.name}</h3><p>${def.desc}</p>`;
   const cancel = '<button data-act="dialog-cancel">やめる</button>';
+  /** @param {Partial<ProgressParams>} params */
   const progValid = (params) =>
     validateAction(state, { type: 'PLAY_PROGRESS_CARD', player: HUMAN, index: d.index, params });
 
   return { card, def, head, cancel, progValid };
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-commodity'>} d
+ * @param {Player} p
+ */
 function dlgProgCommodity(state, ui, d, p) {
   const ctx = progCtx(state, d, p);
   if (!ctx) return '';
@@ -638,9 +794,14 @@ function dlgProgCommodity(state, ui, d, p) {
       <span class="picon">${COM_ICON[c]}</span>${COM_JP[c]}</button>`,
   ).join('');
   return `${head}<div class="row">${btns}</div><div class="row end">${cancel}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-resource'>} d
+ * @param {Player} p
+ */
 function dlgProgResource(state, ui, d, p) {
   const ctx = progCtx(state, d, p);
   if (!ctx) return '';
@@ -650,9 +811,14 @@ function dlgProgResource(state, ui, d, p) {
       <span class="picon">${RES_ICON[r]}</span>${RES_JP[r]}</button>`,
   ).join('');
   return `${head}<div class="row">${btns}</div><div class="row end">${cancel}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-cardkey'>} d
+ * @param {Player} p
+ */
 function dlgProgCardkey(state, ui, d, p) {
   const ctx = progCtx(state, d, p);
   if (!ctx) return '';
@@ -660,17 +826,23 @@ function dlgProgCardkey(state, ui, d, p) {
   const keys = [...RESOURCES, ...COMMODITIES];
   const btns = keys.map(
     (k) => `<button class="pick" data-act="pkey:${k}" ${progValid({ key: k }) ? 'disabled' : ''}>
-      <span class="picon">${RES_ICON[k] ?? COM_ICON[k]}</span>${RES_JP[k] ?? COM_JP[k]}</button>`,
+      <span class="picon">${cardIcon(k)}</span>${cardJp(k)}</button>`,
   ).join('');
   return `${head}<div class="row">${btns}</div><div class="row end">${cancel}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-player'>} d
+ * @param {Player} p
+ */
 function dlgProgPlayer(state, ui, d, p) {
   const ctx = progCtx(state, d, p);
   if (!ctx) return '';
   const { card, head, cancel, progValid } = ctx;
   // スパイが見るのは進歩カードの枚数、それ以外は手札の枚数
+  /** @param {Player} o */
   const count = (o) =>
     card?.id === 'spy' ? `進歩${o.progressCards.length}枚` : `${totalCards(o)}枚`;
   const btns = state.players
@@ -683,13 +855,23 @@ function dlgProgPlayer(state, ui, d, p) {
     })
     .join('');
   return `${head}<div class="row">${btns}</div><div class="row end">${cancel}</div>`;
-  return '';
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ * @param {DialogOf<'prog-dice'>} d
+ * @param {Player} p
+ */
 function dlgProgDice(state, ui, d, p) {
   const ctx = progCtx(state, d, p);
   if (!ctx) return '';
   const { card, head, cancel, progValid } = ctx;
+  /**
+   * @param {string} act
+   * @param {number | null} sel
+   * @param {string} cls
+   */
   const dieRow = (act, sel, cls) => [1, 2, 3, 4, 5, 6]
     .map((n) => `<button class="pick ${cls} ${sel === n ? 'sel' : ''}" data-act="${act}:${n}">${n}</button>`)
     .join('');
@@ -700,10 +882,10 @@ function dlgProgDice(state, ui, d, p) {
       <button class="primary" data-act="pdice-confirm" ${d.red && d.yellow ? '' : 'disabled'}>この出目にする</button>
       ${cancel}
     </div>`;
-  return '';
 }
 
 // 型 → 中身を作る関数。**ここが唯一の出どころ。**
+/** @type {{ [T in DialogType]: DialogMaker<T> }} */
 export const DIALOGS = {
   'dev-info': dlgDevInfo,
   'prog-cardkey': dlgProgCardkey,
@@ -714,6 +896,7 @@ export const DIALOGS = {
   'prog-resource': dlgProgResource,
   aqueduct: dlgAqueduct,
   defenderDeck: dlgDefenderdeck,
+  /** @param {GameState} state */
   dicelog: (state) => diceLogHtml(state),
   diplomat: dlgDiplomat,
   discard: dlgDiscard,
@@ -738,10 +921,15 @@ export const DIALOGS = {
   yop: dlgYop,
 };
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 export function dialogHtml(state, ui) {
   const d = ui.dialog;
   if (!d) return '';
-  const make = DIALOGS[d.type];
+  // 種類と中身の対応は DIALOGS の型が保証しているので、ここでは対を問わない
+  const make = /** @type {DialogMaker<any>} */ (DIALOGS[d.type]);
   if (!make) return '';
   return make(state, ui, d, state.players[HUMAN]);
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // 長い説明を「畳める章」にする。
 //
 // **説明書が縦に長すぎた。** 390×844 の画面で実測すると、
@@ -27,6 +28,7 @@ const HEAD = /<h4(?![^>]*\bclass="[^"]*\bsub\b)[^>]*>([\s\S]*?)<\/h4>/g;
 const EDGE_HR = /^(?:\s*<hr[^>]*>)+|(?:<hr[^>]*>\s*)+$/g;
 
 // 章の中身から、前後の区切り線と空白を落とす
+/** @param {string} s */
 const trim = (s) => s.trim().replace(EDGE_HR, '').trim();
 
 // 見出しごとに `<details>` で包む。
@@ -38,6 +40,10 @@ const trim = (s) => s.trim().replace(EDGE_HR, '').trim();
 //        all なら全部開く
 //
 // 見出しが1つも無ければ、そのまま返す(畳むところが無い)。
+/**
+ * @param {string} html
+ * @param {{ open?: 'none' | 'all' | number }} [opts]
+ */
 export function collapsible(html, { open = 'none' } = {}) {
   const heads = [...html.matchAll(HEAD)];
   if (!heads.length) return html;
@@ -56,6 +62,7 @@ export function collapsible(html, { open = 'none' } = {}) {
 }
 
 // 章がいくつあるか(「ぜんぶ開く」の横に出す数)
+/** @param {string} html */
 export function sectionCount(html) {
   return [...html.matchAll(HEAD)].length;
 }

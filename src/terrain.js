@@ -1,3 +1,4 @@
+// @ts-check
 // 地面の高さ。**描くほうと歩くほうで、同じ1本を使う。**
 //
 // タイルの上面(TILE_TOP)は平らだが、その上に2つ載っている:
@@ -9,6 +10,9 @@
 // THREE は使わない ── minigame/ground.js から呼ぶため。
 // (CI は npm install をせずにテストを回すので、three を import した瞬間に落ちる)
 
+/** @import { Board, Terrain } from './types.d.ts' */
+/** @import { CapParams } from './render.d.ts' */
+
 import { LAYOUT, boardVertexIds, boardGeometry, hexIdsWithin } from './rules/board.js';
 
 export const TILE_TOP = 0.26;   // タイル上面(board3d.js と同じ値)
@@ -18,6 +22,7 @@ export const SEA_Y = 0.02;
 
 // 地形ごとの起伏。amp が「いちばん盛り上がるところの高さ」。
 // 地表を張るときも、そこを歩くときも、この表を見る。
+/** @type {Partial<Record<Terrain, CapParams>>} */
 export const CAP_PARAMS = {
   forest: { amp: 0.042, freq: 5.2, jitter: 0.10, tint: 0x3f8152 },
   pasture: { amp: 0.03, freq: 4.2, jitter: 0.08, tint: 0x93c258 },
@@ -40,7 +45,9 @@ export const CAP_INSET = 0.955;
 // 起伏が円盤(厚み 0.05)を追い越して、山や丘でトークンが土に埋まる。
 export const CAP_FLAT = 0.36;
 
+/** @type {Record<string, { x: number, y: number }>} */
 const hexCenters = {};
+/** @param {string} hid */
 export function hexCenter(hid) {
   if (!hexCenters[hid]) {
     let x = 0;
@@ -54,6 +61,7 @@ export function hexCenter(hid) {
   return hexCenters[hid];
 }
 
+/** @param {string} s */
 export function hashStr(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -63,12 +71,17 @@ export function hashStr(s) {
   return h >>> 0;
 }
 
+/**
+ * @param {number} x
+ * @param {number} z
+ */
 export function coordHash(x, z) {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
   return s - Math.floor(s);
 }
 
 // ヘックスの角(中心からの相対)。全ヘックス同形なので先頭から取る。
+/** @type {number[][] | null} */
 let cornersCache = null;
 export function capCorners() {
   if (!cornersCache) {
@@ -86,6 +99,13 @@ export function capCorners() {
 // x, z はヘックス中心からの相対、t は中心(0)から角(1)へ向かう位置。
 // board3d.js はこれを格子点で呼んでメッシュを張り、歩く側は下の capHeight が
 // 同じ三角形の上を線形に読む。
+/**
+ * @param {string} hid
+ * @param {Terrain} terrain
+ * @param {number} x
+ * @param {number} z
+ * @param {number} t
+ */
 export function capVertexHeight(hid, terrain, x, z, t) {
   const prm = CAP_PARAMS[terrain];
   if (!prm) return 0;
@@ -104,6 +124,12 @@ export function capVertexHeight(hid, terrain, x, z, t) {
 // **メッシュと同じ三角形の上を読む。** 起伏の式をそのまま評価すると、
 // 平らな三角形で描かれている面と最大で amp の3割ほどずれる ── 山
 // (amp 0.10)では足の太さぶん埋まる。頂点3つの高さを重みで混ぜる。
+/**
+ * @param {string} hid
+ * @param {Terrain} terrain
+ * @param {number} worldX
+ * @param {number} worldZ
+ */
 export function capHeight(hid, terrain, worldX, worldZ) {
   if (!CAP_PARAMS[terrain]) return 0;
   const c = hexCenter(hid);
@@ -135,6 +161,10 @@ export function capHeight(hid, terrain, worldX, worldZ) {
     }
     const fi = I - i;
     const fj = J - j;
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
     const h = (a, b) => {
       const x = (A[0] * a + B[0] * b) / N;
       const z = (A[1] * a + B[1] * b) / N;
@@ -172,6 +202,7 @@ const BASE_EXTENT = (() => {
 
 // 盤の広がり(基本の盤を 1 とする倍率)。カメラの引き具合と、トークンの
 // 大きさに使う。広い盤では円盤を大きく描くので、**乗れる範囲も一緒に広がる**。
+/** @param {Board} board */
 export function boardScale(board) {
   let maxX = 0;
   let maxY = 0;
@@ -184,11 +215,13 @@ export function boardScale(board) {
 }
 
 // 円盤の描画倍率(board3d.js の token.scale.setScalar)。上限 1.35。
+/** @param {Board} board */
 function tokenDrawScale(board) {
   const k = boardScale(board);
   return k > 1 ? Math.min(1.35, k) : 1;
 }
 
+/** @param {Board} board */
 export function tokenRadius(board) {
   return TOKEN_R * tokenDrawScale(board);
 }
@@ -198,6 +231,7 @@ export function tokenRadius(board) {
 // 置いてあり、そこを動かさずに倍率を掛けるので、上面は
 // 厚み/2 + 厚み/2 × 倍率 になる ── 等倍なら 0.05、1.35 倍なら 0.059。
 // 半径だけ広げて厚みを据え置くと、航海者の島だけ 9mm 足が埋まる(実測)。
+/** @param {Board} board */
 export function tokenTop(board) {
   return TOKEN_H / 2 + (TOKEN_H / 2) * tokenDrawScale(board);
 }
@@ -205,7 +239,7 @@ export function tokenTop(board) {
 // タイル上面から測った「立てる高さ」。地表の起伏と、数字トークンの上面の高いほう。
 // token は { r, top }(呼ぶ側が毎フレーム測り直さないように渡せる)。
 /**
- * @param {any} board
+ * @param {Board} board
  * @param {string} hid
  * @param {number} x
  * @param {number} z

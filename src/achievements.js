@@ -29,7 +29,9 @@ export const MODE_JP = {
 };
 
 export const TIERS = ['gold', 'silver', 'bronze'];
+/** @type {Record<string, string>} */
 export const TIER_JP = { gold: '金', silver: '銀', bronze: '銅' };
+/** @type {Record<string, string>} */
 export const TIER_ICON = { gold: '🥇', silver: '🥈', bronze: '🥉' };
 
 // ---- 到達値(marks)----

@@ -1,3 +1,4 @@
+// @ts-check
 // 描き替えの小道具。DOM の細かい作法をここに閉じる。
 
 // innerHTML を「中身が変わったときだけ」書く。
@@ -14,6 +15,10 @@
 // なってしまい、番人として働かない。
 const last = new WeakMap();
 
+/**
+ * @param {HTMLElement | null} el
+ * @param {string} html
+ */
 export function setHTML(el, html) {
   if (!el) return false;
   if (last.get(el) === html) return false;

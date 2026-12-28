@@ -1,9 +1,18 @@
+// @ts-check
 // 戦績と実績の画面(設計書 §11)
 //
 // progress.js の集計を描くだけ。state は読まない。
 // 実績が20個以上あるので、縦に並べると3画面ぶんスクロールすることになる。
 // タブで戦績と分け、実績はバッジのグリッドにして1画面に収める
 // (詳細は選んだ1つだけ下に出す)。
+
+/** @import { Progress } from '../app.d.ts' */
+/** @typedef {ReturnType<typeof summarize>} Stats */
+/** @typedef {{ shelf?: string | null, open?: string | null }} ShopView */
+/** @typedef {ReturnType<typeof import('../market.js').marketBoard>[number]} MarketRow */
+/** @import { FishKind } from '../island.d.ts' */
+/** @import { Mode } from '../types.d.ts' */
+/** @import { ShopItem, SlotDef } from '../render.d.ts' */
 
 import {
   ACHIEVEMENTS, MODE_JP, TIERS, TIER_ICON, TIER_JP,
@@ -22,12 +31,14 @@ import { bandOf } from '../market.js';
 import { SLOTS, gearOf } from '../gear.js';
 import { gearSwatch } from './gear-swatch.js';
 
+/** @type {Record<Mode, string>} */
 const MODE_ICON = {
   base: '⬡', cak: '🏰', dragon: '🐉', fish: '🐟', sea: '⛵',
 };
 
 // 釣り図鑑。まだ釣っていないものは「?」で伏せる ── 何がいるか全部見えていると、
 // 港をめぐって探す楽しみが無くなる。等級だけは色で分かるようにしておく。
+/** @type {Record<string, string>} */
 const TIER_LABEL = {
   junk: 'ガラクタ', common: 'よくいる', rare: '大物', legend: '港のぬし', myth: 'まぼろし',
 };
@@ -35,6 +46,7 @@ const TIER_LABEL = {
 // まだ釣っていない欄の説明。等級は色でも分かるが、文字でも出す。
 // 店の品で開く魚(沖・夜)は、等級より「どこにいるか」のほうが要る
 // ── legend をそのまま「港のぬし」と出すと、港に居ないのに港を探すことになる。
+/** @param {FishKind} f */
 function lockedLabel(f) {
   if (!isGated(f)) return TIER_LABEL[f.tier];
   return `${placeLabel(f)}・${f.tier === 'legend' ? 'ぬし' : TIER_LABEL[f.tier]}`;
@@ -42,6 +54,7 @@ function lockedLabel(f) {
 
 // 漁師の手帳を持っている人の欄。どこで釣れるかと大きさの目安まで出す。
 // **釣りやすさは変わらない** ── 探す先が分かるだけ(shop.js の線引き)。
+/** @param {FishKind} f */
 function noteLabel(f) {
   const where = f.at ? portLabel(f.at) : placeLabel(f);
   return `${where} ・ ${f.cm[0]}〜${f.cm[1]}cm`;
@@ -49,12 +62,17 @@ function noteLabel(f) {
 
 // 島を歩くモードからも同じものを出すので、外へ出しておく。
 // walk: 歩いている最中に開いたか(「島を歩くモードで…」の案内は要らない)
+/**
+ * @param {Progress} progress
+ * @param {{ walk?: boolean }} [opts]
+ */
 export function fishbookHtml(progress, { walk = false } = {}) {
   const book = progress.fish ?? {};
   // **店の品で開く魚は、品を持っているか釣ったことがある人にだけ見せる。**
   // 持っていない人に空欄を並べると、埋められない欄をずっと突きつけることに
   // なる(店の宣伝が図鑑に居座る)。
   const open = { deep: owns(progress, 'deepRod'), night: owns(progress, 'lantern') };
+  /** @param {FishKind} f */
   const canReach = (f) => (!f.deep || open.deep) && (!f.night || open.night);
   const noted = owns(progress, 'fishNote');
   const shown = FISH.filter((f) => canReach(f) || book[f.id]);
@@ -70,13 +88,13 @@ export function fishbookHtml(progress, { walk = false } = {}) {
     </div>`;
   }).join('');
   // 散策部屋の集まりの通算。出ていないものは出さない(空の行が増えるだけ)
-  const meet = [
+  const meet = /** @type {[string, string, (v: number) => string][]} */ ([
     ['fishing', '🏆 釣り大会', (v) => `自己最高 <b>${v}</b> cm`],
     ['dragonhunt', '🐉 ドラゴンから逃げろ', (v) => `最長 <b>${v}</b> 秒`],
     ['logroll', '🪵 丸太乗り', (v) => `最長 <b>${v}</b> 秒`],
     ['raid', '🏹 蛮族を射る(大会)', (v) => `自己最高 <b>${v}</b> 点`],
     ['daifugo', '🃏 大富豪', (v) => `いちばん大きい卓 <b>${v}</b> 人`],
-  ].map(([kind, label, best]) => {
+  ]).map(([kind, label, best]) => {
     const m = progress.meets?.[kind];
     if (!m?.played) return '';
     return `<p class="fbook-head">${label} 優勝 <b>${m.won}</b>/${m.played} 回
@@ -94,10 +112,15 @@ export function fishbookHtml(progress, { walk = false } = {}) {
 }
 
 const dash = '<span class="zero">—</span>';
+/**
+ * @param {number} v
+ * @param {string} [unit]
+ */
 const num = (v, unit = '') => (v ? `${v}${unit}` : dash);
 
 // ---- 戦績 ----
 
+/** @param {Stats} stats */
 function statsTable(stats) {
   const rows = MODES.map((mode) => {
     const m = stats.byMode[mode];
@@ -130,6 +153,7 @@ function statsTable(stats) {
 // ---- 実績 ----
 
 // 難度ごとの獲得数。「🥇1/4」の並び
+/** @param {Progress} progress */
 function tierSummary(progress) {
   return TIERS.map((tier) => {
     const all = ACHIEVEMENTS.filter((a) => a.tier === tier);
@@ -140,9 +164,15 @@ function tierSummary(progress) {
 }
 
 // バッジのグリッド。取っていないものもアイコンは出す(何を狙えるか見えるように)
+/**
+ * @param {Progress} progress
+ * @param {Stats} stats
+ * @param {string | null} selected
+ */
 function badgeGrid(progress, stats, selected) {
   // 難度の高い順 → 取得済みが先。取りたいものが上に来る並び
   const order = [...ACHIEVEMENTS].sort((a, b) => {
+    /** @param {{ id: string }} x */
     const got = (x) => (progress.achievements[x.id] ? 0 : 1);
     if (got(a) !== got(b)) return got(a) - got(b);
     return TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier);
@@ -159,6 +189,11 @@ function badgeGrid(progress, stats, selected) {
 }
 
 // 選んだ1つの詳細。ここから称号を名乗る
+/**
+ * @param {Progress} progress
+ * @param {Stats} stats
+ * @param {string | null} selected
+ */
 function badgeDetail(progress, stats, selected) {
   const a = achievementById(selected);
   if (!a) {
@@ -194,7 +229,7 @@ function badgeDetail(progress, stats, selected) {
 // ---- 画面 ----
 
 /**
- * @param {any} progress
+ * @param {Progress} progress
  * @param {{ tab?: string, selected?: string | null, confirmingClear?: boolean }} [view]
  */
 export function recordsHtml(progress, { tab = 'stats', selected = null, confirmingClear = false } = {}) {
@@ -275,6 +310,7 @@ export function recordsHtml(progress, { tab = 'stats', selected = null, confirmi
 // 品の顔。**盤まわりの品は見本を出す**(絵文字ではなく現物の色と形)──
 // 🌇 と ❄️ と 📜 が並んでいても、どんな盤になるかは分からない。
 // 見本を持たない品はこれまでどおり絵文字(gear-swatch.js は空を返す)
+/** @param {ShopItem} item */
 function faceHtml(item) {
   const sw = gearSwatch(item.id);
   return sw
@@ -283,6 +319,12 @@ function faceHtml(item) {
 }
 
 // 売り物1つぶん。**開いているものだけ**説明と注意書きを出す
+/**
+ * @param {ShopItem} item
+ * @param {Progress} progress
+ * @param {boolean} open
+ * @param {boolean} [grid]
+ */
 function shopItemHtml(item, progress, open, grid = false) {
   // 飾りは**何個でも買える**ので「✓ 持っています」で終わらせない。
   // いくつ手元にあるかを出して、買う口は出したままにする
@@ -322,6 +364,10 @@ function shopItemHtml(item, progress, open, grid = false) {
 // **2段にする。** 携帯(390px)で棚3つと手持ちを1行に並べたら、
 // 「島の飾り」と「手持ち 300」が重なった(実測)。棚の説明は棚の下 ──
 // いま見ている棚が何の棚なのか、スクロールしても消えないようにする。
+/**
+ * @param {Progress} progress
+ * @param {string} shelf
+ */
 function shelfTabsHtml(progress, shelf) {
   const coins = progress.coins ?? 0;
   const tabs = SHELVES.map((s) => {
@@ -340,6 +386,10 @@ function shelfTabsHtml(progress, shelf) {
 // 売り場。view は { shelf, open } ── どの棚を見ているか、どの品を開いているか。
 // **状態は呼び出し側(main.js)が持つ。** ここで覚えると、描き直すたびに
 // 棚が先頭に戻る。
+/**
+ * @param {Progress} progress
+ * @param {ShopView} [view]
+ */
 export function shopHtml(progress, view = {}) {
   const shelf = cleanShelf(view.shelf);
   const open = view.open ?? null;
@@ -360,6 +410,10 @@ export function shopHtml(progress, view = {}) {
 // 店番のひとことと売り物を並べる。買ったものを使うのは「持ち物」のほう
 // (島のどこでも開ける)── 買う場所と使う場所を分けておくと、
 // 品が増えても店の前に行かないと何もできない、にならない。
+/**
+ * @param {Progress} progress
+ * @param {ShopView} [view]
+ */
 export function storeHtml(progress, view = {}) {
   const mine = ITEMS.filter((i) => owns(progress, i.id)).length;
   const line = mine >= ITEMS.length
@@ -385,6 +439,7 @@ export function storeHtml(progress, view = {}) {
 // 出せない ── 出せるのは「今日はこれが高い」という順番だけ。
 //
 // 釣れない魚は呼び出し側で落としてある(marketBoard の gates)。
+/** @param {MarketRow[] | null | undefined} rows */
 export function marketHtml(rows) {
   if (!rows?.length) return '';
   const list = rows.map((r) => {
@@ -446,6 +501,12 @@ export function questsHtml(board, { now = Date.now(), here = null, market = [] }
 
 // 1品ぶん。右はしに「その品で何ができるか」のボタンを置く
 // (店の値段と同じ位置)。入りきらない操作は下の段へ。
+/**
+ * @param {ShopItem} item
+ * @param {Progress} progress
+ * @param {{ mapOn: boolean, skyTime: string, hat: string | null }} view
+ * @param {boolean} open
+ */
 function bagItemHtml(item, progress, view, open) {
   const { mapOn, skyTime, hat } = view;
   const n = isDecor(item.id) ? stockOf(progress, item.id) : 0;
@@ -497,6 +558,10 @@ function bagItemHtml(item, progress, view, open) {
 // 戻り道が、同じ場所に同時に出る(隠しトグルは要らなくなる)。
 //
 // 説明は**選んでいるものの1行だけ**。12品ぶん並べると、また読めなくなる。
+/**
+ * @param {SlotDef} slot
+ * @param {Progress} progress
+ */
 function gearGroupHtml(slot, progress) {
   const now = gearOf(progress, slot.id);
   // 持っているものと既定だけ。**買っていない品は出さない**(持ち物は売り場ではない)
@@ -520,12 +585,13 @@ function gearGroupHtml(slot, progress) {
 
 // 盤まわりの一式。**持ち物と対戦の支度の両方から、同じものを出す**
 // ── 盤が見える場所の近くで選べないと、押しても何が起きたか分からない
+/** @param {Progress} progress */
 export function gearPanelHtml(progress) {
   return SLOTS.map((s) => gearGroupHtml(s, progress)).join('');
 }
 
 /**
- * @param {any} progress
+ * @param {Progress} progress
  * @param {{ shelf?: string | null, open?: string | null, mapOn?: boolean, skyTime?: string, hat?: string | null }} [view]
  */
 export function bagHtml(
@@ -535,7 +601,7 @@ export function bagHtml(
   const got = bagShelves(progress);
   if (!got.length) return '<p>まだ何も持っていません。</p>';
   const now = cleanBagShelf(progress, shelf);
-  const s = got.find((x) => x.id === now);
+  const s = got.find((x) => x.id === now) ?? got[0];
   const mine = s.items.filter((i) => owns(progress, i.id));
   // 盤まわりだけ組み立てが違う(枠ごとのタイル)。ほかの棚は1品1行のまま
   const gear = now === 'gear';
@@ -567,6 +633,7 @@ export function skyTimesHtml(skyTime = 'live') {
 // ---- 島の見取り図(画面に出す地図の入り切り)----
 //
 // 地図そのものは canvas に描く(render/minimap.js)。ここはその栓だけ。
+/** @param {boolean} on */
 export function mapSwitchHtml(on) {
   return `<p><small>画面の左上に、島の形と目印(🏪 店・📋 受付・⚓ 桟橋・
     🏹 櫓・🐉 巣)と、いまいる場所が出ます。</small></p>

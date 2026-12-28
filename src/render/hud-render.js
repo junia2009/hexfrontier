@@ -1,5 +1,8 @@
+// @ts-check
 // HUD 描画(設計書 §8.2)
 // 手札・ボタン・ダイアログは DOM で作る。クリックは data-act 属性で main.js に委譲。
+
+/** @import { Cost, GameState, Pid, Piece, UiState } from '../types.d.ts' */
 
 import { RESOURCES, RES_JP, DEV_JP, modeOptions } from '../state.js';
 import { COSTS, WALL_COST, canAfford, piecesLeft, totalCards, wallsLeft } from '../rules/build.js';
@@ -45,10 +48,18 @@ const EV_ICON = { ship: '⛵', trade: '🧵', politics: '🪙', science: '📜' 
 const PIECE_JP = { road: '道', settlement: '開拓地', city: '都市' };
 const PIECE_ICON = { road: '🛤️', settlement: '🏠', city: '🏰' };
 
+/**
+ * @param {string} id
+ * @returns {HTMLElement}
+ */
 function el(id) {
-  return document.getElementById(id);
+  return /** @type {HTMLElement} */ (document.getElementById(id));
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function renderPlayers(state, ui) {
   const cak = state.mode === 'cak';
   el('players').innerHTML = state.players
@@ -81,7 +92,7 @@ function renderPlayers(state, ui) {
       // 残りコマは全員ぶん公開情報(盤上を数えれば分かる)。
       // 「相手はもう開拓地を建てられない」が読めると駆け引きになる。
       const stock = `<span class="stockrow" title="手元に残っているコマ(道/開拓地/都市)">${
-        ['road', 'settlement', 'city']
+        /** @type {const} */ (['road', 'settlement', 'city'])
           .map((t) => {
             const n = piecesLeft(state, p.id, t);
             return `<i class="${n === 0 ? 'out' : ''}">${PIECE_ICON[t]}${n}</i>`;
@@ -116,6 +127,7 @@ function renderPlayers(state, ui) {
 }
 
 // 蛮族トラック(cak)
+/** @param {GameState} state */
 function renderBarbarians(state) {
   const elB = el('barb');
   if (state.mode !== 'cak') {
@@ -135,10 +147,12 @@ function renderBarbarians(state) {
 
 
 
+/** @type {Record<number, number[]>} */
 const PIP_LAYOUT = {
   1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8],
 };
 
+/** @param {number} n */
 function dieHtml(n) {
   const cells = Array.from({ length: 9 }, (_, i) =>
     `<i class="${PIP_LAYOUT[n].includes(i) ? 'on' : ''}"></i>`,
@@ -146,6 +160,7 @@ function dieHtml(n) {
   return `<span class="die">${cells}</span>`;
 }
 
+/** @param {GameState} state */
 function renderDice(state) {
   const d = state.dice;
   const left = diceDeckLeft(state);
@@ -168,6 +183,10 @@ function renderDice(state) {
 
 // 発展カード(基本モード)の説明文
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function renderHand(state, ui) {
   const p = state.players[HUMAN];
   const cak = state.mode === 'cak';
@@ -226,11 +245,22 @@ function renderHand(state, ui) {
 // そのまま検証できる(押せる/押せないの判断がルールエンジンと食い違って
 // いないか、test/hud-render.test.js が突き合わせている)。
 // 画面の広さだけは外から渡す ── ここで document を見ると試験できなくなる。
+/**
+ * @param {GameState} state
+ * @param {boolean} mobile
+ */
 export function controlsHtml(state, mobile) {
   const p = state.players[HUMAN];
   const myTurn = state.phase === 'main' && state.currentPlayer === HUMAN && !state.awaiting;
   const rolled = state.turnFlags.rolled;
   const cak = state.mode === 'cak';
+  /**
+   * @param {string} act
+   * @param {string} label
+   * @param {boolean} enabled
+   * @param {string} [title]
+   * @param {number | null} [stock]
+   */
   const btn = (act, label, enabled, title = '', stock = null) => {
     const badge = stock == null
       ? ''
@@ -240,6 +270,13 @@ export function controlsHtml(state, mobile) {
 
   // 資源が足りていても、手元のコマが尽きていれば建てられない(公式ルール)。
   // 残数をボタンに出して、コマ切れを事前に読めるようにする。
+  /**
+   * @param {string} act
+   * @param {string} label
+   * @param {'road' | 'settlement' | 'city'} type
+   * @param {Cost} cost
+   * @param {string} costHint
+   */
   const pieceBtn = (act, label, type, cost, costHint) => {
     const n = piecesLeft(state, HUMAN, type);
     const title = n > 0
@@ -250,11 +287,21 @@ export function controlsHtml(state, mobile) {
     return btn(act, label, myTurn && rolled && canAfford(p, cost) && n > 0, title, n);
   };
 
+  /**
+   * @param {string} road
+   * @param {string} settlement
+   * @param {string} city
+   */
   const buildBtns = (road, settlement, city) => [
     pieceBtn('mode:road', road, 'road', COSTS.road, '🪵1 🧱1'),
     pieceBtn('mode:settlement', settlement, 'settlement', COSTS.settlement, '🪵1 🧱1 🐑1 🌾1'),
     pieceBtn('mode:city', city, 'city', COSTS.city, '🌾2 🪨3'),
   ];
+  /**
+   * @param {string} knight
+   * @param {string} wall
+   * @param {string} improve
+   */
   const cakBtns = (knight, wall, improve) => [
     btn('mode:knight', knight, myTurn && rolled && canAfford(p, KNIGHT_COSTS.build), '🐑1 🪨1(不活性で配置。各レベル2体まで)'),
     btn('mode:wall', wall, myTurn && rolled && canAfford(p, WALL_COST) && wallsLeft(state, HUMAN) > 0,
@@ -262,17 +309,21 @@ export function controlsHtml(state, mobile) {
     btn('improve-open', improve, myTurn && rolled, '商品で都市を改良'),
   ];
   const devLeft = state.bank.devDeck.length;
+  /** @param {string} label */
   const devBtn = (label) =>
     btn('buy-dev', label, myTurn && rolled && canAfford(p, COSTS.devCard) && devLeft > 0,
       devLeft > 0 ? `🐑1 🌾1 🪨1(山札の残り${devLeft}枚)` : '発展カードの山札がなくなりました', devLeft);
   const dragonMode = state.mode === 'dragon';
+  /** @param {string} label */
   const towerBtn = (label) =>
     btn('mode:tower', label, myTurn && rolled && canAfford(p, TOWER_COST), '🪵1 🧱1 🪨1(隣接ヘックスの襲撃を撃退して財宝)');
   const seaMode = state.mode === 'sea';
   const shipsLeft = SHIP_LIMIT - Object.values(state.ships ?? {}).filter((x) => x.player === HUMAN).length;
+  /** @param {string} label */
   const shipBtn = (label) =>
     btn('mode:ship', label, myTurn && rolled && canAfford(p, SHIP_COST) && shipsLeft > 0,
       `🪵1 🐑1(海に面した辺。残り${shipsLeft}隻)`, shipsLeft);
+  /** @param {string} label */
   const moveShipBtn = (label) =>
     btn('mode:moveship', label,
       myTurn && rolled && !state.turnFlags.movedShip && movableShips(state, HUMAN).length > 0,
@@ -283,6 +334,7 @@ export function controlsHtml(state, mobile) {
   // 魚は2匹から使える(盗賊を戻すのだけはロール前でも押せる)。
   // 古い靴を持っているときは、渡すために魚0匹でも開ける。
   const canFish = fishCount(p) >= 2 || hasOldShoe(p);
+  /** @param {string} label */
   const fishBtn = (label) =>
     btn('fish-open', label + (hasOldShoe(p) ? '👞' : ''), myTurn && canFish,
       canFish ? '魚トークンを使う(お釣りは出ません)' : '魚が2匹たまると使えます',
@@ -321,13 +373,18 @@ export function controlsHtml(state, mobile) {
   return list.join('');
 }
 
+/** @param {GameState} state */
 function renderControls(state) {
   el('controls').innerHTML = controlsHtml(state, document.body.classList.contains('mobile'));
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 export function statusText(state, ui) {
   if (state.phase === 'ended') {
-    return `🏆 ${state.players[state.winner].name}の勝利!`;
+    return `🏆 ${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!`;
   }
   if (ui.toast) return `⚠ ${ui.toast}`;
   const aw = state.awaiting;
@@ -400,7 +457,7 @@ export function statusText(state, ui) {
       return `🛤️ 街道建設: ${roadBuildingPrompt(state, ui)}`;
     case 'prog-hex': case 'prog-vertex': case 'prog-edge': case 'prog-hex2': case 'prog-roads':
     case 'prog-knights': case 'prog-moveroad': {
-      const card = state.players[HUMAN].progressCards[ui.progIndex];
+      const card = state.players[HUMAN].progressCards[/** @type {number} */ (ui.progIndex)];
       const def = card ? PROGRESS_CARDS[card.id] : null;
       const label = def ? `${def.icon} ${def.name}` : '進歩カード';
       if (ui.mode === 'prog-hex') return `${label}: 対象のヘックスを選んでください`;
@@ -428,6 +485,10 @@ export function statusText(state, ui) {
 }
 
 // 街道建設の案内。公式では置ける数はきっちり置くので、残り本数を必ず出す。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function roadBuildingPrompt(state, ui) {
   const need = roadBuildingCount(state, HUMAN);
   const left = need - ui.pendingEdges.length;
@@ -440,18 +501,31 @@ function roadBuildingPrompt(state, ui) {
 }
 
 // 航海者たちの初期配置は「開拓地 + 道 or 船」(公式ルール)。どちらを置くか選ばせる。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function setupPieceToggle(state, ui) {
-  if (state.mode !== 'sea' || ui.mode !== 'setup-road' || !ui.pendingVertex) return '';
+  const vertexId = ui.pendingVertex;
+  if (state.mode !== 'sea' || ui.mode !== 'setup-road' || !vertexId) return '';
+  /**
+   * @param {Piece} piece
+   * @param {string} label
+   */
   const btn = (piece, label) => {
     const on = ui.setupPiece === piece ? ' class="on"' : '';
     // 内陸の開拓地には船を出せないので、置ける辺がなければ押せなくする
-    const off = legalSetupEdges(state, ui.pendingVertex, piece).length === 0 ? ' disabled' : '';
+    const off = legalSetupEdges(state, vertexId, piece).length === 0 ? ' disabled' : '';
     return `<button data-act="setup-piece:${piece}"${on}${off}>${label}</button>`;
   };
   return `<span class="setup-piece">${btn('road', '🛤️ 道')}${btn('ship', '⛵ 船')}</span>`;
 }
 
 // 航海者たちの街道建設は「道または船を2つ」。次に置く駒を選ばせる。
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function roadPieceToggle(state, ui) {
   if (state.mode !== 'sea') return '';
   if (!['play-road-building', 'prog-roads'].includes(ui.mode)) return '';
@@ -459,6 +533,10 @@ function roadPieceToggle(state, ui) {
     edgeId, piece: ui.pendingPieces[i] ?? 'road',
   }));
   const spots = roadBuildingSpots(state, HUMAN, placed);
+  /**
+   * @param {Piece} piece
+   * @param {string} label
+   */
   const btn = (piece, label) => {
     const on = ui.roadPiece === piece ? ' class="on"' : '';
     const off = spots.some((s) => s.piece === piece) ? '' : ' disabled';
@@ -467,6 +545,10 @@ function roadPieceToggle(state, ui) {
   return `<span class="setup-piece">${btn('road', '🛤️ 道')}${btn('ship', '⛵ 船')}</span>`;
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function renderStatus(state, ui) {
   const cancellable = [
     'build-road', 'build-settlement', 'build-city', 'play-road-building',
@@ -490,6 +572,7 @@ function renderStatus(state, ui) {
   `;
 }
 
+/** @param {GameState} state */
 function renderLog(state) {
   const logEl = el('log');
   logEl.innerHTML = state.log.slice(-60).map((l) => `<div>${l}</div>`).join('');
@@ -503,8 +586,13 @@ function renderLog(state) {
 // 作り直すと開きっぱなしのダイアログでも表示アニメーションが鳴り直してしまい、
 // 「ポップアップが何度も出てくる」ように見える ── 交易の一斉提案や捨て札のように
 // 自分が答える前に他の人の応答で再描画が走る場面で起きる。
+/** @type {string | null} */
 let lastDialogHtml = null;
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 function renderDialog(state, ui) {
   const root = el('dialog-root');
   let html;
@@ -523,6 +611,10 @@ function renderDialog(state, ui) {
   root.innerHTML = wrapped;
 }
 
+/**
+ * @param {GameState} state
+ * @param {UiState} ui
+ */
 export function renderHUD(state, ui) {
   renderPlayers(state, ui);
   renderBarbarians(state);

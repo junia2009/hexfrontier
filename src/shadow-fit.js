@@ -1,3 +1,4 @@
+// @ts-check
 // 影を焼き付ける箱(平行投影)を、どこに・どう置くか。
 //
 // 描画から切り離してあるのは、**ここが影のチラつきの原因そのもの**だから
@@ -30,18 +31,31 @@ export const SHADOW_BOX_WALK = 5;   // 歩きモード: 主役のまわりだけ
 
 const UP = [0, 1, 0];
 
+/**
+ * @param {number[]} a
+ * @param {number[]} b
+ */
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/**
+ * @param {number[]} a
+ * @param {number[]} b
+ */
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+/** @param {number[]} a */
 const unit = (a) => {
   const l = Math.hypot(a[0], a[1], a[2]);
   return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : null;
 };
 
 // 影マップ1画素ぶんのワールド距離。
+/**
+ * @param {number} box
+ * @param {number} mapSize
+ */
 export function texelSize(box, mapSize) {
   return (box * 2) / mapSize;
 }
@@ -49,6 +63,7 @@ export function texelSize(box, mapSize) {
 // 影カメラの基底。**THREE の Object3D.lookAt と同じ作り方**でないと、
 // 吸着させた升目が実際の影マップの升目とずれて意味がなくなる
 // (奥行 = 的から光源へ / 横 = 上×奥行 / 縦 = 奥行×横)。
+/** @param {number[]} sunDir */
 export function shadowBasis(sunDir) {
   const fwd = unit(sunDir) || [0, 1, 0];
   // 太陽が真上に来ると横軸が決まらない。この島ではそこまで上がらないが、
@@ -62,6 +77,12 @@ export function shadowBasis(sunDir) {
 //   sunDir  的から太陽へ向かう単位ベクトル
 // 奥行き方向(sunDir 方向)はずらさない ── 平行投影なので影の見た目に
 // 影響しないうえ、動かすと箱の前後が切れる。
+/**
+ * @param {number[]} focus
+ * @param {number[]} sunDir
+ * @param {number} box
+ * @param {number} mapSize
+ */
 export function snapFocus(focus, sunDir, box, mapSize) {
   const { right, up, fwd } = shadowBasis(sunDir);
   const t = texelSize(box, mapSize);

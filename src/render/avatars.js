@@ -1,3 +1,4 @@
+// @ts-check
 // プレイヤーアバター(SVG 直描き。画像アセットなし)
 // プレイヤー色の丸枠の中に4人のキャラクターを描く:
 //   0=開拓者(赤バンダナ) 1=船長(青の帽子と白ひげ)
@@ -73,6 +74,7 @@ const FACES = [pioneer, captain, merchant, alchemist];
 const BG = ['#ffe3da', '#dbe9fb', '#ffeccf', '#ecdff8'];
 
 // pid のアバター(自己完結の inline SVG。サイズは親の .chip が決める)
+/** @param {number} pid */
 export function avatarSvg(pid) {
   const i = pid % FACES.length;
   return `<svg class="avatar" viewBox="0 0 36 36" aria-hidden="true">

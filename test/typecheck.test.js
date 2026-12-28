@@ -19,10 +19,12 @@ const TYPED = [
   'src/input.js', 'src/view-fit.js',
   ...dir('src/ui'), 'src/main.js',
   ...dir('src/minigame'), ...dir('src/minigame/meet'),
+  ...dir('src/render'), ...dir('src/render3d'),
+  'src/terrain.js', 'src/shadow-fit.js', 'src/gear.js',
 ];
 
-test('型: ルール・通信・CPU・ボタン処理・島のファイルは、全部検査の対象になっている', () => {
+test('型: ルール・通信・CPU・ボタン処理・島・盤の描画のファイルは、全部検査の対象になっている', () => {
   const missing = TYPED.filter((f) => !readFileSync(url(f), 'utf8').startsWith('// @ts-check\n'));
   assert.deepEqual(missing, []);
-  assert.ok(TYPED.length >= 102, `拾えたファイルが少なすぎる(${TYPED.length}件)`);
+  assert.ok(TYPED.length >= 119, `拾えたファイルが少なすぎる(${TYPED.length}件)`);
 });

@@ -187,6 +187,7 @@ export function resultOf(state, me, now = Date.now()) {
 
 // モード×難易度の集計。空でも全ての枠を作るので、表がそのまま描ける。
 export function summarize(progress) {
+  /** @type {Record<string, import('./app.d.ts').ScoreLine & Record<string, any>>} */
   const byMode = {};
   for (const mode of MODES) {
     byMode[mode] = { played: 0, won: 0, bestPoints: 0, bestTurns: null };

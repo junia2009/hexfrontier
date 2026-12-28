@@ -1,3 +1,4 @@
+// @ts-check
 // ミニゲーム(散策部屋の集まり)のあそびかた。
 //
 // 遊びが5つに増えて、受付の一文(meets.js の hint)だけでは何をすれば
@@ -16,11 +17,15 @@
 // 読まない(クライアントがサーバーのコードを取り込む向きは作らない)ので、
 // 代わりにテストが両方を突き合わせて、ずれたら落とす。
 
+/** @import { DfgRules } from '../island.d.ts' */
+/** @import { Mode } from '../types.d.ts' */
+
 import { MODE_JP } from '../achievements.js';
 import { MEETS } from '../minigame/meets.js';
 import { RULES as DFG_RULES } from '../minigame/daifugo.js';
 
 // 分:秒 の言い方。3分・1分30秒 のように、割り切れるところは切る
+/** @param {number} ms */
 export function minutes(ms) {
   const t = Math.round(ms / 1000);
   const m = Math.floor(t / 60);
@@ -32,6 +37,12 @@ export function minutes(ms) {
 // 何人からはじめられるか(src/minigame/meet/meet-core.js の MIN_PLAYERS と同じ)
 export const MIN_PLAYERS = 2;
 
+/**
+ * @type {Record<string, {
+ *   ms?: number, autoMs?: number, goal: string, steps: string[][], rules?: string[], score?: string,
+ *   tips?: string[], note?: string,
+ * }>}
+ */
 export const GUIDES = {
   fishing: {
     ms: 180000,
@@ -125,13 +136,16 @@ const CPU_NOTE = `<h4 class="sub">🤖 CPU を入れる</h4>
   <p class="mg-note">CPU は席の空いているぶんだけ入ります。あとから人が入ってきたら、
   その席の CPU は席を譲ります。</p>`;
 
+/** @param {string[]} opts */
 const stepRow = ([icon, label, text]) =>
   `<div class="rcard"><span class="ricon">${icon}</span><div><b>${label}</b><p>${text}</p></div></div>`;
 
+/** @param {string[]} items */
 const list = (items) => `<ul class="mg-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
 
 // 大富豪の「入れるルール」の一覧。rules を渡すと、いま入っているものに印がつく
 // (受付で見ている人が、この卓が今どう回るのかを読めるように)。
+/** @param {DfgRules | null} rules */
 function dfgRulesHtml(rules) {
   const rows = DFG_RULES.map((r) => {
     const on = rules ? !!rules[r.id] : r.on;
@@ -147,8 +161,12 @@ function dfgRulesHtml(rules) {
 }
 
 // 集まり1つぶんの説明。id は meets.js の id(fishing / dragonhunt / raid / daifugo)
+/**
+ * @param {string | undefined} id
+ * @param {{ rules?: DfgRules | null }} [opts]
+ */
 export function guideBodyHtml(id, { rules = null } = {}) {
-  const g = GUIDES[id];
+  const g = GUIDES[id ?? ''];
   if (!g) return '';
   const meet = Object.values(MEETS).find((m) => m.id === id);
   const limit = g.ms
@@ -178,6 +196,7 @@ export function guideBodyHtml(id, { rules = null } = {}) {
 // **集まりと同じ名前で書かない。** 都市と騎士の島は、櫓に立てばひとりでも
 // 撃てる ── 集まりのほうは「順位を競う」だけの違いなので、同じ言葉で並べると
 // 「ひとりでは撃てない」とも「ひとりで大会ができる」とも読めてしまう。
+/** @type {Record<string, string[]>} */
 const SOLO = {
   cak: ['🏹 浜の物見の櫓で弓を構える(ひとりでも撃てる)'],
   dragon: ['🐉 山の上の巣で眠る竜に会う'],
@@ -187,11 +206,13 @@ const SOLO_ANY = '🎣 港で釣り(釣ったものは図鑑に残る)';
 // 店はどの島にもある。**島の上に建っている**ので、歩いて行くものとして書く
 const SOLO_SHOP = '🏪 受付の隣の屋台で買い物(遊んでたまった銀貨を使う)';
 
+/** @param {string} mode */
 export function islandSolo(mode) {
   return [SOLO_ANY, SOLO_SHOP, ...(SOLO[mode] ?? [])];
 }
 
 // 島を選ぶところに出す一言。**ひとりでできることと、人が要ることを分ける。**
+/** @param {Mode} mode */
 export function islandNoteHtml(mode) {
   const meet = MEETS[mode];
   return `<div class="mg-solo">
@@ -217,6 +238,10 @@ export function walkGuideHtml() {
 }
 
 // 島を歩いている最中に開くぶん。この島の集まりだけを出す
+/**
+ * @param {string | undefined} id
+ * @param {{ rules?: DfgRules | null }} [opts]
+ */
 export function meetGuideHtml(id, opts = {}) {
   const body = guideBodyHtml(id, opts);
   return body
@@ -232,7 +257,7 @@ export function meetsGuideHtml() {
   // 並びは MEETS のまま。上の一覧と下の説明が同じ順で並ぶ
   const order = Object.values(MEETS).map((m) => m.id);
   const where = Object.entries(MEETS)
-    .map(([mode, m]) => `<div class="rrow"><b>${MODE_JP[mode] ?? mode}</b><span class="rcost">${m.title}</span></div>`)
+    .map(([mode, m]) => `<div class="rrow"><b>${MODE_JP[/** @type {Mode} */ (mode)] ?? mode}</b><span class="rcost">${m.title}</span></div>`)
     .join('');
   // **導入にも見出しを付ける。** 説明書は見出しごとに畳まれる(sections.js)が、
   // 最初の見出しより前は畳まれない ── ここは前書きと島の一覧で 350px あって、

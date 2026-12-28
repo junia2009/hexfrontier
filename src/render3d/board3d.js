@@ -1,9 +1,17 @@
+// @ts-check
 // Three.js による 3D 盤面描画層(設計書 §8 の描画層を差し替えるもの)
 // ルールエンジンには一切依存されない。GameState と UI 状態を受け取って描くだけ。
 //
 // - 静的レイヤー(海・島・地形・トークン・港)は setGame() で一度だけ構築
 // - 動的レイヤー(道・建物・騎士・盗賊・城壁・メトロポリス)は update() で再構築
 // - クリック判定は不可視のピッキングメッシュへのレイキャスト
+
+/** @import { Board, GameState, Knight, Pid, PortType, Terrain, UiState } from '../types.d.ts' */
+/**
+ * @import {
+ *   BoardGear, ColorShift, DiceGear, GearFinish, PieceGear, Rng, RoofShape,
+ * } from '../render.d.ts'
+ */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -31,6 +39,7 @@ import {
 export const PLAYER_COLORS_3D = [0xf04343, 0x3f8ef7, 0xffa02e, 0xb06ef0];
 const PLAYER_COLORS_DARK_3D = [0xa32020, 0x2358a8, 0xc06f14, 0x7a42b8];
 
+/** @type {Record<Terrain, number>} */
 const TERRAIN_COLORS = {
   forest: 0x3a7a4c,
   pasture: 0x8fbf52,
@@ -51,6 +60,7 @@ const TERRAIN_COLORS = {
 
 // ---- 決定的乱数(2D版と同じ思想。装飾の配置用)----
 
+/** @param {string} s */
 function hashStr(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -60,6 +70,10 @@ function hashStr(s) {
   return h >>> 0;
 }
 
+/**
+ * @param {number} seed
+ * @returns {Rng}
+ */
 function localRng(seed) {
   let s = seed || 1;
   return () => {
@@ -68,6 +82,12 @@ function localRng(seed) {
   };
 }
 
+/**
+ * @param {Rng} rng
+ * @param {number} count
+ * @param {number} [rMin]
+ * @param {number} [rMax]
+ */
 function ringPositions(rng, count, rMin = 0.42, rMax = 0.62) {
   const out = [];
   const step = (Math.PI * 2) / count;
@@ -81,7 +101,9 @@ function ringPositions(rng, count, rMin = 0.42, rMax = 0.62) {
 
 // ---- 座標: 論理XY(axial→2D)を XZ 平面に置く。Y が上。----
 
+/** @type {Record<string, { x: number, y: number }>} */
 const hexCenters = {};
+/** @param {string} hid */
 function hexCenterOf(hid) {
   if (!hexCenters[hid]) {
     let x = 0, y = 0;
@@ -94,6 +116,7 @@ function hexCenterOf(hid) {
   return hexCenters[hid];
 }
 
+/** @param {string} vid */
 function vpos(vid) {
   const v = LAYOUT.vertices[vid];
   return new THREE.Vector3(v.x, TILE_TOP, v.y);
@@ -117,6 +140,11 @@ function hexShape(scale = 1) {
   return shape;
 }
 
+/**
+ * @param {number} scale
+ * @param {number} height
+ * @param {number} [bevel]
+ */
 function extrudedHex(scale, height, bevel = 0.025) {
   const geo = new THREE.ExtrudeGeometry(hexShape(scale), {
     depth: height,
@@ -155,18 +183,30 @@ const GEO = {
   pole: new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6),
 };
 
+/** @type {Map<string, THREE.MeshStandardMaterial>} */
 const MAT_CACHE = new Map();
+/**
+ * @param {number} color
+ * @param {THREE.MeshStandardMaterialParameters} [opts]
+ * @returns {THREE.MeshStandardMaterial}
+ */
 function mat(color, opts = {}) {
   const key = `${color}:${JSON.stringify(opts)}`;
-  if (!MAT_CACHE.has(key)) {
-    MAT_CACHE.set(key, new THREE.MeshStandardMaterial({
+  let m = MAT_CACHE.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
       color, roughness: 0.85, metalness: 0.05, flatShading: true, ...opts,
-    }));
+    });
+    MAT_CACHE.set(key, m);
   }
-  return MAT_CACHE.get(key);
+  return m;
 }
 
 // コマ用: 少し発色を強く(視認性優先)
+/**
+ * @param {number} color
+ * @param {GearFinish | null} [finish]
+ */
 function pieceMat(color, finish = null) {
   return mat(color, {
     roughness: finish?.roughness ?? 0.55,
@@ -184,6 +224,7 @@ function pieceMat(color, finish = null) {
 //
 // 数は**既定の屋根に掛ける倍率**。[横, 高さ, 奥行き] と、上下のずらし。
 // 胴と塔には掛けない ── 開拓地と都市の見分けは胴の組み立てで付いている。
+/** @type {Record<RoofShape, { geo: 'cone' | 'box', scale: number[], dy: number }>} */
 const ROOF_FORM = {
   cone: { geo: 'cone', scale: [1, 1, 1], dy: 0 },
   tall: { geo: 'cone', scale: [0.82, 1.75, 0.82], dy: 0.04 },
@@ -191,8 +232,16 @@ const ROOF_FORM = {
 };
 
 // 屋根1枚。既定の寸法(w, h, d)と載せる高さ y を受け取って、柄ぶん変える
+/**
+ * @param {number} color
+ * @param {PieceGear | null} skin
+ * @param {number} w
+ * @param {number} h
+ * @param {number} d
+ * @param {number} y
+ */
 function makeRoof(color, skin, w, h, d, y) {
-  const form = ROOF_FORM[skin?.roof] ?? ROOF_FORM.cone;
+  const form = ROOF_FORM[skin?.roof ?? 'cone'] ?? ROOF_FORM.cone;
   const m = new THREE.Mesh(
     form.geo === 'box' ? GEO.box : GEO.cone,
     mat(color, {
@@ -213,14 +262,16 @@ const PICK_MAT = new THREE.MeshBasicMaterial({
 
 // ---- テクスチャ(数字トークン・港の看板)----
 
+/** @type {Map<string, THREE.CanvasTexture>} */
 const texCache = new Map();
 
+/** @param {number} token */
 function tokenTexture(token) {
   const key = `t${token}`;
   if (texCache.has(key)) return texCache.get(key);
   const cv = document.createElement('canvas');
   cv.width = cv.height = 256;
-  const g = cv.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
   g.fillStyle = '#f8f1dd';
   g.fillRect(0, 0, 256, 256);
   const hot = token === 6 || token === 8;
@@ -242,12 +293,13 @@ function tokenTexture(token) {
   return tex;
 }
 
+/** @param {PortType} type */
 function portSprite(type) {
   const key = `p${type}`;
   if (!texCache.has(key)) {
     const cv = document.createElement('canvas');
     cv.width = 128; cv.height = 96;
-    const g = cv.getContext('2d');
+    const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
     g.fillStyle = '#b98b4f';
     g.strokeStyle = '#6f4e26';
     g.lineWidth = 6;
@@ -277,6 +329,12 @@ function portSprite(type) {
 }
 
 // 魚影(看板のテクスチャ用。絵文字はフォントに左右されるので形で描く)
+/**
+ * @param {CanvasRenderingContext2D} g
+ * @param {number} x
+ * @param {number} y
+ * @param {number} s
+ */
 function drawFish2d(g, x, y, s) {
   g.beginPath();
   g.moveTo(x - s, y);
@@ -292,12 +350,13 @@ function drawFish2d(g, x, y, s) {
 }
 
 // 漁師たち: 湖の出目(2/3/11/12)を1枚にまとめた札
+/** @param {number[]} numbers */
 function lakeSignSprite(numbers) {
   const key = `lake${numbers.join('-')}`;
   if (!texCache.has(key)) {
     const cv = document.createElement('canvas');
     cv.width = 320; cv.height = 96;
-    const g = cv.getContext('2d');
+    const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
     g.fillStyle = '#fdf3d8';
     g.strokeStyle = '#b08b4a';
     g.lineWidth = 8;
@@ -320,12 +379,13 @@ function lakeSignSprite(numbers) {
 }
 
 // 漁師たち: 漁場の看板(魚と数字)
+/** @param {number} number */
 function fisherySprite(number) {
   const key = `fish${number}`;
   if (!texCache.has(key)) {
     const cv = document.createElement('canvas');
     cv.width = 128; cv.height = 96;
-    const g = cv.getContext('2d');
+    const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
     g.fillStyle = '#7fd4ea';
     g.strokeStyle = '#1d4a63';
     g.lineWidth = 6;
@@ -351,6 +411,10 @@ function fisherySprite(number) {
 
 // ---- 地形の装飾(ローポリ)----
 
+/**
+ * @param {Rng} rng
+ * @param {number} [sizeMul]
+ */
 function makeTree(rng, sizeMul = 1) {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(GEO.trunk, mat(0x5d4025));
@@ -376,6 +440,7 @@ function makeTree(rng, sizeMul = 1) {
   return g;
 }
 
+/** @param {Rng} rng */
 function makeSheep(rng) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(GEO.sphere, mat(0xf5f2e8, { roughness: 1 }));
@@ -390,6 +455,7 @@ function makeSheep(rng) {
   return g;
 }
 
+/** @param {Rng} rng */
 function makeWheatBundle(rng) {
   const g = new THREE.Group();
   for (let i = 0; i < 3; i++) {
@@ -403,6 +469,7 @@ function makeWheatBundle(rng) {
   return g;
 }
 
+/** @param {Rng} rng */
 function makeBricks(rng) {
   const g = new THREE.Group();
   const colors = [0x8f4526, 0x9c4f2c];
@@ -423,6 +490,10 @@ function makeBricks(rng) {
   return g;
 }
 
+/**
+ * @param {Rng} rng
+ * @param {number} [big]
+ */
 function makePeak(rng, big = 1) {
   const g = new THREE.Group();
   const h = (0.3 + rng() * 0.14) * big;
@@ -440,6 +511,7 @@ function makePeak(rng, big = 1) {
   return g;
 }
 
+/** @param {Rng} rng */
 function makeCactus(rng) {
   const g = new THREE.Group();
   const m = mat(0x4f7a3a);
@@ -467,6 +539,11 @@ function makeDune() {
 //
 // 起伏の表(CAP_PARAMS)と高さの式は terrain.js にある。
 // **歩く側(minigame/ground.js)が同じものを読んで、その上に立つ。**
+/**
+ * @param {string} hid
+ * @param {Terrain} terrain
+ * @param {ColorShift | null} [shift]
+ */
 function makeTerrainCap(hid, terrain, shift = null) {
   const prm = CAP_PARAMS[terrain];
   if (!prm) return null;
@@ -474,12 +551,24 @@ function makeTerrainCap(hid, terrain, shift = null) {
   // 角オフセットと分割数、高さの式は terrain.js から借りる
   const corners = capCorners();
   const N = CAP_N;
+  /** @type {number[]} */
   const positions = [];
+  /** @type {number[]} */
   const colors = [];
   // 地表の色も盤の柄でずらす(gear.js)。タイルの側面だけ変えると、
   // 上から見たときに柄が効いていないように見える
   const base = new THREE.Color(tintColor(prm.tint, shift));
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} t
+   */
   const heightAt = (x, z, t) => capVertexHeight(hid, terrain, x, z, t);
+  /**
+   * @param {number} x
+   * @param {number} z
+   * @param {number} t
+   */
   const pushVert = (x, z, t) => {
     positions.push(x, heightAt(x, z, t), z);
     const shade = 1 + (coordHash(x + c.x + 9.7, z + c.y - 3.1) - 0.5) * 2 * prm.jitter;
@@ -489,6 +578,10 @@ function makeTerrainCap(hid, terrain, shift = null) {
   for (let s = 0; s < 6; s++) {
     const A = corners[s];
     const B = corners[(s + 1) % 6];
+    /**
+     * @param {number} i
+     * @param {number} j
+     */
     const P = (i, j) => [(A[0] * i + B[0] * j) / N, (A[1] * i + B[1] * j) / N, (i + j) / N];
     for (let i = 0; i < N; i++) {
       for (let j = 0; j < N - i; j++) {
@@ -526,9 +619,19 @@ function makeTerrainCap(hid, terrain, shift = null) {
   return mesh;
 }
 
+/**
+ * @param {THREE.Group} group
+ * @param {string} hid
+ * @param {Terrain} terrain
+ */
 function decorateHex(group, hid, terrain) {
   const rng = localRng(hashStr(hid + terrain));
   const c = hexCenterOf(hid);
+  /**
+   * @param {THREE.Object3D} obj
+   * @param {number} dx
+   * @param {number} dz
+   */
   const add = (obj, dx, dz) => {
     obj.position.x += c.x + dx;
     obj.position.z += c.y + dz;
@@ -611,6 +714,10 @@ function decorateHex(group, hid, terrain) {
 // ---- ピース ----
 
 // 建物の足元に敷くプレイヤー色の台座(視認性のため色面積を増やす)
+/**
+ * @param {Pid} pid
+ * @param {number} [r]
+ */
 function basePlate(pid, r = 0.2) {
   const m = new THREE.Mesh(
     new THREE.CylinderGeometry(r, r * 1.1, 0.035, 16),
@@ -620,6 +727,11 @@ function basePlate(pid, r = 0.2) {
   return m;
 }
 
+/**
+ * @param {string} eid
+ * @param {Pid} pid
+ * @param {number} [opacity]
+ */
 function makeRoad(eid, pid, opacity = 1) {
   const [v1, v2] = LAYOUT.edges[eid].v.map(vpos);
   const dir = v2.clone().sub(v1);
@@ -641,8 +753,13 @@ function makeRoad(eid, pid, opacity = 1) {
 }
 
 // 航海者たち: 船(辺の上に浮かぶ小舟)
+/**
+ * @param {Pid} pid
+ * @param {number} [opacity]
+ */
 function makeShip(pid, opacity = 1) {
   const g = new THREE.Group();
+  /** @param {number} color */
   const matOf = (color) => (opacity < 1
     ? new THREE.MeshStandardMaterial({ color, transparent: true, opacity, flatShading: true })
     : pieceMat(color));
@@ -665,12 +782,18 @@ function makeShip(pid, opacity = 1) {
 // 砂浜(ヘックスの外へ 8% はみ出す)に埋まってしまう。海側へずらして浮かべる。
 const SHIP_SHORE_OFFSET = 0.22;
 
+/**
+ * @param {THREE.Group} g
+ * @param {string} eid
+ * @param {Board} board
+ */
 function placeShip(g, eid, board) {
   const e = LAYOUT.edges[eid];
   const [v1, v2] = e.v.map(vpos);
   const dir = v2.clone().sub(v1);
   const pos = v1.clone().add(v2).multiplyScalar(0.5);
 
+  /** @param {string} h */
   const isSea = (h) => board?.hexes[h]?.terrain === 'sea';
   const seaHex = e.hexes.find(isSea);
   const landHex = e.hexes.find((h) => board?.hexes[h] && !isSea(h));
@@ -706,6 +829,10 @@ function makePirate() {
 // **胴の寸法は柄で変えない。** 変わるのは屋根の形と質感だけ ──
 // 開拓地(胴 + 屋根1つ)と都市(胴 + 塔 + 屋根2つ)の見分けは情報なので、
 // 柄で崩さない(gear.js の3つめ)。
+/**
+ * @param {Pid} pid
+ * @param {PieceGear | null} [skin]
+ */
 function makeSettlement(pid, skin = null) {
   const g = new THREE.Group();
   g.add(basePlate(pid, 0.2));
@@ -718,6 +845,10 @@ function makeSettlement(pid, skin = null) {
   return g;
 }
 
+/**
+ * @param {Pid} pid
+ * @param {PieceGear | null} [skin]
+ */
 function makeCity(pid, skin = null) {
   const g = new THREE.Group();
   g.add(basePlate(pid, 0.25));
@@ -736,6 +867,7 @@ function makeCity(pid, skin = null) {
   return g;
 }
 
+/** @param {Knight} k */
 function makeKnight(k) {
   const g = new THREE.Group();
   g.add(basePlate(k.player, 0.17));
@@ -761,6 +893,7 @@ function makeKnight(k) {
 
 // ---- 環境演出(帆船・飛行機・雲) ----
 
+/** @param {number} sailColor */
 function makeSailboat(sailColor) {
   const g = new THREE.Group();
   const hullMat = mat(0x8a6238, { roughness: 0.9 });
@@ -818,6 +951,7 @@ function makePlane() {
   return g;
 }
 
+/** @param {Rng} rng */
 function makeCloud(rng) {
   const g = new THREE.Group();
   const m = new THREE.MeshStandardMaterial({
@@ -859,6 +993,7 @@ function makeRobber() {
 }
 
 // 商人(進歩カード): 持ち主の色のテント
+/** @param {number} colorHex */
 function makeMerchant(colorHex) {
   const g = new THREE.Group();
   const tent = new THREE.Mesh(
@@ -928,6 +1063,7 @@ const SKY_PHASES = [
   { hemiG: 0x46617a, t: 1.0, zenith: 0x2a5d94, horizon: 0x9cc4d8, sun: 0xfff2dd, sunI: 2.4, hemi: 1.05, hemiC: 0xcfe3ff },
 ];
 
+/** @param {number} phase */
 function skyAt(phase) {
   let a = SKY_PHASES[0];
   let b = SKY_PHASES[SKY_PHASES.length - 1];
@@ -940,6 +1076,10 @@ function skyAt(phase) {
   }
   const k = (phase - a.t) / Math.max(b.t - a.t, 1e-6);
   const e = k * k * (3 - 2 * k);
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   const lerpC = (x, y) => new THREE.Color(x).lerp(new THREE.Color(y), e);
   return {
     zenith: lerpC(a.zenith, b.zenith),
@@ -1013,6 +1153,7 @@ function makeSky() {
 // ---- 海(カスタムシェーダー)----
 // 浅瀬→深海のグラデーション、流れる波ノイズ、波頭のきらめき、
 // 島の海岸線に寄せて返す泡。頂点もわずかにうねらせる。
+/** @param {THREE.Vector2[]} centersXZ */
 function makeSea(centersXZ) {
   const uniforms = {
     uTime: { value: 0 },
@@ -1148,9 +1289,13 @@ function makeShipBadge() {
   return sp;
 }
 
+/**
+ * @param {THREE.Sprite} sp
+ * @param {string} text
+ */
 function drawShipBadge(sp, text) {
   const { cv, tex } = sp.userData;
-  const g = cv.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
   g.clearRect(0, 0, cv.width, cv.height);
   g.fillStyle = 'rgba(150, 30, 25, 0.92)';
   g.beginPath();
@@ -1178,6 +1323,7 @@ export function makeDragon() {
 
   // S字の背骨に沿って体節を密に重ねる(尾の先→胸→首)。
   // 間隔 < 半径×係数 になるようにして、数珠ではなく1本の胴に見せる
+  /** @type {[number, number, number, number][]} */
   const spine = [];
   for (let i = 0; i <= 16; i++) {
     const t = i / 16; // 0=尾の先, 1=首の付け根
@@ -1268,6 +1414,10 @@ export function makeDragon() {
     color: 0x7a1c16, roughness: 0.55, side: THREE.DoubleSide, flatShading: true,
     emissive: 0x1a0300,
   });
+  /**
+   * @param {number[]} from
+   * @param {number[]} to
+   */
   const boneBar = (from, to) => {
     const dir = new THREE.Vector3(to[0] - from[0], to[1] - from[1], 0);
     const len = dir.length();
@@ -1282,6 +1432,7 @@ export function makeDragon() {
   // 膜は全部 hand 側に置く(肩側にも膜を残すと、折るたびに継ぎ目が裂ける)。
   // hand の角度が 0 のときは、1枚板だったころと寸分たがわぬ形になる。
   const WRIST = [0.32, 0.30];
+  /** @param {number} side */
   const makeWing = (side) => {
     const w = new THREE.Group();          // 肩の関節(上腕)
     w.add(boneBar([0, 0], WRIST));        // 上腕
@@ -1325,6 +1476,7 @@ export function makeDragon() {
 }
 
 // 見張り塔(ドラゴンの島)
+/** @param {number} colorHex */
 export function makeTower(colorHex) {
   const g = new THREE.Group();
   const stone = mat(0xb8bec7, { roughness: 0.85 });
@@ -1363,13 +1515,19 @@ function makeFlame() {
 
 // ---- 3D ダイス ----
 
+/**
+ * @param {number} n
+ * @param {string} [bg]
+ * @param {string} [fg]
+ */
 function diePipTexture(n, bg = '#f5f2e8', fg = '#22242a') {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 128;
-  const g = cv.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
   g.fillStyle = bg;
   g.fillRect(0, 0, 128, 128);
   g.fillStyle = fg;
+  /** @type {Record<number, number[][]>} */
   const P = { 1: [[64, 64]], 2: [[36, 36], [92, 92]], 3: [[32, 32], [64, 64], [96, 96]],
     4: [[38, 38], [90, 38], [38, 90], [90, 90]],
     5: [[36, 36], [92, 36], [64, 64], [36, 92], [92, 92]],
@@ -1384,10 +1542,11 @@ function diePipTexture(n, bg = '#f5f2e8', fg = '#22242a') {
   return tex;
 }
 
+/** @param {EventFace} face */
 function eventFaceTexture(face) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 128;
-  const g = cv.getContext('2d');
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
   if (face === 'ship') {
     g.fillStyle = '#3a3540';
     g.fillRect(0, 0, 128, 128);
@@ -1423,6 +1582,10 @@ function eventFaceTexture(face) {
   return tex;
 }
 
+/**
+ * @param {THREE.Texture[]} faceTextures
+ * @param {Partial<GearFinish>} [finish]
+ */
 function dieMaterials(faceTextures, finish = {}) {
   const { roughness = 0.35, metalness = 0 } = finish;
   return faceTextures.map(
@@ -1431,6 +1594,7 @@ function dieMaterials(faceTextures, finish = {}) {
 }
 
 // 各面を上(+Y)に向けるための基準クォータニオン
+/** @type {Record<DieAxis, THREE.Quaternion>} */
 const AXIS_UP_QUAT = {
   px: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)),
   nx: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)),
@@ -1440,11 +1604,14 @@ const AXIS_UP_QUAT = {
   nz: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)),
 };
 // BoxGeometry の面順 [+x, -x, +y, -y, +z, -z] への値の割り当て(1-6標準ダイス)
+/** @type {Record<number, DieAxis>} */
 const VALUE_AXIS = { 3: 'px', 4: 'nx', 1: 'py', 6: 'ny', 2: 'pz', 5: 'nz' };
+/** @type {Record<EventFace, DieAxis>} */
 const EVENT_AXES = { ship: 'py', trade: 'ny', politics: 'pz', science: 'nz' };
 
 const DIE_SIZE = 0.52;
 const DIE_GEO = new THREE.BoxGeometry(DIE_SIZE, DIE_SIZE, DIE_SIZE);
+/** @type {Record<string, Record<'plain' | 'red' | 'yellow' | 'event', THREE.MeshStandardMaterial[]>>} */
 const DIE_MATS = {};
 // 柄ごとに焼いて覚えておく(振るたびに作り直すと、ロールのたびに canvas を
 // 6枚描くことになる)。**柄の id で引く** ── 既定は null。
@@ -1454,6 +1621,7 @@ const DIE_MATS = {};
 // 塗り替えると盤から読み取れることが変わる(gear.js の3つめ)。
 // **変わるのはつやだけ** ── 金の柄なら赤いダイスも金属のつやになるが、
 // 赤は赤のまま。
+/** @param {DiceGear | null} [skin] */
 function getDieMats(skin = null) {
   const key = skin?.id ?? 'default';
   if (!DIE_MATS[key]) {
@@ -1474,6 +1642,7 @@ function getDieMats(skin = null) {
   return DIE_MATS[key];
 }
 
+/** @param {number} k */
 function easeOutBack(k) {
   const c1 = 1.70158;
   const c3 = c1 + 1;
@@ -1530,7 +1699,27 @@ export function makeBarbarianShip() {
 
 // ---- 本体 ----
 
+/** @typedef {'px' | 'nx' | 'py' | 'ny' | 'pz' | 'nz'} DieAxis */
+/** @typedef {NonNullable<GameState['eventDie']>} EventFace */
+/** @typedef {'vertex' | 'edge' | 'hex'} PickKind */
+/** @typedef {THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>} FxMesh */
+/**
+ * 転がっているサイコロ1個
+ * @typedef {{
+ *   mesh: THREE.Mesh, start: THREE.Vector3, land: THREE.Vector3, target: THREE.Quaternion,
+ *   t0: number, dur: number, h0: number, spin: THREE.Vector3,
+ * }} DieAnim
+ */
+/** @typedef {{ mesh: FxMesh, from: THREE.Vector3, to: THREE.Vector3, start: number, dur: number }} BreathParticle */
+/**
+ * 火炎ブレス。飛び終わるのを待って(wait)、吹く(breath)
+ * @typedef {{ hexId: string, phase: 'wait' }
+ *   | { hexId: string, phase: 'breath', t0: number, ground: THREE.Vector3, particles: BreathParticle[], scorched: boolean }} Breath
+ */
+/** @typedef {{ mesh: FxMesh, t0: number, grow: number, dur: number, opacity: number }} AttackFx */
+
 export class Board3D {
+  /** @param {HTMLElement} container */
   constructor(container) {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -1571,6 +1760,7 @@ export class Board3D {
     // 0..1 で時刻を固定する。デバッグ用と、店の「島の砂時計」用
     // (大会のあいだは main.js が null に戻す ── 夜の見えにくさで
     //  払った人だけが得をする形にしない)
+    /** @type {number | null} */
     this.skyPhaseOverride = null;
     // 石灯籠でどれだけ夜が明るいか。0 で灯籠なし、1 で満ちた状態。
     // **夜にだけ効く**(_tickSky が night を掛ける)── 昼に足しても
@@ -1579,10 +1769,13 @@ export class Board3D {
     this.nightGlow = 0;
     // サイコロの柄(gear.js)。null で既定。**盤の state には入れない** ──
     // 自分の画面だけの話で、相手には届かない(gear.js の1つめ)
+    /** @type {DiceGear | null} */
     this.diceSkin = null;
     // コマの柄(gear.js)。屋根の形と質感だけ ── 席の色も胴の寸法も変えない
+    /** @type {PieceGear | null} */
     this.pieceSkin = null;
     // 盤の柄(gear.js)。地形の色をまとめてずらす変換を持つ
+    /** @type {BoardGear | null} */
     this.boardSkin = null;
 
     // ライティング
@@ -1608,6 +1801,7 @@ export class Board3D {
     // 平行光源は target を見る。target を動かすので**シーンに入れておく**
     // (入れないと matrixWorld が更新されず、影の箱が原点に取り残される)
     this.scene.add(sun.target);
+    /** @type {(() => { x: number, z: number } | null | undefined) | null} */
     this._shadowFocus = null;            // 影を寄せる先(歩きモードが渡す)
     this._shadowBox = SHADOW_BOX_BOARD;
 
@@ -1627,14 +1821,19 @@ export class Board3D {
     this.dragonMesh = makeDragon();
     this.dragonMesh.visible = false;
     this.scene.add(this.dragonMesh);
+    /** @type {string | null} */
     this.robberHex = null;
+    /** @type {{ from: THREE.Vector3, to: THREE.Vector3, t0: number } | null} */
     this.robberAnim = null;
     this.flameGroup = new THREE.Group();
     this.scene.add(this.flameGroup);
+    /** @type {THREE.Group[]} */
     this.flames = [];
     this.flameKey = '';
     // 火炎ブレス(暴走の到着後に吹く)
+    /** @type {Breath | null} */
     this.pendingBreath = null;
+    /** @type {string[]} */
     this.currentBurning = [];
     this.breathLight = new THREE.PointLight(0xff7a20, 0, 7);
     this.scene.add(this.breathLight);
@@ -1647,8 +1846,11 @@ export class Board3D {
     this.ship.add(this.shipBadge);
     this.scene.add(this.ship);
     this.shipBase = new THREE.Vector3();
+    /** @type {{ fromPos: number, toPos: number, t0: number, dur: number } | null} */
     this.shipAnim = null;
+    /** @type {number | null} */
     this.barbPos = null;
+    /** @type {AttackFx[]} */
     this.attackFxList = [];
 
     // 蛮族の航路(ブイのトラック)。旗が赤くなった分だけ進んでいる
@@ -1668,21 +1870,48 @@ export class Board3D {
     // 環境演出: 島の周りを巡る帆船・漂う雲・時々横切る飛行機
     this.ambient = new THREE.Group();
     this.scene.add(this.ambient);
+    /** @type {{ mesh: THREE.Group, radius: number, speed: number, dir: number, phase: number }[]} */
+    this.boats = [];
+    /** @type {{ mesh: THREE.Group, radius: number, y: number, phase: number, speed: number }[]} */
+    this.clouds = [];
+    this.plane = makePlane();
+    /** @type {{ from: THREE.Vector3, to: THREE.Vector3, y: number, t0: number, dur: number } | null} */
+    this.planeFlight = null;
+    this.planeNextAt = 0;
     this._initAmbient();
 
+    /** @type {DieAnim[]} */
     this.diceAnims = [];
+    /** @type {Set<string> | null} */
     this.prevPieceKeys = null;
     this.boardYaw = 0; // 盤面構図の方位角(縦持ちでは 90°)
     this.tokenRot = 0; // トークンの数字が構図から正立して見える回転角(実測値)
+    /** @type {THREE.Mesh[]} */
     this.tokens = []; // 数字トークン(構図に合わせて向きを変える)
+    /** @type {THREE.Vector3[]} */
     this.portSpots = []; // 港の看板位置(ダイスの着地回避に使う)
 
     this.raycaster = new THREE.Raycaster();
+    /** @type {THREE.MeshBasicMaterial[]} */
     this.pulseMats = [];
+    /** @type {string | null} */
     this.gameKey = null;
     this.disposed = false;
 
+    /** @type {((t: number) => void) | null} */
     this.onFrame = null; // ミニゲームの割り込み(walk-mode.js が差す)
+
+    // いまの枠の大きさと、構図を合わせたときの縦横比(まだ合わせていなければ 0)
+    this._w = 0;
+    this._h = 0;
+    this._fitAspect = 0;
+    // 盤の広がり(基本の盤が 1)。setGame が入れる
+    /** @type {number | undefined} */
+    this.boardK = undefined;
+    /** @type {THREE.Group | null} */
+    this.merchantMesh = null;
+    /** @type {string | null} */
+    this.merchantKey = null;
 
     this.resizeObserver = new ResizeObserver(() => this.onResize());
     this.resizeObserver.observe(container);
@@ -1692,6 +1921,7 @@ export class Board3D {
     // 本体の末尾にあると、**例外1回で画面が永久に止まる**(rAF に辿り着けず、
     // 誰も次のフレームを頼まない)。黙って continue もしない ──
     // reportCrash が同じ文面につき1回だけ、シードと版を添えて表に出す。
+    /** @param {number} t */
     const loop = (t) => {
       if (this.disposed) return;
       try {
@@ -1734,6 +1964,7 @@ export class Board3D {
     requestAnimationFrame(loop);
   }
 
+  /** @param {string} hid */
   _robberPos(hid) {
     const c = hexCenterOf(hid);
     return new THREE.Vector3(c.x, TILE_TOP, c.y - 0.42);
@@ -1744,7 +1975,7 @@ export class Board3D {
   // ロール演出: カメラ手前の海にダイスが転がり落ちる
   /**
    * @param {[number, number]} values
-   * @param {string | null} [eventFace]
+   * @param {EventFace | null} [eventFace]
    */
   rollDice(values, eventFace = null) {
     const mats = getDieMats(this.diceSkin);
@@ -1757,6 +1988,7 @@ export class Board3D {
     dir.normalize();
     const side = new THREE.Vector3(-dir.z, 0, dir.x);
 
+    /** @type {{ value: number | EventFace, mats: THREE.Material[], axis: DieAxis }[]} */
     const dice = values.map((v, i) => ({
       value: v,
       mats: eventFace ? (i === 0 ? mats.red : mats.yellow) : mats.plain,
@@ -1768,6 +2000,10 @@ export class Board3D {
     const offs = dice.length >= 3
       ? [[-0.5, 0], [0.5, 0], [0, 0.85]]
       : [[-0.5, 0], [0.5, 0]];
+    /**
+     * @param {THREE.Vector3} c
+     * @param {number} i
+     */
     const landAt = (c, i) => c.clone()
       .addScaledVector(side, offs[i][0])
       .addScaledVector(dir, offs[i][1]);
@@ -1777,7 +2013,7 @@ export class Board3D {
       [4.2, 2.2], [4.2, -2.2], [4.7, 1.3], [4.7, -1.3],
       [4.5, 2.8], [4.5, -2.8], [5.0, 0],
     ];
-    let center = null;
+    let center = new THREE.Vector3();
     let bestScore = -Infinity;
     for (const [f, s] of candidates) {
       const c = this.controls.target.clone()
@@ -1824,6 +2060,7 @@ export class Board3D {
     });
   }
 
+  /** @param {number} now */
   _tickDice(now) {
     if (!this.diceAnims.length) return;
     let allDone = true;
@@ -1850,6 +2087,7 @@ export class Board3D {
   }
 
   // 炎を組み直す(ブレス待ちのヘックスはまだ燃やさない)
+  /** @param {string[]} burning */
   _rebuildFlames(burning) {
     this.flameGroup.clear();
     this.flames = [];
@@ -1867,7 +2105,8 @@ export class Board3D {
 
   _disposeBreath() {
     if (!this.pendingBreath) return;
-    for (const pt of this.pendingBreath.particles ?? []) {
+    const particles = this.pendingBreath.phase === 'breath' ? this.pendingBreath.particles : [];
+    for (const pt of particles) {
       this.scene.remove(pt.mesh);
       pt.mesh.material.dispose();
     }
@@ -1877,19 +2116,19 @@ export class Board3D {
   }
 
   // 火炎ブレス: 到着後、口から火の粒を吹き付けて着弾 → 焦げ波紋 → 着火
+  /** @param {number} now */
   _tickBreath(now) {
     const pb = this.pendingBreath;
     if (!pb) return;
 
     if (pb.phase === 'wait') {
       if (this.robberAnim) return; // まだ飛んでいる
-      pb.phase = 'breath';
-      pb.t0 = now;
       const mouth = this.dragonMesh.localToWorld(new THREE.Vector3(0, 0.7, 0.62));
       const c = hexCenterOf(pb.hexId);
-      pb.ground = new THREE.Vector3(c.x, TILE_TOP + 0.04, c.y);
+      const ground = new THREE.Vector3(c.x, TILE_TOP + 0.04, c.y);
       this.breathLight.position.set(c.x, TILE_TOP + 0.8, c.y);
-      pb.particles = [];
+      /** @type {BreathParticle[]} */
+      const particles = [];
       const colors = [0xffd24a, 0xff8c28, 0xff5a1e];
       for (let i = 0; i < 30; i++) {
         const m = new THREE.Mesh(
@@ -1900,14 +2139,17 @@ export class Board3D {
         );
         m.visible = false;
         this.scene.add(m);
-        const to = pb.ground.clone();
+        const to = ground.clone();
         to.x += (Math.random() - 0.5) * 0.95;
         to.z += (Math.random() - 0.5) * 0.85;
-        pb.particles.push({
+        particles.push({
           mesh: m, from: mouth.clone(), to,
-          start: pb.t0 + i * 24, dur: 340 + Math.random() * 140,
+          start: now + i * 24, dur: 340 + Math.random() * 140,
         });
       }
+      this.pendingBreath = {
+        hexId: pb.hexId, phase: 'breath', t0: now, ground, particles, scorched: false,
+      };
       return;
     }
 
@@ -1945,12 +2187,14 @@ export class Board3D {
   // **毎フレーム読み直したいので関数で受け取る**(_tickSky は onFrame より
   // 先に走るので、値で渡すと常に1フレーム古い位置を使うことになる)。
   // null で島の中心に戻る(盤面表示)。
+  /** @param {(() => { x: number, z: number } | null | undefined) | null} fn */
   setShadowFocus(fn) {
     this._shadowFocus = fn || null;
     this._shadowBox = fn ? SHADOW_BOX_WALK : SHADOW_BOX_BOARD;
   }
 
   // 太陽と、影を焼き付ける箱を置く(置き方の理屈は src/shadow-fit.js)。
+  /** @param {THREE.Vector3} sunDir */
   _placeSun(sunDir) {
     const box = this._shadowBox;
     const cam = this.sun.shadow.camera;
@@ -1978,18 +2222,21 @@ export class Board3D {
   // サイコロの柄を差し替える。**すでに転がっているダイスは塗り直さない**
   // ── 振っている最中に色が変わると、出目が変わったように見える。
   // 次に振ったぶんから effect する。
+  /** @param {DiceGear | null} skin */
   setDiceSkin(skin) {
     this.diceSkin = skin?.id ? skin : null;
   }
 
   // コマの柄。**次に盤を組み直したときから効く** ── 駒は毎回まるごと
   // 作り直している(dynamicGroup)ので、呼んだあとに refresh すればよい。
+  /** @param {PieceGear | null} skin */
   setPieceSkin(skin) {
     this.pieceSkin = skin?.id ? skin : null;
   }
 
   // 盤の柄。**静的レイヤー(海・地形)を組み直さないと変わらない** ──
   // 変わったときだけ作り直す(毎回だと盤を描くたびに地表を張り直す)。
+  /** @param {BoardGear | null} skin */
   setBoardSkin(skin) {
     const next = skin?.shift ? skin : null;
     if ((this.boardSkin?.id ?? null) === (next?.id ?? null)) return false;
@@ -2003,6 +2250,7 @@ export class Board3D {
   }
 
   // 空の時間サイクル: 空・太陽・ライト・霧・海の縁を同じパレットで動かす
+  /** @param {number} now */
   _tickSky(now) {
     if (!this.skyUniforms) return;
     const phase = this.skyPhaseOverride ?? skyPhase(now);
@@ -2045,8 +2293,8 @@ export class Board3D {
     // 灯籠のぶんだけ霧も薄める(足もとだけ明るくて遠くが真っ黒だと、
     // 明るくなったというより穴を掘ったように見える)
     if (lamp > 0) fogCol.lerp(LAMP_TINT, LAMP_FOG * lamp);
-    this.scene.fog.color.copy(fogCol);
-    this.scene.background.copy(fogCol);
+    /** @type {THREE.Fog} */ (this.scene.fog).color.copy(fogCol);
+    /** @type {THREE.Color} */ (this.scene.background).copy(fogCol);
     if (this.seaUniforms) this.seaUniforms.uBg.value.copy(fogCol);
 
     // 影の濃さも時刻に連動(日が沈めば影は消える)
@@ -2054,6 +2302,7 @@ export class Board3D {
     this.renderer.shadowMap.enabled = true;
   }
 
+  /** @param {number} now */
   _tickRobber(now) {
     const isDragon = this.dragonMesh.visible;
     const piece = isDragon ? this.dragonMesh : this.robber;
@@ -2092,6 +2341,7 @@ export class Board3D {
     }
   }
 
+  /** @param {number} now */
   _tickSpawns(now) {
     for (const child of this.dynamicGroup.children) {
       const t0 = child.userData.spawnAt;
@@ -2136,13 +2386,12 @@ export class Board3D {
     }
 
     // 飛行機: 時々空を横切る
-    this.plane = makePlane();
     this.plane.visible = false;
     this.ambient.add(this.plane);
-    this.planeFlight = null;
     this.planeNextAt = performance.now() + 6000;
   }
 
+  /** @param {number} now */
   _tickAmbient(now) {
     const EX = 1.35; // 楕円の長軸倍率(構図で見える側の海に長く滞在させる)
     const EZ = 0.78;
@@ -2196,6 +2445,7 @@ export class Board3D {
   // 襲来トラック position(0..7) → 海上の位置。進むほど島に近づく
   // トラック位置 → 海上の座標。構図(boardYaw)の「奥側」の見える海を
   // 横切って島へ近づく弧にする(縦持ちでも横持ちでも画面内に収まる)
+  /** @param {number} pos */
   _shipSpot(pos) {
     const t = Math.min(pos / BARB_TRACK, 1);
     const farSide = Math.PI * 1.5 - this.boardYaw; // カメラの反対側(画面の奥)
@@ -2215,6 +2465,10 @@ export class Board3D {
     }
   }
 
+  /**
+   * @param {THREE.Vector3} pos
+   * @param {{ color?: number, grow?: number, dur?: number, opacity?: number }} [opts]
+   */
   _spawnAttackFx(pos, { color = 0xff4030, grow = 5.5, dur = 950, opacity = 0.9 } = {}) {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.7, 32),
@@ -2230,6 +2484,7 @@ export class Board3D {
   }
 
   // トラック進行度に合わせてブイの旗を塗り、船のバッジを更新する
+  /** @param {number} pos */
   _updateBarbTrack(pos) {
     for (let i = 0; i < this.barbBuoys.length; i++) {
       const { flagMat, baseMat } = this.barbBuoys[i].userData;
@@ -2240,6 +2495,7 @@ export class Board3D {
     drawShipBadge(this.shipBadge, `⚔ ${pos}/${BARB_TRACK}`);
   }
 
+  /** @param {number} now */
   _tickShip(now) {
     if (this.ship.visible) {
       if (this.shipAnim) {
@@ -2315,6 +2571,10 @@ export class Board3D {
     return this.boardK ?? 1;
   }
 
+  /**
+   * @param {number} w
+   * @param {number} h
+   */
   _fitCamera(w, h) {
     const aspect = w / h;
     const portrait = isPortrait(aspect, this.boardYaw !== 0);
@@ -2349,13 +2609,15 @@ export class Board3D {
     this.controls.maxDistance = Math.max(24, dist * 1.3);
     // 広い盤でも寄って数字を確かめられるように、近づける下限も緩める
     this.controls.minDistance = 5;
-    this.scene.fog.near = dist + 14;
-    this.scene.fog.far = dist + 36;
+    const fog = /** @type {THREE.Fog} */ (this.scene.fog);
+    fog.near = dist + 14;
+    fog.far = dist + 36;
     this.camera.updateProjectionMatrix();
   }
 
   // ---- 静的レイヤー ----
 
+  /** @param {GameState} state */
   setGame(state) {
     // board.version は発明家(数字トークン交換)で進む
     // 盤の柄も鍵に入れる ── 入れないと、柄を変えても静的レイヤー
@@ -2536,6 +2798,12 @@ export class Board3D {
     }
   }
 
+  /**
+   * @param {PickKind} kind
+   * @param {string} id
+   * @param {THREE.Vector3} pos
+   * @param {number} scale
+   */
   _pickerAt(kind, id, pos, scale) {
     const m = new THREE.Mesh(GEO.pickVertex, PICK_MAT);
     m.position.copy(pos);
@@ -2546,11 +2814,19 @@ export class Board3D {
 
   // ---- 動的レイヤー ----
 
+  /**
+   * @param {GameState} state
+   * @param {UiState} ui
+   */
   update(state, ui) {
     this.setGame(state);
     this.dynamicGroup.clear();
 
     // key を持たせて「新しく置かれたコマ」を検出し、出現ポップさせる
+    /**
+     * @param {string} key
+     * @param {THREE.Object3D} obj
+     */
     const addPiece = (key, obj) => {
       obj.userData.key = key;
       obj.userData.baseScale = obj.scale.clone();
@@ -2713,11 +2989,16 @@ export class Board3D {
     this._updateHighlights(state, ui);
   }
 
+  /**
+   * @param {GameState} state
+   * @param {UiState} ui
+   */
   _updateHighlights(state, ui) {
     this.highlightGroup.clear();
     this.pulseMats = [];
     const h = ui.highlights ?? {};
 
+    /** @param {number} color */
     const pulseMat = (color) => {
       const m = new THREE.MeshBasicMaterial({
         color, transparent: true, opacity: 0.5, depthWrite: false,
@@ -2725,6 +3006,7 @@ export class Board3D {
       this.pulseMats.push(m);
       return m;
     };
+    /** @param {number} color */
     const solidMat = (color) =>
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false });
 
@@ -2736,6 +3018,14 @@ export class Board3D {
     }
     // 辺は「置ける道の形」で光らせる。点で示すと小さすぎて選べる場所が分からない。
     // 辺はヘックス境界(薄い砂色)の上に乗るので、濃い縁取りを敷かないと埋もれる。
+    /**
+     * @param {string} eid
+     * @param {THREE.Material} mat
+     * @param {number} len
+     * @param {number} thick
+     * @param {number} width
+     * @param {number} y
+     */
     const edgeBar = (eid, mat, len, thick, width, y) => {
       const [v1, v2] = LAYOUT.edges[eid].v.map(vpos);
       const dir = v2.clone().sub(v1);
@@ -2785,6 +3075,13 @@ export class Board3D {
 
   // ---- ピッキング ----
 
+  /**
+   * @param {PickKind} kind
+   * @param {number} clientX
+   * @param {number} clientY
+   * @param {string[]} candidates
+   * @returns {string | null}
+   */
   pick(kind, clientX, clientY, candidates) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
@@ -2810,7 +3107,11 @@ export class Board3D {
   }
 
   // 論理要素のスクリーン座標(テスト・チュートリアル表示用)
-  /** @returns {[number, number]} */
+  /**
+   * @param {PickKind} kind
+   * @param {string} id
+   * @returns {[number, number]}
+   */
   screenPos(kind, id) {
     let p;
     if (kind === 'vertex') p = vpos(id);

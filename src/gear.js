@@ -1,3 +1,4 @@
+// @ts-check
 // 盤まわり ── カタン本編の盤で使う見た目の品(設計書 §12)。
 //
 // **島の外へ出す、はじめての品。** 道具もかぶりものも飾りも「島を歩く」の
@@ -39,6 +40,16 @@
 // ものが規則(どちらが赤か・イベントは何か)なので、柄で塗り替えると
 // 情報が変わる ── 上の3つめに引っかかる。**変わるのはつやだけ**
 // (金の柄なら赤いダイスも金属のつやになるが、赤は赤のまま)。
+/** @import { Progress } from './app.d.ts' */
+/** @import { Terrain } from './types.d.ts' */
+/**
+ * @import {
+ *   BoardGear, ColorShift, DiceGear, GearItem, GearMap, GearSlot, LightGear, PieceGear,
+ *   RoofShape, SlotDef,
+ * } from './render.d.ts'
+ */
+
+/** @type {DiceGear[]} */
 export const DICE = [
   {
     id: 'dice-bone',
@@ -118,6 +129,7 @@ export const DICE = [
 //     すでにあるのに、夜を少し明るくする品だけを断る理由はない。
 //
 // glow は 0〜1(board3d が night を掛けるので、昼には効かない)。
+/** @type {LightGear[]} */
 export const LIGHTS = [
   {
     id: 'light-none',
@@ -159,8 +171,10 @@ export const LIGHTS = [
 // roof は形の名前(描く側が geometry と輪郭に読み替える)。
 // **名前は増やしてよいが、勝手な名前は書かない** ── テストが
 // ROOF_SHAPES と突き合わせていて、描く側が知らない名前だと落ちる。
+/** @type {RoofShape[]} */
 export const ROOF_SHAPES = ['cone', 'tall', 'box'];
 
+/** @type {PieceGear[]} */
 export const PIECES = [
   {
     id: 'piece-wood',
@@ -244,6 +258,7 @@ export const PIECES = [
 //
 // palette を持つ柄は、地形の色をそこから引く。shift のほうは残して、
 // 地形以外(木や岩などの飾りの色づけ)の気分を決めるのに使う。
+/** @type {BoardGear[]} */
 export const BOARDS = [
   {
     id: 'board-classic',
@@ -312,17 +327,32 @@ export const SHADE = { s: 0.93, l: 0.77 };
 
 // 地形の色(上面)。**柄が色を持っていればそれ、無ければ変換で作る。**
 // base は既定の色(board-render.js の TERRAIN_STYLE / 3D の TERRAIN_COLORS)。
+/**
+ * @param {Terrain} terrain
+ * @param {string} base
+ * @param {BoardGear | null} skin
+ */
 export function boardTop(terrain, base, skin) {
   return skin?.palette?.[terrain] ?? tintHex(base, skin?.shift ?? null);
 }
 
 // 地形の色(下面)。柄が色を持つときは、上面から同じ倍率で落とす
+/**
+ * @param {Terrain} terrain
+ * @param {string} baseBottom
+ * @param {BoardGear | null} skin
+ */
 export function boardBottom(terrain, baseBottom, skin) {
   const top = skin?.palette?.[terrain];
   return top ? tintHex(top, SHADE) : tintHex(baseBottom, skin?.shift ?? null);
 }
 
 // 3D 側は 0xRRGGBB の数で持っているので、その入口
+/**
+ * @param {Terrain} terrain
+ * @param {number} baseNum
+ * @param {BoardGear | null} skin
+ */
 export function boardTopNum(terrain, baseNum, skin) {
   const p = skin?.palette?.[terrain];
   return p ? hexToNum(p) : tintColor(baseNum, skin?.shift ?? null);
@@ -367,6 +397,7 @@ export function boardTopNum(terrain, baseNum, skin) {
 // **捕まえようとすると「この境目でこの値」と書くことになるが、それは
 // 値が変わらないことを確かめているだけ**で、テストとして意味がない。
 // 代わりに、往復と素通し(変換しない shift)をテストで押さえてある。
+/** @param {number} n */
 function rgbToHsl(n) {
   const r = ((n >> 16) & 255) / 255;
   const g = ((n >> 8) & 255) / 255;
@@ -384,6 +415,11 @@ function rgbToHsl(n) {
   return [h, s, l];
 }
 
+/**
+ * @param {number} p
+ * @param {number} q
+ * @param {number} t0
+ */
 function hue2rgb(p, q, t0) {
   let t = t0;
   if (t < 0) t += 1;
@@ -394,6 +430,11 @@ function hue2rgb(p, q, t0) {
   return p;
 }
 
+/**
+ * @param {number} h
+ * @param {number} s
+ * @param {number} l
+ */
 function hslToRgb(h, s, l) {
   let r;
   let g;
@@ -407,14 +448,20 @@ function hslToRgb(h, s, l) {
     g = hue2rgb(p, q, h);
     b = hue2rgb(p, q, h - 1 / 3);
   }
+  /** @param {number} v */
   const to = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
   return (to(r) << 16) | (to(g) << 8) | to(b);
 }
 
 // 1色ぶん。shift が無ければそのまま返す(既定の盤は1バイトも変わらない)
+/**
+ * @param {number} num
+ * @param {ColorShift | null} shift
+ */
 export function tintColor(num, shift) {
   if (!shift) return num;
   const [h, s, l] = rgbToHsl(num);
+  /** @param {number} v */
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   return hslToRgb(
     (((h + (shift.h ?? 0) / 360) % 1) + 1) % 1,
@@ -423,10 +470,16 @@ export function tintColor(num, shift) {
   );
 }
 
+/** @param {string} hex */
 export const hexToNum = (hex) => parseInt(String(hex).replace('#', ''), 16);
+/** @param {number} num */
 export const numToHex = (num) => `#${(num >>> 0).toString(16).padStart(6, '0')}`;
 
 // 2D盤は '#rrggbb' で色を持っているので、そのまま渡せる口も出す
+/**
+ * @param {string} hex
+ * @param {ColorShift | null} shift
+ */
 export function tintHex(hex, shift) {
   return shift ? numToHex(tintColor(hexToNum(hex), shift)) : hex;
 }
@@ -435,6 +488,7 @@ export function tintHex(hex, shift) {
 //
 // 1つのスロットには**1つだけ着けられる**(かぶりものと同じ)。
 // 先頭が既定で、値段が付いていない。
+/** @type {SlotDef[]} */
 export const SLOTS = [
   {
     id: 'dice',
@@ -471,48 +525,64 @@ export const SLOTS = [
   },
 ];
 
+/** @type {Record<string, SlotDef>} */
 export const SLOT_BY_ID = Object.fromEntries(SLOTS.map((s) => [s.id, s]));
 export const SLOT_IDS = SLOTS.map((s) => s.id);
 
 // 全部の品(既定もふくむ)。id からスロットと中身を引くのに使う
+/** @type {GearItem[]} */
 export const GEAR = SLOTS.flatMap((s) => s.items.map((i) => ({ ...i, slot: s.id })));
+/** @type {Record<string, GearItem>} */
 export const GEAR_BY_ID = Object.fromEntries(GEAR.map((i) => [i.id, i]));
 
 // **店に並ぶのは値段の付いたものだけ。** 既定は買うものではない
-export const GEAR_FOR_SALE = GEAR.filter((i) => i.price != null);
+export const GEAR_FOR_SALE = /** @type {(GearItem & { price: number })[]} */ (
+  GEAR.filter((i) => i.price != null));
 
+/** @param {string} id */
 export function isGear(id) {
   return !!GEAR_BY_ID[id];
 }
 
+/** @param {string} id */
 export function slotOf(id) {
   return GEAR_BY_ID[id]?.slot ?? null;
 }
 
 // そのスロットの既定(はじめから持っているもの)
+/**
+ * @template {GearSlot} S
+ * @param {S} slot
+ * @returns {GearMap[S] | null}
+ */
 export function defaultGear(slot) {
-  return SLOT_BY_ID[slot]?.items[0] ?? null;
+  return /** @type {GearMap[S] | undefined} */ (SLOT_BY_ID[slot]?.items[0]) ?? null;
 }
 
 // いま着けているもの。**持っていないものは既定に倒す** ── 保存を直に
 // 書き換えても、買わずに使えないようにする(wornHat と同じ扱い)。
 /**
  * スロットで中身が違う(サイコロは face / edge / pip、コマは roof、灯りは glow)
- * @param {any} progress
- * @param {string} slot
- * @returns {Record<string, any> | null}
+ * @template {GearSlot} S
+ * @param {Progress | null | undefined} progress
+ * @param {S} slot
+ * @returns {GearMap[S] | null}
  */
 export function gearOf(progress, slot) {
   const def = defaultGear(slot);
   if (!def) return null;
-  const id = progress?.worn?.[slot] ?? null;
+  const id = progress?.worn?.[slot] ?? '';
   const item = GEAR_BY_ID[id];
   if (!item || item.slot !== slot) return def;
   if (item.price != null && !progress?.owned?.[id]) return def;   // 買っていない
-  return item;
+  return /** @type {GearMap[S]} */ (item);
 }
 
 // 既定かどうか(持ち物の画面が「つかっている」を出すのに使う)
+/**
+ * @param {Progress} progress
+ * @param {GearSlot} slot
+ */
 export function isDefaultGear(progress, slot) {
   return gearOf(progress, slot)?.id === defaultGear(slot)?.id;
 }
