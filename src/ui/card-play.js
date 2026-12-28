@@ -1,13 +1,26 @@
+// @ts-check
 // 手札のカードを使い始める。すぐ使えるものは手を出し、選ぶものがあれば
 // 盤面の選択モードかダイアログへ移る
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
+/** @import { App } from '../app.d.ts' */
+/** @import { DevCardType, UiMode } from '../types.d.ts' */
+
 import { PROGRESS_CARDS } from '../rules/cak/progress-cards.js';
 import { roadBuildingCount } from '../rules/road-building.js';
 
+// 盤から選ぶカード: 何を選ぶか → 入力モード
+/** @type {Partial<Record<string, UiMode>>} */
+const BOARD_MODES = {
+  hex: 'prog-hex', vertex: 'prog-vertex', edge: 'prog-edge',
+  hex2: 'prog-hex2', edges: 'prog-roads', knights: 'prog-knights',
+};
+
+/** @param {App} app */
 export function createCardPlay(app) {
   // 発展カード(基本モード)の使用開始: 盤面から選ぶものは選択モードへ
+  /** @param {DevCardType} type */
   function startDevPlay(type) {
     if (type === 'knight') {
       app.doAction({ type: 'PLAY_DEV_CARD', player: app.HUMAN, card: 'knight' });
@@ -35,14 +48,12 @@ export function createCardPlay(app) {
   }
 
   // 進歩カードの使用開始: パラメータ種別に応じて盤面選択モードかダイアログへ
+  /** @param {number} index */
   function startProgressPlay(index) {
     const card = app.state.players[app.HUMAN].progressCards[index];
     if (!card) return;
     const def = PROGRESS_CARDS[card.id];
-    const boardMode = {
-      hex: 'prog-hex', vertex: 'prog-vertex', edge: 'prog-edge',
-      hex2: 'prog-hex2', edges: 'prog-roads', knights: 'prog-knights',
-    }[def.needsParams];
+    const boardMode = BOARD_MODES[def.needsParams ?? ''];
     if (boardMode) {
       app.ui.dialog = null;
       app.ui.mode = boardMode;

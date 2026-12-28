@@ -496,6 +496,12 @@ export function defaultGear(slot) {
 
 // いま着けているもの。**持っていないものは既定に倒す** ── 保存を直に
 // 書き換えても、買わずに使えないようにする(wornHat と同じ扱い)。
+/**
+ * スロットで中身が違う(サイコロは face / edge / pip、コマは roof、灯りは glow)
+ * @param {any} progress
+ * @param {string} slot
+ * @returns {Record<string, any> | null}
+ */
 export function gearOf(progress, slot) {
   const def = defaultGear(slot);
   if (!def) return null;

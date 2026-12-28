@@ -37,6 +37,11 @@ function rowHtml(ch, i) {
 // **節ごとに畳む。** 40本を平らに並べると画面 4.3 枚ぶんあって、
 // 「島のことだけ見たい」人が島まで巻かないといけない。畳めば
 // まず7行の目次になり、節の長さ(本数と時間)もその1行で分かる。
+/**
+ * @param {any[]} sections
+ * @param {any[]} chapters
+ * @param {{ open?: string | null }} [opts]
+ */
 export function demoIndexHtml(sections, chapters, { open = null } = {}) {
   const body = sections.map((sec) => {
     const list = chapters.filter((c) => c.section === sec.id);

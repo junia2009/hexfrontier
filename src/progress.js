@@ -315,6 +315,13 @@ export function addCatch(progress, fishId, cm, now = Date.now()) {
 //
 // key は「部屋のコード + 何回目の大会か」。結果は25秒のあいだ毎秒配られるし、
 // その最中に再読み込みすると同じ回がもう一度届く。同じ key は数えない。
+/**
+ * @param {any} progress
+ * @param {{
+ *   kind?: string, won: boolean, score?: number, place?: number, players?: number,
+ *   key?: string | null, at?: number,
+ * }} result
+ */
 export function addContestResult(
   progress,
   { kind = 'fishing', won, score = 0, place = 0, players = 0, key = null, at = Date.now() },

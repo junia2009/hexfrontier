@@ -23,6 +23,14 @@ const MARK_SIZE = 11;
 // 言われた ── 進む先が上なら、地図の上下左右がそのまま体の前後左右になる。
 // 回すのは島と目印の**位置だけ**で、絵文字は立てたまま描く(canvas ごと
 // 回すと目印が逆さになって読めない)。
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {any} state
+ * @param {{
+ *   size?: number, dpr?: number, pad?: number,
+ *   at?: { x: number, z: number, facing: number } | null,
+ * }} [opts]
+ */
 export function drawMinimap(ctx, state, { size = 92, dpr = 1, at = null, pad = 8 } = {}) {
   if (!ctx || !state?.board) return false;
   const d = islandMapData(state, size, pad, at ? at.facing ?? 0 : null);

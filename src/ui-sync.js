@@ -11,8 +11,8 @@
 
 /**
  * @import {
- *   AwaitingType, CountingDialogType, DialogType, GameState, Pid, ReplyDialogType, UiMode,
- *   UiState,
+ *   AwaitingType, CountingDialogType, DialogOf, DialogType, GameState, Pid, ReplyDialogType,
+ *   UiMode, UiState,
  * } from './types.d.ts'
  */
 
@@ -67,6 +67,18 @@ const zeroCounts = () => ({
   // 都市と騎士では商品も捨て札の対象(手札上限に数えるため)
   cloth: 0, coin: 0, paper: 0,
 });
+
+// 開いているダイアログがその種類なら返す。違うもの・閉じているときは null。
+// ボタンを出したダイアログと、押したときに開いているダイアログがずれても落ちない
+/**
+ * @template {DialogType} T
+ * @param {UiState} ui
+ * @param {T} type
+ * @returns {DialogOf<T> | null}
+ */
+export function dialogOf(ui, type) {
+  return ui.dialog?.type === type ? /** @type {DialogOf<T>} */ (ui.dialog) : null;
+}
 
 // 対戦を始めるときの、まっさらな入力の状態
 /** @returns {UiState} */

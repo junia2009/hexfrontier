@@ -1,7 +1,11 @@
+// @ts-check
 // オンラインの画面(部屋を作る/入る・対戦のロビー・散策部屋のロビー)と、
 // 接続の状態を出す小さな札
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
+/** @import { LobbyInfo } from '../types.d.ts' */
 
 import { modeOptions } from '../state.js';
 import { PLAYER_COLORS } from '../render/board-render.js';
@@ -9,7 +13,9 @@ import { meetFor } from '../minigame/meets.js';
 import { WALK_SEATS } from '../minigame/remote-st.js';
 import { SPECIES, speciesById } from '../minigame/species.js';
 import { savedName, serverBase } from '../net/client.js';
+import { inputEl } from '../render/dom.js';
 
+/** @param {App} app */
 export function createOnlinePanel(app) {
   const STATUS_JP = {
     idle: '未接続',
@@ -25,13 +31,13 @@ export function createOnlinePanel(app) {
     const err = app.online.error ? `<div class="net-err">⚠️ ${app.online.error}</div>` : '';
     // 再描画で入力中の文字が消えないように退避する
     const typed = {
-      name: document.getElementById('net-name')?.value,
-      code: document.getElementById('net-code')?.value,
+      name: inputEl('net-name')?.value,
+      code: inputEl('net-code')?.value,
       focus: document.activeElement?.id,
     };
     const restore = () => {
-      const n = document.getElementById('net-name');
-      const c = document.getElementById('net-code');
+      const n = inputEl('net-name');
+      const c = inputEl('net-code');
       if (n && typed.name != null) n.value = typed.name;
       if (c && typed.code != null) c.value = typed.code;
       if (typed.focus) document.getElementById(typed.focus)?.focus();
@@ -73,6 +79,7 @@ export function createOnlinePanel(app) {
     if (app.online.kind === 'walk') { renderWalkLobby(panel, lb, err); return; }
 
     // ロビー: 参加者を待ってホストが開始する
+    /** @type {(act: string, options: string[][], current: string, disabled: boolean) => string} */
     const seg = (act, options, current, disabled) =>
       `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}" ${disabled ? 'disabled' : ''}>${label}</button>`)
@@ -114,6 +121,11 @@ export function createOnlinePanel(app) {
 
   // 散策部屋のロビー。対戦と違って「開始」は無く、各自が好きなときに島へ入る。
   // 島は「種 + 島の種類」だけ配られていて、盤面はそれぞれの端末で作る。
+  /**
+   * @param {HTMLElement} panel
+   * @param {LobbyInfo} lb
+   * @param {string} err
+   */
   function renderWalkLobby(panel, lb, err) {
     const host = app.isHost();
     const here = lb.seats.filter((s) => s.occupied);
@@ -125,6 +137,7 @@ export function createOnlinePanel(app) {
         ${s.online ? '' : '<span class="tag off">切断中</span>'}
       </div>`;
     }).join('');
+    /** @type {(act: string, options: string[][], current: string, disabled: boolean) => string} */
     const seg = (act, options, current, disabled) =>
       `<div class="seg seg-grid">${options
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}" ${disabled ? 'disabled' : ''}>${label}</button>`)
@@ -161,6 +174,7 @@ export function createOnlinePanel(app) {
     '#f04343', '#3f8ef7', '#ffa02e', '#b06ef0',
     '#36c98d', '#f25fa8', '#7ad0e8', '#d9c34a',
   ];
+  /** @param {number} seat */
   function walkColor(seat) {
     return WALK_SEAT_COLORS[seat % WALK_SEAT_COLORS.length];
   }
@@ -171,7 +185,8 @@ export function createOnlinePanel(app) {
     el.className = app.isOnline() ? `show ${app.online.status}` : '';
     if (app.isOnline()) {
       const who = app.state?.players?.[app.HUMAN]?.name ?? '';
-      el.querySelector('.txt').textContent =
+      const txt = /** @type {HTMLElement} */ (el.querySelector('.txt'));
+      txt.textContent =
         `${app.online.code} · ${who} · ${STATUS_JP[app.online.status] ?? ''}`;
     }
   }

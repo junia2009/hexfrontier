@@ -1742,6 +1742,10 @@ export class Board3D {
   // ---- アニメーション ----
 
   // ロール演出: カメラ手前の海にダイスが転がり落ちる
+  /**
+   * @param {[number, number]} values
+   * @param {string | null} [eventFace]
+   */
   rollDice(values, eventFace = null) {
     const mats = getDieMats(this.diceSkin);
     this.diceGroup.clear();
@@ -2806,6 +2810,7 @@ export class Board3D {
   }
 
   // 論理要素のスクリーン座標(テスト・チュートリアル表示用)
+  /** @returns {[number, number]} */
   screenPos(kind, id) {
     let p;
     if (kind === 'vertex') p = vpos(id);

@@ -1,6 +1,10 @@
+// @ts-check
 // 対戦の外の画面(ゲーム設定・盤まわり・島えらび・あそびかた・戦績)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App, Progress, Screen } from '../app.d.ts' */
+/** @import { Mode } from '../types.d.ts' */
 
 import { gearOf, SLOT_IDS } from '../gear.js';
 import { SPECIES } from '../minigame/species.js';
@@ -10,13 +14,16 @@ import { islandNoteHtml } from '../render/meet-guide.js';
 import { gearPanelHtml, recordsHtml } from '../render/records.js';
 import { rulesHtml } from '../render/rules-content.js';
 import { modeOptions } from '../state.js';
+import { dialogOf } from '../ui-sync.js';
 
+/** @param {App} app */
 export function createMenuPanels(app) {
   // ルール選択画面の描画(settings と連動)
   function renderSelectPanel() {
     const panel = document.getElementById('select-panel');
     if (!panel || app.screen !== 'select') return;
     // 選択肢が4つ以上ならタイル状(2列)に畳む
+    /** @type {(act: string, options: string[][], current: string) => string} */
     const seg = (act, options, current) =>
       `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
@@ -41,6 +48,7 @@ export function createMenuPanels(app) {
 
   // 支度の画面に出す1行。**いま何を使っているかを、開かずに見せる。**
   // 「盤まわり ›」だけだと、中に何があるのか・いま何なのかが分からない
+  /** @param {Progress} p */
   function gearLine(p) {
     return `${SLOT_IDS.map((s) => gearOf(p, s)?.icon ?? '').join(' ')} 盤まわり ›`;
   }
@@ -48,17 +56,19 @@ export function createMenuPanels(app) {
   // あそびかたの一覧。**台本は動的に読む** ── demo/script.js はルール
   // エンジンも一緒に引き連れてくるので、一覧のために最初の読み込みを
   // 重くしたくない。一度組み立てたら並びは変わらないので覚えておく。
+  /** @type {{ sections: any, chapters: any } | null} */
   let demoIndexData = null;
   // **名前のまま持つ。** ここを `d.html(...)` のような呼び方にすると、
   // 「この画面は何で組み立てているか」を名前でたどっているテスト
   // (test/panel-scroll.test.js)が追えなくなる ── 実際そうして落とした
+  /** @type {((sections: any, chapters: any, opts: { open: string | null }) => string) | null} */
   let demoIndexHtml = null;
   // 節を全部開いているか。**既定はどれも開かない**(まず目次を見せる)
   let demosOpenAll = false;
   async function renderDemosPanel() {
     const panel = document.getElementById('demos-panel');
     if (!panel || app.screen !== 'demos') return;
-    if (!demoIndexData) {
+    if (!demoIndexData || !demoIndexHtml) {
       const [mod, script, scenario] = await Promise.all([
         import('../render/demo-index.js'),
         import('../demo/script.js'),
@@ -115,12 +125,14 @@ export function createMenuPanels(app) {
   // 「歩くために選んだ島」で次の対戦が始まってしまうのも困る。
   // ここを設けるまでは、タイトルから歩くと**必ず都市と騎士の島**だった ──
   // タイトルの飾りの盤(showTitleBoard)をそのまま歩いていたため。
+  /** @type {{ mode: Mode, seed: string }} */
   const walkSetup = { mode: 'base', seed: '' };
 
   // 島えらびの画面(タイトルの 🚶 から)
   function renderWalkSetupPanel() {
     const panel = document.getElementById('walkset-panel');
     if (!panel || app.screen !== 'walkset') return;
+    /** @type {(act: string, options: string[][], current: string) => string} */
     const seg = (act, options, current) =>
       `<div class="seg ${options.length >= 4 ? 'seg-grid' : ''}">${options
         .map(([v, label]) => `<button class="${current === v ? 'sel' : ''}" data-act="${act}:${v}">${label}</button>`)
@@ -148,20 +160,24 @@ export function createMenuPanels(app) {
   // タブを変えても引き継ぐ ── 全部読みたい人が毎回押し直さずに済む
   let rulesOpenAll = false;
   // 開く前の画面。閉じたらここへ戻す(ロビーから開いても部屋に戻れるように)
+  /** @type {Screen} */
   let rulesFrom = 'title';
   function renderRulesPanel() {
     const panel = document.getElementById('rules-panel');
     if (!panel || app.screen !== 'rules') return;
-    const backLabel = { select: '← 設定へ', online: '← 部屋へ' }[rulesFrom] ?? '← タイトルへ';
+    const backLabel = rulesFrom === 'select' ? '← 設定へ'
+      : rulesFrom === 'online' ? '← 部屋へ' : '← タイトルへ';
     panel.innerHTML = `<h3>📖 あそびかた</h3>${rulesHtml(rulesTab, { openAll: rulesOpenAll })}
       <div class="row end rules-close"><button class="primary" data-act="rules-back">${backLabel}</button></div>`;
   }
 
   // 戦績と実績の画面。保存されているのは端末のローカルだけ。
   // 戦績画面の見た目の状態(state ではないので ui とは別に持つ)
+  /** @type {{ tab: string, selected: string | null, confirmingClear: boolean }} */
   let recordsView = { tab: 'stats', selected: null, confirmingClear: false };
 
   // 前回どのタブを描いたか。タブが変わったときだけ巻き位置を頭に戻す。
+  /** @type {string | null} */
   let recordsDrawnTab = null;
 
   function renderRecordsPanel() {
@@ -205,12 +221,18 @@ export function createMenuPanels(app) {
   function attach() {
     // シード入力(再描画されても値を保持する)。対戦の設定シートと、島えらび
     document.addEventListener('input', (e) => {
-      if (e.target.id === 'seed-input') app.settings.seed = e.target.value;
-      if (e.target.id === 'walk-seed-input') walkSetup.seed = e.target.value;
+      const { id, value } = /** @type {HTMLInputElement} */ (e.target);
+      if (id === 'seed-input') app.settings.seed = value;
+      if (id === 'walk-seed-input') walkSetup.seed = value;
     });
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       case 'goto-select': app.setScreen('select'); return true;
@@ -272,22 +294,26 @@ export function createMenuPanels(app) {
         app.refresh();
         return true;
       case 'rules-back': app.setScreen(rulesFrom === 'rules' ? 'title' : rulesFrom); return true;
-      case 'rules-tab':
-        if (app.ui?.dialog?.type === 'rules') app.ui.dialog.tab = arg;
+      case 'rules-tab': {
+        const d = dialogOf(app.ui, 'rules');
+        if (d) d.tab = arg;
         else rulesTab = arg;
         app.refresh();
         return true;
+      }
       case 'demos-openall':
         demosOpenAll = !demosOpenAll;
         app.refresh();
         return true;
-      case 'rules-openall':
+      case 'rules-openall': {
         // **開き具合はここでしか持たない。** 章ごとの開け閉ては <details> が
         // 自分で覚えているので、こちらが数えると二重管理になる
-        if (app.ui?.dialog?.type === 'rules') app.ui.dialog.openAll = !app.ui.dialog.openAll;
+        const d = dialogOf(app.ui, 'rules');
+        if (d) d.openAll = !d.openAll;
         else rulesOpenAll = !rulesOpenAll;
         app.refresh();
         return true;
+      }
       case 'rules-open':
         app.ui.dialog = { type: 'rules', tab: 'basic' };
         app.refresh();

@@ -1,6 +1,9 @@
+// @ts-check
 // 管理者の隠し口の画面。中身(配れるもの・叩く回数)は admin.js
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import {
   GRANT, addCoins as adminCoins, dropAll as adminDropAll, emptyGate,
@@ -10,6 +13,7 @@ import { setHTML } from '../render/dom.js';
 import { COIN_ICON } from '../rewards.js';
 import { ITEMS, owns } from '../shop.js';
 
+/** @param {App} app */
 export function createAdminPanel(app) {
   // ---- 管理者の隠し口(admin.js)----
   //
@@ -30,6 +34,7 @@ export function createAdminPanel(app) {
     setAdmin(true);
   }
 
+  /** @param {boolean} on */
   function setAdmin(on) {
     const el = document.getElementById('admin');
     if (on) renderAdmin();
@@ -61,6 +66,7 @@ export function createAdminPanel(app) {
   // 配ったあとの後始末。**買った品は島の遊びにも盤にも効く**ので、
   // 開いている画面をまとめて入れ直す ── ここを忘れると、店で買ったのに
   // 島の道具が増えない・柄が変わらない、が起きる。
+  /** @param {string} note */
   function afterAdmin(note) {
     app.applyGear();
     app.applyOwned();
@@ -73,6 +79,10 @@ export function createAdminPanel(app) {
   }
 
   // 隠し口のボタン(data-act="admin-…")。知らない名前なら false
+  /**
+   * @param {string} act
+   * @returns {boolean}
+   */
   function onAct(act) {
     switch (act) {
     case 'admin-tap': adminTap(); return true;

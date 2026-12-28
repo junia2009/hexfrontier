@@ -193,6 +193,10 @@ function badgeDetail(progress, stats, selected) {
 
 // ---- 画面 ----
 
+/**
+ * @param {any} progress
+ * @param {{ tab?: string, selected?: string | null, confirmingClear?: boolean }} [view]
+ */
 export function recordsHtml(progress, { tab = 'stats', selected = null, confirmingClear = false } = {}) {
   const stats = summarize(progress);
   const c = achievementCount(progress);
@@ -399,6 +403,10 @@ export function marketHtml(rows) {
     <p><small>魚の種類ごとに、今日の買い取り値が上下します。釣った瞬間にこの値で売れます。</small></p>`;
 }
 
+/**
+ * @param {any[]} board
+ * @param {{ now?: number, here?: string | null, market?: any[] }} [opts]
+ */
 export function questsHtml(board, { now = Date.now(), here = null, market = [] } = {}) {
   const left = board.filter((q) => !q.done);
   const paid = board.filter((q) => q.done).reduce((s, q) => s + q.reward, 0);
@@ -516,6 +524,10 @@ export function gearPanelHtml(progress) {
   return SLOTS.map((s) => gearGroupHtml(s, progress)).join('');
 }
 
+/**
+ * @param {any} progress
+ * @param {{ shelf?: string | null, open?: string | null, mapOn?: boolean, skyTime?: string, hat?: string | null }} [view]
+ */
 export function bagHtml(
   progress,
   { mapOn = true, skyTime = 'live', hat = null, shelf = null, open = null } = {},

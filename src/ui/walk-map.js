@@ -1,11 +1,15 @@
+// @ts-check
 // 歩いている島の見取り図(店の品)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import { drawMinimap } from '../render/minimap.js';
 import { owns } from '../shop.js';
 import { lsGet, lsSet } from '../storage.js';
 
+/** @param {App} app */
 export function createWalkMap(app) {
   // ---- 島の地図(店の「島の見取り図」)----
   //
@@ -15,6 +19,7 @@ export function createWalkMap(app) {
   //
   // 出すかどうかはこの端末に覚える(邪魔なときはしまえる)。
   let mapOn = lsGet('walkMap') !== 'off';
+  /** @type {number | null} */
   let mapRaf = null;
   const MAP_SIZE = 92;
 
@@ -22,8 +27,10 @@ export function createWalkMap(app) {
     return app.screen === 'walk' && !!app.walk && mapOn && owns(app.progress, 'islandMap');
   }
 
+  const mapEl = () => /** @type {HTMLCanvasElement | null} */ (document.getElementById('walk-map'));
+
   function syncWalkMap() {
-    const el = document.getElementById('walk-map');
+    const el = mapEl();
     if (!el) return;
     const on = mapVisible();
     el.classList.toggle('on', on);
@@ -47,7 +54,7 @@ export function createWalkMap(app) {
     mapRaf = mapVisible() ? requestAnimationFrame(drawWalkMap) : null;
     if (!mapRaf || now - mapLast < 66) return;
     mapLast = now;
-    const el = document.getElementById('walk-map');
+    const el = mapEl();
     const ctx = el?.getContext('2d');
     const w = app.walk?.walker;
     if (!ctx || !w) return;
@@ -68,6 +75,10 @@ export function createWalkMap(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @returns {boolean}
+   */
   function onAct(act) {
     if (act !== 'walk-map-toggle') return false;
     toggleWalkMap();

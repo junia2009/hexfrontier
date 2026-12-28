@@ -1,16 +1,22 @@
+// @ts-check
 // 島の集まり(釣り大会・竜・蛮族・丸太・大富豪)の受付と、上に出る細いバー
 //
 // 配られた表を描くだけで、進行は持たない。
 // app は main.js の窓口(読むだけ。中身は main.js の `const app`)。
 
+/** @import { App } from '../app.d.ts' */
+/** @import { ContestView } from '../types.d.ts' */
+
 import { achievementById } from '../achievements.js';
 import { COIN_ICON } from '../rewards.js';
-import { RULES as DFG_RULES, TITLE_JP, defaultRules } from '../minigame/daifugo.js';
+import { RULES as DFG_RULES, titleJp, defaultRules } from '../minigame/daifugo.js';
 import { WALK_SEATS } from '../minigame/remote-st.js';
 import { setHTML } from '../render/dom.js';
 
+/** @param {App} app */
 export function createMeetPanel(app) {
-  const mmss = (ms) => {
+  /** @param {number} ms */
+const mmss = (ms) => {
     const t = Math.ceil(ms / 1000);
     return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   };
@@ -23,6 +29,7 @@ export function createMeetPanel(app) {
   //
   // 矢印は「画面の上が前」。カメラの向きから引くので、振り向けば矢印も回る。
   const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  /** @param {{ x: number, z: number } | null} d */
   function dragonArrow(d) {
     if (!app.walk || !d) return '';
     const me = app.walk.walker.pos;
@@ -34,6 +41,7 @@ export function createMeetPanel(app) {
   }
 
   // いま入っているルールの名前を並べる(受付に出す1行)
+  /** @param {Record<string, boolean>} rules */
   function dfgRuleNames(rules) {
     const now = rules ?? defaultRules();
     const on = DFG_RULES.filter((r) => now[r.id]).map((r) => r.name);
@@ -41,20 +49,26 @@ export function createMeetPanel(app) {
   }
 
   // 誰も記録を残さずに終わった回の言い方。遊びごとに違う
+  /** @type {Record<string, string>} */
   const MEET_EMPTY = {
     fishing: 'だれも釣れませんでした',
     dragonhunt: 'だれも出ませんでした',
     raid: 'だれも撃てませんでした',
     daifugo: 'だれも打ちませんでした',
+    logroll: 'だれも乗りませんでした',
   };
 
   // 順位表に出す記録。遊びごとに単位が違う(釣りは cm、竜は生き残った時間)
+  /**
+   * @param {ContestView} c
+   * @param {ContestView} r
+   */
   function meetScore(c, r) {
     if (c.kind === 'daifugo') {
       const why = r.why === 'foul' ? '<small>(反則)</small>'
         : r.why === 'miyakoochi' ? '<small>(都落ち)</small>'
         : r.why === 'left' ? '<small>(退席)</small>' : '';
-      return `<b>${TITLE_JP[r.title] ?? ''}${why}</b>`;
+      return `<b>${titleJp(r.title)}${why}</b>`;
     }
     if (c.kind === 'dragonhunt') {
       return r.alive
@@ -81,26 +95,26 @@ export function createMeetPanel(app) {
     const on = !!c && (c.phase === 'running' || c.phase === 'result') && !app.walk?.isSeated;
     el.classList.toggle('on', on);
     if (!on) { el.classList.remove('hurry'); return; }
-    const me = c.rank.find((r) => r.seat === app.mySeat());
+    const me = c.rank.find((/** @type {ContestView} */ r) => r.seat === app.mySeat());
     if (c.phase === 'result') {
       // 同率優勝がありうる。並び順の1行目だけを出すと、片方が消える
-      const tops = c.rank.filter((r) => r.place === 1);
+      const tops = c.rank.filter((/** @type {ContestView} */ r) => r.place === 1);
       setHTML(el, tops.length === 0
         ? '🏆 記録なし'
         : tops.length === 1
         ? `🏆 ${app.seatIcon(tops[0].seat)} ${app.seatName(tops[0].seat)} ${meetScore(c, tops[0])}`
-        : `🏆 ${tops.map((r) => app.seatIcon(r.seat)).join('')} 同率1位 ${meetScore(c, tops[0])}`);
+        : `🏆 ${tops.map((/** @type {ContestView} */ r) => app.seatIcon(r.seat)).join('')} 同率1位 ${meetScore(c, tops[0])}`);
       el.classList.remove('hurry');
       return;
     }
     el.classList.toggle('hurry', c.kind !== 'daifugo' && c.remain <= 30000);
-    const alive = c.rank.filter((r) => r.alive).length;
+    const alive = c.rank.filter((/** @type {ContestView} */ r) => r.alive).length;
     const mine = c.kind === 'dragonhunt'
       ? (me?.alive
         ? ` 🐉 <b>${dragonArrow(c.dragon)}</b> のこり${alive}人`
         : ' 💀 つかまった')
       : c.kind === 'daifugo'
-        ? (me ? ` 🃏 のこり ${c.table?.counts?.[app.mySeat()] ?? '-'}枚` : ' 観戦中')
+        ? (me ? ` 🃏 のこり ${c.table?.counts?.[me.seat] ?? '-'}枚` : ' 観戦中')
         : c.kind === 'logroll'
         ? (me?.alive ? ` 🪵 のこり${alive}人` : ' 💧 落ちた')
         : c.kind === 'raid'
@@ -112,6 +126,7 @@ export function createMeetPanel(app) {
 
   // CPU の人数を選ぶ帯。**入れられるのは空いている席のぶんまで** ──
   // 上限はサーバーが決めた数(cpuMax)から、いま座っている人のぶんを引く。
+  /** @param {ContestView} c */
   function cpuSeg(c) {
     // 島に居る人の数。ひとりで歩いているときは名簿が無いので自分の1人
     const people = app.localMeet
@@ -151,12 +166,12 @@ export function createMeetPanel(app) {
     if (c.phase === 'result') {
       const rows = c.rank.length
         // メダルは並び順ではなく順位で出す。同率なら 🥇 が2つ並ぶ
-        ? c.rank.map((r) => `<div class="${r.seat === seat ? 'me' : ''}">
+        ? c.rank.map((/** @type {ContestView} */ r) => `<div class="${r.seat === seat ? 'me' : ''}">
             <span>${['🥇', '🥈', '🥉'][r.place - 1] ?? `${r.place}.`} ${app.seatIcon(r.seat)} ${app.seatName(r.seat)}${app.seatTag(r.seat)}</span>
             ${meetScore(c, r)}</div>`).join('')
         : `<div>${MEET_EMPTY[c.kind] ?? MEET_EMPTY.fishing}</div>`;
       // 新しく取った実績。ここで出さないと、戦績画面を開くまで気づけない
-      const got = app.meetUnlocked.map(achievementById).filter(Boolean)
+      const got = app.meetUnlocked.map(achievementById).filter((a) => a != null)
         .map((a) => `<div class="meet-ach">🎉 実績を解除しました
           <b>${a.icon} ${a.name}</b><small>称号「${a.title}」</small></div>`).join('');
       // 稼ぎ。実績と違って毎回出るので、控えめな1行にする
@@ -180,7 +195,7 @@ export function createMeetPanel(app) {
 
     const joined = c.entries.includes(seat);
     const who = c.entries.length
-      ? c.entries.map((x) => `<span>${app.seatIcon(x)} ${app.seatName(x)}${app.seatTag(x)}</span>`).join('')
+      ? c.entries.map((/** @type {number} */ x) => `<span>${app.seatIcon(x)} ${app.seatName(x)}${app.seatTag(x)}</span>`).join('')
       : '<span class="note">まだ誰もいません</span>';
     const canStart = joined && c.entries.length >= c.minPlayers;
     // ここは押せるボタンが入る唯一の場面。setHTML で「変わったときだけ」書く

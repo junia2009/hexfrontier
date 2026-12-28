@@ -1,12 +1,17 @@
+// @ts-check
 // 音(BGM・効果音)と、アクション1つぶんの演出
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
+/** @import { Action, GameState } from '../types.d.ts' */
 
 import { Bgm } from '../audio/bgm.js';
 import { raceIntensity, raceScene } from '../audio/score.js';
 import { Sfx, sfxForAction, sfxForEnd, suspendAudio } from '../audio/sfx.js';
 import { computePoints as vpOf, pointsToWin } from '../rules/victory.js';
 
+/** @param {App} app */
 export function createSound(app) {
   // BGM(Web Audio 生成)。iOSの自動再生制限のため初回タップで開始する
   const bgm = new Bgm();
@@ -44,6 +49,12 @@ export function createSound(app) {
   // 手を出す経路は「自分の操作」「CPU の自動進行」「オンラインでサーバーから届いた手」
   // の3つある。どれも同じ演出を出すので、必ずここを通す ──
   // 経路ごとに書き写していたせいで、CPU の手番だけ音が鳴らない状態になっていた。
+  /**
+   * @param {Action | null} action
+   * @param {GameState | null} prev
+   * @param {GameState | null} next
+   * @param {{ skipBoardFx?: boolean }} [opts]
+   */
   function playFx(action, prev, next, { skipBoardFx = false } = {}) {
     if (!action || !prev || !next) return;
     if (!skipBoardFx) {
@@ -108,6 +119,11 @@ export function createSound(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       case 'bgm-toggle':

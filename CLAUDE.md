@@ -30,8 +30,10 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
 ## 型
 
 ルール・通信・CPU(`src/rules/` `src/net/` `server/` `src/ai/` と `actions.js` `state.js` `rng.js`)と、
-盤の操作(`ui-sync.js` `ui-highlights.js` `ui-confirm.js` `board-click.js` `input.js`)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
-形の定義だけを `src/types.d.ts` に置く(実行されるコードは無い)。
+画面の操作(`src/ui/` `main.js` `ui-sync.js` `ui-highlights.js` `ui-confirm.js` `board-click.js`
+`input.js`)には型が付いている。**ビルド工程は増やしていない** ── .js のまま JSDoc で注釈を書き、
+形の定義だけを `src/types.d.ts`(盤・手・通信・入力)と `src/app.d.ts`(main.js の窓口 `app`)に
+置く(実行されるコードは無い)。
 
 - 検査するのは、先頭に `// @ts-check` のあるファイルだけ。新しく型を付けるときは
   この1行を足し、`npm run typecheck` を0件にしてから `test/typecheck.test.js` の一覧に足す
@@ -39,6 +41,8 @@ npm run deploy:server         # Cloudflare へ手動デプロイ(要ログイン
   検査が教えてくれる
 - 資源・商品の判定は `isResource` / `isCommodity`、割り込みの中身は `waitOf(state, '種類')`、
   キーの型を落とさない `Object.entries` は `entriesOf`(`src/typed.js`)
+- 切り出した画面に口を足したら、`main.js` の `const app` と `src/app.d.ts` の `App` の両方に書く。
+  ダイアログの中身は `dialogOf(app.ui, '種類')` で取り出す(違うダイアログなら null)
 - 検査は `server.yml` で回る。`npm test` は node_modules 無しで動かす決まりなので混ぜない
 
 ## 変更時の検証フロー

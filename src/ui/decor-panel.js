@@ -1,6 +1,9 @@
+// @ts-check
 // 島の飾りを置く/しまう(下見の見本と、遠さ・横・向き・柄のボタン)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import {
   DECOR_BY_ID, lookCount, lookName, placeSpot, whyCannotPlace,
@@ -11,6 +14,7 @@ import {
 import { placeDecor, placedDecor, takeDecor } from '../progress.js';
 import { ITEM_BY_ID, stockOf } from '../shop.js';
 
+/** @param {App} app */
 export function createDecorPanel(app) {
   // ---- 島の飾り ----
   //
@@ -21,6 +25,7 @@ export function createDecorPanel(app) {
   // 持ち物から押すと、すぐ置かずに**下見**に入る(aim)。半透明の見本が
   // 目の前に出て、歩けばついてくる。遠さ・横・向きをボタンで刻んでから置く
   // ── 一点しか選べなかったのを直したもの(minigame/place.js)。
+  /** @type {any} */
   let aim = null;          // { id, away, side, turn } 下見の途中。置く/やめるで消える
 
   function walkerAt() {
@@ -55,7 +60,9 @@ export function createDecorPanel(app) {
     const note = document.getElementById('walk-aim-why');
     if (note) note.textContent = why ?? '';
     bar?.classList.toggle('bad', !!why);
-    const put = bar?.querySelector('[data-act="decor-put"]');
+    const put = /** @type {HTMLButtonElement | null | undefined} */ (
+      bar?.querySelector('[data-act="decor-put"]')
+    );
     if (put) put.disabled = !!why;
     // **柄も見本に当てる。** ここで作り直さないと、柄を送っても色が変わらない
     app.walk.setGhost(aim.id, aim.look ?? 0);
@@ -75,7 +82,9 @@ export function createDecorPanel(app) {
       ['decor-near:-1', canNudge(aim, -1)], ['decor-near:1', canNudge(aim, 1)],
       ['decor-side:-1', canSide(aim, -1)], ['decor-side:1', canSide(aim, 1)],
     ]) {
-      const b = bar?.querySelector(`[data-act="${act}"]`);
+      const b = /** @type {HTMLButtonElement | null | undefined} */ (
+        bar?.querySelector(`[data-act="${act}"]`)
+      );
       if (b) b.disabled = !on;
     }
   }
@@ -108,6 +117,7 @@ export function createDecorPanel(app) {
   }
 
   // 飾りのそばに来た/離れた
+  /** @param {any} hit */
   function onDecorNear(hit) {
     updateDecorButton();
     if (hit) {
@@ -122,6 +132,11 @@ export function createDecorPanel(app) {
   }
 
   // 飾りのボタン(data-act="decor-…")。知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
     // 持ち物から押したら、すぐ置かずに**下見**に入る。持ち物は閉じる

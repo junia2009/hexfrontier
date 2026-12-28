@@ -1,9 +1,44 @@
+// @ts-check
 // 対戦の画面のボタン(手を出す・ダイアログを開く・選びかけを変える)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
+/** @import { App } from '../app.d.ts' */
+/** @import { CardKey, Cards, CountingDialogType, ProgressParams, UiMode } from '../types.d.ts' */
+
+import { dialogOf } from '../ui-sync.js';
+
+/** @typedef {'prog-commodity' | 'prog-resource' | 'prog-cardkey' | 'prog-player' | 'prog-dice'} ProgDialogType */
+
+/** @param {App} app */
 export function createGameActions(app) {
-  // 知らない名前なら false
+  // 札の枚数を1枚ずつ足し引きする。0枚になった種類は消す
+  /** @type {(cards: Cards, key: CardKey, by: 1 | -1) => void} */
+  function step(cards, key, by) {
+    const n = (cards[key] ?? 0) + by;
+    if (n > 0) cards[key] = n;
+    else delete cards[key];
+  }
+
+  // 枚数を数えるダイアログ(捨て札・贈り物・豪商)の + と −
+  /** @type {(type: CountingDialogType, key: CardKey, by: 1 | -1) => void} */
+  function count(type, key, by) {
+    const d = dialogOf(app.ui, type);
+    if (!d) return;
+    d.counts[key] += by;
+    app.refresh();
+  }
+
+  // 対象をダイアログで選んだ進歩カードを使う
+  /** @type {(type: ProgDialogType, params: Partial<ProgressParams>) => void} */
+  function playProg(type, params) {
+    const d = dialogOf(app.ui, type);
+    if (!d) return;
+    app.doAction({ type: 'PLAY_PROGRESS_CARD', player: app.HUMAN, index: d.index, params });
+  }
+
+  // 知らない名前なら false。arg はボタンに書いた値(正しいかは validateAction が見る)
+  /** @type {(act: string, arg?: any) => boolean} */
   function onAct(act, arg) {
     switch (act) {
       case 'settings-open':
@@ -25,7 +60,7 @@ export function createGameActions(app) {
       case 'cancel': app.cancelMode(); return true;
       case 'mode': {
         // 船の移動だけは build- を付けない専用モード
-        app.ui.mode = arg === 'moveship' ? 'move-ship' : `build-${arg}`;
+        app.ui.mode = arg === 'moveship' ? 'move-ship' : /** @type {UiMode} */ (`build-${arg}`);
         app.ui.pending = null;
         app.ui.shipFrom = null;
         app.refresh();
@@ -63,30 +98,36 @@ export function createGameActions(app) {
         app.ui.dialog = { type: 'trade', tab: 'bank', give: null, receive: null, pgive: {}, precv: {} };
         app.refresh();
         return true;
-      case 'trade-tab': app.ui.dialog.tab = arg; app.refresh(); return true;
+      case 'trade-tab':
       case 'ptg-add':
-        app.ui.dialog.pgive[arg] = (app.ui.dialog.pgive[arg] ?? 0) + 1;
-        app.refresh();
-        return true;
       case 'ptg-sub':
-        if (--app.ui.dialog.pgive[arg] <= 0) delete app.ui.dialog.pgive[arg];
-        app.refresh();
-        return true;
       case 'ptr-add':
-        app.ui.dialog.precv[arg] = (app.ui.dialog.precv[arg] ?? 0) + 1;
-        app.refresh();
-        return true;
       case 'ptr-sub':
-        if (--app.ui.dialog.precv[arg] <= 0) delete app.ui.dialog.precv[arg];
+      case 'trade-give':
+      case 'trade-receive': {
+        const d = dialogOf(app.ui, 'trade');
+        if (!d) return true;
+        if (act === 'trade-tab') d.tab = arg;
+        else if (act === 'ptg-add') step(d.pgive, arg, 1);
+        else if (act === 'ptg-sub') step(d.pgive, arg, -1);
+        else if (act === 'ptr-add') step(d.precv, arg, 1);
+        else if (act === 'ptr-sub') step(d.precv, arg, -1);
+        else if (act === 'trade-receive') d.receive = arg;
+        else {
+          d.give = arg;
+          if (d.receive === arg) d.receive = null; // 同じ札どうしは替えられない
+        }
         app.refresh();
         return true;
+      }
       // 全員に一斉提案する。CPU も人間も同じ「提案 → 応答 → 相手決定」の流れなので、
       // オンライン対戦でも相手のプレイヤーに交易を持ちかけられる。
       case 'pt-offer': {
-        const { pgive, precv } = app.ui.dialog;
+        const d = dialogOf(app.ui, 'trade');
+        if (!d) return true;
         app.doAction({
           type: 'OFFER_TRADE', player: app.HUMAN,
-          give: { ...pgive }, receive: { ...precv },
+          give: { ...d.pgive }, receive: { ...d.precv },
         });
         return true;
       }
@@ -107,7 +148,7 @@ export function createGameActions(app) {
         app.doAction({ type: 'PICK_DEFENDER_DECK', player: app.HUMAN, track: arg });
         return true;
       case 'diplo': {
-        const index = app.ui.dialog?.index;
+        const index = dialogOf(app.ui, 'diplomat')?.index ?? null;
         app.ui.dialog = null;
         app.ui.progIndex = index;
         app.ui.pending = null;
@@ -126,13 +167,17 @@ export function createGameActions(app) {
         app.ui.dialog = { type: 'fish', pick: null };
         app.refresh();
         return true;
-      case 'fish-back':
-        app.ui.dialog.pick = null;
+      case 'fish-back': {
+        const d = dialogOf(app.ui, 'fish');
+        if (!d) return true;
+        d.pick = null;
         app.refresh();
         return true;
+      }
       case 'fish-use':
         if (arg === 'steal' || arg === 'resource') {
-          app.ui.dialog.pick = arg;
+          const d = dialogOf(app.ui, 'fish');
+          if (d) d.pick = arg;
           app.refresh();
         } else if (arg === 'road') {
           // 道は盤面から辺を選ぶのでダイアログを閉じる
@@ -159,58 +204,74 @@ export function createGameActions(app) {
       case 'offer-decline':
         app.doAction({ type: 'RESPOND_TRADE', player: app.HUMAN, accept: false });
         return true;
-      case 'trade-give': app.ui.dialog.give = arg; if (app.ui.dialog.receive === arg) app.ui.dialog.receive = null; app.refresh(); return true;
-      case 'trade-receive': app.ui.dialog.receive = arg; app.refresh(); return true;
-      case 'trade-confirm':
-        app.doAction({ type: 'TRADE_BANK', player: app.HUMAN, give: app.ui.dialog.give, receive: app.ui.dialog.receive });
+      case 'trade-confirm': {
+        const d = dialogOf(app.ui, 'trade');
+        if (!d?.give || !d.receive) return true;
+        app.doAction({ type: 'TRADE_BANK', player: app.HUMAN, give: d.give, receive: d.receive });
         return true;
-      case 'discard-plus': app.ui.dialog.counts[arg]++; app.refresh(); return true;
-      case 'discard-minus': app.ui.dialog.counts[arg]--; app.refresh(); return true;
-      case 'discard-confirm':
-        app.doAction({ type: 'DISCARD', player: app.HUMAN, resources: { ...app.ui.dialog.counts } });
+      }
+      case 'discard-plus': count('discard', arg, 1); return true;
+      case 'discard-minus': count('discard', arg, -1); return true;
+      case 'discard-confirm': {
+        const d = dialogOf(app.ui, 'discard');
+        if (d) app.doAction({ type: 'DISCARD', player: app.HUMAN, resources: { ...d.counts } });
         return true;
+      }
       case 'harbor':
         app.doAction({ type: 'GIVE_HARBOR', player: app.HUMAN, commodity: arg });
         return true;
-      case 'wed-plus': app.ui.dialog.counts[arg]++; app.refresh(); return true;
-      case 'wed-minus': app.ui.dialog.counts[arg]--; app.refresh(); return true;
-      case 'wed-confirm':
-        app.doAction({ type: 'GIVE_WEDDING', player: app.HUMAN, cards: { ...app.ui.dialog.counts } });
+      case 'wed-plus': count('weddingGift', arg, 1); return true;
+      case 'wed-minus': count('weddingGift', arg, -1); return true;
+      case 'wed-confirm': {
+        const d = dialogOf(app.ui, 'weddingGift');
+        if (d) app.doAction({ type: 'GIVE_WEDDING', player: app.HUMAN, cards: { ...d.counts } });
         return true;
-      case 'mer-plus': app.ui.dialog.counts[arg]++; app.refresh(); return true;
-      case 'mer-minus': app.ui.dialog.counts[arg]--; app.refresh(); return true;
-      case 'mer-confirm':
-        app.doAction({ type: 'PICK_MERCHANT', player: app.HUMAN, cards: { ...app.ui.dialog.counts } });
+      }
+      case 'mer-plus': count('merchantPick', arg, 1); return true;
+      case 'mer-minus': count('merchantPick', arg, -1); return true;
+      case 'mer-confirm': {
+        const d = dialogOf(app.ui, 'merchantPick');
+        if (d) app.doAction({ type: 'PICK_MERCHANT', player: app.HUMAN, cards: { ...d.counts } });
         return true;
+      }
       case 'spy-take':
         app.doAction({ type: 'PICK_SPY', player: app.HUMAN, index: Number(arg) });
         return true;
-      case 'steal':
+      case 'steal': {
+        const d = dialogOf(app.ui, 'steal');
+        if (!d) return true;
         app.doAction({
           type: 'MOVE_ROBBER', player: app.HUMAN,
-          hexId: app.ui.dialog.hexId, targetPlayer: Number(arg),
+          hexId: d.hexId, targetPlayer: Number(arg),
         });
         return true;
+      }
       case 'mono':
         app.doAction({ type: 'PLAY_DEV_CARD', player: app.HUMAN, card: 'monopoly', params: { resource: arg } });
         return true;
-      case 'yop':
-        app.ui.dialog.picks.push(arg);
+      case 'yop': {
+        const d = dialogOf(app.ui, 'yop');
+        if (!d) return true;
+        d.picks.push(arg);
         app.refresh();
         return true;
-      case 'yop-confirm':
+      }
+      case 'yop-confirm': {
+        const d = dialogOf(app.ui, 'yop');
+        if (!d) return true;
         app.doAction({
           type: 'PLAY_DEV_CARD', player: app.HUMAN, card: 'yearOfPlenty',
-          params: { resources: [...app.ui.dialog.picks] },
+          params: { resources: [...d.picks] },
         });
         return true;
+      }
       case 'dicelog-open': app.ui.dialog = { type: 'dicelog' }; app.refresh(); return true;
       case 'dialog-cancel': app.ui.dialog = null; app.refresh(); return true;
       // ---- 都市と騎士 ----
 
       case 'improve-open': app.ui.dialog = { type: 'improve' }; app.refresh(); return true;
       case 'improve-buy': {
-        const before = { ...app.ui.dialog };
+        const before = app.ui.dialog;
         if (app.doAction({ type: 'BUY_IMPROVEMENT', player: app.HUMAN, track: arg })) {
           app.ui.dialog = before; // 続けて改良できるようダイアログを保持
           app.refresh();
@@ -244,38 +305,29 @@ export function createGameActions(app) {
       case 'prog-use':
         app.cards.startProgress(Number(arg));
         return true;
-      case 'pc':
-        app.doAction({
-          type: 'PLAY_PROGRESS_CARD', player: app.HUMAN,
-          index: app.ui.dialog.index, params: { commodity: arg },
-        });
+      case 'pc': playProg('prog-commodity', { commodity: arg }); return true;
+      case 'pres': playProg('prog-resource', { resource: arg }); return true;
+      case 'pkey': playProg('prog-cardkey', { key: arg }); return true;
+      case 'pplayer': playProg('prog-player', { target: Number(arg) }); return true;
+      case 'pdice-r': {
+        const d = dialogOf(app.ui, 'prog-dice');
+        if (!d) return true;
+        d.red = Number(arg);
+        app.refresh();
         return true;
-      case 'pres':
-        app.doAction({
-          type: 'PLAY_PROGRESS_CARD', player: app.HUMAN,
-          index: app.ui.dialog.index, params: { resource: arg },
-        });
+      }
+      case 'pdice-y': {
+        const d = dialogOf(app.ui, 'prog-dice');
+        if (!d) return true;
+        d.yellow = Number(arg);
+        app.refresh();
         return true;
-      case 'pkey':
-        app.doAction({
-          type: 'PLAY_PROGRESS_CARD', player: app.HUMAN,
-          index: app.ui.dialog.index, params: { key: arg },
-        });
+      }
+      case 'pdice-confirm': {
+        const d = dialogOf(app.ui, 'prog-dice');
+        if (d?.red && d.yellow) playProg('prog-dice', { red: d.red, yellow: d.yellow });
         return true;
-      case 'pplayer':
-        app.doAction({
-          type: 'PLAY_PROGRESS_CARD', player: app.HUMAN,
-          index: app.ui.dialog.index, params: { target: Number(arg) },
-        });
-        return true;
-      case 'pdice-r': app.ui.dialog.red = Number(arg); app.refresh(); return true;
-      case 'pdice-y': app.ui.dialog.yellow = Number(arg); app.refresh(); return true;
-      case 'pdice-confirm':
-        app.doAction({
-          type: 'PLAY_PROGRESS_CARD', player: app.HUMAN,
-          index: app.ui.dialog.index, params: { red: app.ui.dialog.red, yellow: app.ui.dialog.yellow },
-        });
-        return true;
+      }
       default: return false;
     }
   }

@@ -21,3 +21,7 @@ export function setHTML(el, html) {
   el.innerHTML = html;
   return true;
 }
+
+// 入力欄を引く。値を読むときに「要素かどうか」を毎回書かずに済むように
+/** @type {(id: string) => HTMLInputElement | null} */
+export const inputEl = (id) => /** @type {HTMLInputElement | null} */ (document.getElementById(id));

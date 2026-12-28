@@ -1,6 +1,9 @@
+// @ts-check
 // 買った品の「見た目」を盤と空に効かせる(サイコロ・コマ・盤の柄、砂時計、灯り)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import { gearOf, slotOf } from '../gear.js';
 import { lampGlow } from '../minigame/decor.js';
@@ -10,6 +13,7 @@ import { setBoardSkin, setPieceRoof } from '../render/board-render.js';
 import { ITEM_BY_ID, owns } from '../shop.js';
 import { lsGet, lsSet } from '../storage.js';
 
+/** @param {App} app */
 export function createSkin(app) {
   // ---- 盤まわり(gear.js)----
   //
@@ -80,6 +84,7 @@ export function createSkin(app) {
     app.renderer3d.nightGlow = gearOf(app.progress, 'light')?.glow ?? 0;
   }
 
+  /** @param {string} id */
   function setSkyTime(id) {
     if (!owns(app.progress, 'skyGlass')) return;
     skyTime = skyTimeOf(id).id;
@@ -92,6 +97,11 @@ export function createSkin(app) {
   // ---- ボタン ----
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       // かぶりもの。**自分の島にも、散策部屋の相手の画面にも**すぐ反映する

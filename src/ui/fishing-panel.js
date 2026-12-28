@@ -1,6 +1,9 @@
+// @ts-check
 // 島の釣りの画面(1つのボタン・張りと巻きのバー・釣果の札・投げ先の切り替え)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import { achievementById } from '../achievements.js';
 import { bandOf } from '../market.js';
@@ -9,6 +12,7 @@ import { addCatch } from '../progress.js';
 import { COIN_ICON } from '../rewards.js';
 import { owns } from '../shop.js';
 
+/** @param {App} app */
 export function createFishingPanel(app) {
   // ---- ミニゲーム: 釣り ----
   //
@@ -28,6 +32,7 @@ export function createFishingPanel(app) {
 
   const fishEl = () => document.getElementById('walk-fish');
   // ボタンの見た目。段階ごとに [絵, 文字, 目立たせるか]
+  /** @type {Record<string, [string, string, boolean]>} */
   const FISH_BTN = {
     ready: ['🎣', 'つる', false],
     cast: ['🎣', '引く', false],
@@ -38,14 +43,17 @@ export function createFishingPanel(app) {
     lost: ['🎣', 'もう一度', false],
   };
   // 逃した理由。何が悪かったのか分からないと、次に活かせない
+  /** @type {Record<string, [string, string, string]>} */
   const FISH_LOST = {
     early: ['💨', '早すぎた', 'まだ食いついていません'],
     late: ['💨', '逃げられた', '赤く光ったら すぐ引く'],
     snap: ['✂️', '糸が切れた', '張りすぎ。赤くなる前に手を離す'],
   };
 
-  let fishResultTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let fishResultTimer;
 
+  /** @type {string | null} */
   let fishBtnKind = null;   // 釣るボタンの段階。投げ先の切り替えを出す判定に使う
 
   function resetFishHud() {
@@ -63,6 +71,7 @@ export function createFishingPanel(app) {
     clearTimeout(fishResultTimer);
   }
 
+  /** @param {object | null} spot */
   function onFishSpot(spot) {
     if (!spot) { resetFishHud(); return; }
     setFishButton('ready');
@@ -71,6 +80,7 @@ export function createFishingPanel(app) {
     app.walkNote(`🎣 ここで釣れる${lantern ? ' ・ 🪔 夜の海' : ''}`);
   }
 
+  /** @param {string} kind */
   function setFishButton(kind) {
     const el = fishEl();
     if (!el) return;
@@ -90,16 +100,18 @@ export function createFishingPanel(app) {
   }
 
   // 毎フレーム呼ばれる。バーだけを書き換える(innerHTML は段階が変わったときだけ)
+  /** @type {string | null} */
   let fishPhase = null;
+  /** @param {{ phase: string, tension: number, progress: number }} v */
   function renderFishHud(v) {
     const bars = document.getElementById('fish-bars');
     const fighting = v.phase === 'fight';
     bars?.classList.toggle('on', fighting);
-    if (fighting) {
-      const t = bars.querySelector('.fbar.tension');
-      t.querySelector('i').style.transform = `scaleX(${v.tension})`;
-      t.classList.toggle('danger', v.tension > 0.78);
-      bars.querySelector('.fbar.reel i').style.transform = `scaleX(${v.progress})`;
+    if (fighting && bars) {
+      const fill = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (bars.querySelector(sel));
+      fill('.fbar.tension i').style.transform = `scaleX(${v.tension})`;
+      fill('.fbar.tension').classList.toggle('danger', v.tension > 0.78);
+      fill('.fbar.reel i').style.transform = `scaleX(${v.progress})`;
     }
     if (v.phase !== fishPhase) {
       fishPhase = v.phase;
@@ -112,6 +124,7 @@ export function createFishingPanel(app) {
     }
   }
 
+  /** @param {string} name */
   function onFishEvent(name) {
     if (name === 'bite') { app.sfx.play('bite'); return; }
     if (name === 'burst') { app.sfx.play('thrash'); return; }
@@ -171,13 +184,17 @@ export function createFishingPanel(app) {
   function showMiss() {
     const f = app.walk?.fishing;
     app.sfx.play('escape');
-    const [icon, name, hint] = FISH_LOST[f?.lost] ?? FISH_LOST.late;
+    const [icon, name, hint] = FISH_LOST[f?.lost ?? ''] ?? FISH_LOST.late;
     showFishResult(`
       <div class="fr-icon">${icon}</div>
       <div class="fr-name">${name}</div>
       <div class="fr-size">${hint}</div>`, true);
   }
 
+  /**
+   * @param {string} html
+   * @param {boolean} miss
+   */
   function showFishResult(html, miss) {
     const el = document.getElementById('fish-result');
     if (!el) return;
@@ -259,6 +276,10 @@ export function createFishingPanel(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @returns {boolean}
+   */
   function onAct(act) {
     if (act !== 'walk-cast') return false;
     toggleCast();

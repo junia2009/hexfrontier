@@ -67,6 +67,7 @@ export function computeView(width, height, board) {
   };
 }
 
+/** @returns {[number, number]} */
 export function toPixel(view, x, y) {
   return [view.ox + x * view.scale, view.oy + y * view.scale];
 }

@@ -138,6 +138,7 @@ const BY_KEY = new Map(SPECIES.map((s) => [s.key, s]));
 
 // 知らない番号は「ひと」に落とす。古い版の相手が新しい番号を送ってきても、
 // 姿が消えるより、とりあえず立っているほうがよい。
+/** @param {unknown} id @returns {typeof SPECIES[number]} */
 export function speciesById(id) {
   return BY_ID.get(id) ?? BY_ID.get(DEFAULT_SPECIES);
 }

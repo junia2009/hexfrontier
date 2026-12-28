@@ -110,6 +110,12 @@ export function marketToday(now = Date.now(), gates = {}, ports = null) {
 // 依頼が読めなくなる(掲示板は依頼が主役)。
 export const BOARD_TOP = 3;
 
+/**
+ * @param {number} [now]
+ * @param {{ deep?: boolean, night?: boolean }} [gates]
+ * @param {string[] | null} [ports]
+ * @param {number} [n]
+ */
 export function marketBoard(now = Date.now(), gates = {}, ports = null, n = BOARD_TOP) {
   return marketToday(now, gates, ports).slice(0, Math.max(0, n));
 }

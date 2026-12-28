@@ -1,5 +1,9 @@
+// @ts-check
 // 起動・ゲームループ・入力モード管理(設計書 §2, §8)
 // 人間の入力も CPU も、同じ dispatch(action) を通る。
+
+/** @import { App, Board3D, Progress, Screen, Settings } from './app.d.ts' */
+/** @import { Action, GameState, Pick, Pid, ServerMessageOf, UiState } from './types.d.ts' */
 
 import { createGame } from './state.js';
 import { dispatch, validateAction } from './actions.js';
@@ -45,21 +49,28 @@ import {
 
 // 自分の席番号。ローカル戦は常に 0、オンライン対戦ではサーバーが割り当てた席になる。
 let HUMAN = 0;
-const canvas = document.getElementById('board');
-const ctx = canvas.getContext('2d');
-const board3dWrap = document.getElementById('board3d');
+const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('board'));
+const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+const board3dWrap = /** @type {HTMLElement} */ (document.getElementById('board3d'));
 
-let state = null;
-let ui = null;
+// 盤と入力の状態。起動の最後(showTitleBoard)で必ず入り、以後は空に戻さない
+let state = /** @type {GameState} */ (/** @type {unknown} */ (null));
+let ui = /** @type {UiState} */ (/** @type {unknown} */ (null));
+/** @type {{ ox: number, oy: number, scale: number } | null} */
 let view = null;
 // 戦績と実績(端末のローカルに保存。読み込みは1回だけ)
+/** @type {Progress} */
 let progress = loadProgress();
-let cpuTimer = null;
-let viewMode = '3d'; // '2d' | '3d'
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let cpuTimer;
+/** @type {'2d' | '3d'} */
+let viewMode = '3d';
+/** @type {Board3D | null} */
 let renderer3d = null;
 let renderer3dFailed = false;
 
 // 設定(⚙️シートから編集。新しいゲーム開始時に反映)
+/** @type {Settings} */
 const settings = {
   view: '3d', mode: 'base', cpuCount: 3, seed: '', difficulty: 'normal', bgm: true, sfx: true,
   diceMode: 'random', // 'random'(毎回独立。既定) | 'balanced'(36通りの山札)
@@ -67,6 +78,7 @@ const settings = {
 
 // 画面フロー: title(タイトル) → select(ルール選択) / online(合言葉・ロビー) → game(ゲーム)
 //             title → walkset(島えらび) → 島を歩く(ひとり)
+/** @type {Screen} */
 let screen = 'title';
 
 // 切り出した画面(src/ui/ など)に見せる窓口。
@@ -75,6 +87,7 @@ let screen = 'title';
 // ときはここに置いた関数を通す(盤は setGame / setState、戦績と銀貨は setProgress)。
 // 切り出した側が main.js を import すると輪になるので、作るときにこれを渡す。
 // 値ではなく getter なのは、使う時点の state や walk を読ませるため。
+/** @type {App} */
 const app = {
   // ---- main.js が持っているもの ----
   get state() { return state; },
@@ -191,6 +204,7 @@ const walkMap = createWalkMap(app);
 const decor = createDecorPanel(app);
 
 // 盤を差し替えて、入力の状態も新しくする
+/** @param {GameState} next */
 function setGame(next) {
   stopCpu();
   state = next;
@@ -228,11 +242,13 @@ function showTitleBoard() {
 }
 
 // 自分の席が変わったら描画側にも伝える(オンラインで席が 0 以外になる)
+/** @param {Pid} seat */
 function setSeat(seat) {
   HUMAN = seat;
   setHumanSeat(seat);
 }
 
+/** @param {Screen} s */
 function setScreen(s) {
   screen = s;
   document.body.dataset.screen = s;
@@ -245,9 +261,12 @@ function setScreen(s) {
 
 // サーバーからの状態を反映する。ローカル戦と違い dispatch は一切しない。
 // 集計で「オンライン対戦を始めた」を数えた部屋(合言葉)
+/** @type {string | null} */
 let countedRoom = null;
 
+/** @param {ServerMessageOf<'state'>} msg */
 function onNetState(msg) {
+  if (!msg.state) return;
   const prev = state;
   setSeat(msg.seat);
   const first = !state;
@@ -317,6 +336,7 @@ function syncUi() {
 
 // 終局は syncUi から毎フレーム通るので、1対戦につき1回だけ記録する。
 // 「どの対戦を記録したか」を state そのもので覚える(新しい対戦なら別物になる)。
+/** @type {GameState | null} */
 let recordedState = null;
 
 function recordFinishedGame() {
@@ -333,6 +353,7 @@ function recordFinishedGame() {
 }
 
 // ハイライト表示中はパルスアニメーションのため毎フレーム再描画する
+/** @type {number | null} */
 let animId = null;
 
 function hasPulse() {
@@ -348,6 +369,7 @@ function renderBoard(time = performance.now()) {
   view = drawBoard(ctx, canvas.clientWidth, canvas.clientHeight, state, ui, time);
 }
 
+/** @param {number} time */
 function animLoop(time) {
   renderBoard(time);
   animId = hasPulse() ? requestAnimationFrame(animLoop) : null;
@@ -355,6 +377,7 @@ function animLoop(time) {
 
 // 3D レンダラーは必要になったときに読み込む。
 // 読み込み失敗・ハング(8秒)時は 2D にフォールバックして操作不能を防ぐ。
+/** @type {Promise<Board3D | null> | null} */
 let renderer3dLoading = null;
 
 async function ensureRenderer3d() {
@@ -364,9 +387,9 @@ async function ensureRenderer3d() {
     try {
       const mod = await Promise.race([
         import('./render3d/board3d.js'),
-        new Promise((_, reject) =>
+        /** @type {Promise<never>} */ (new Promise((_, reject) =>
           setTimeout(() => reject(new Error('3D読み込みタイムアウト')), 8000),
-        ),
+        )),
       ]);
       renderer3d = new mod.Board3D(board3dWrap);
       attach3dInput();
@@ -389,17 +412,18 @@ async function ensureRenderer3d() {
 
 function applyViewMode() {
   const want3d = viewMode === '3d' && !renderer3dFailed;
-  const is3d = want3d && renderer3d;
+  const is3d = want3d && renderer3d != null;
   // 3D読み込み待ちの間も2D盤面は出さない(2D→3Dのちらつき防止)
   canvas.style.display = want3d ? 'none' : 'block';
   board3dWrap.style.display = is3d ? 'block' : 'none';
   if (is3d) {
     requestAnimationFrame(() => board3dWrap.classList.add('on')); // フェードイン
-    renderer3d.onResize();
+    renderer3d?.onResize();
   } else {
     board3dWrap.classList.remove('on');
   }
-  document.getElementById('view-reset').style.display = is3d ? 'block' : 'none';
+  const reset = document.getElementById('view-reset');
+  if (reset) reset.style.display = is3d ? 'block' : 'none';
 }
 
 function refresh() {
@@ -464,6 +488,7 @@ function resizeCanvas() {
 
 // ---- アクション実行 ----
 
+/** @param {Action} action */
 function doAction(action) {
   ui.toast = null;
 
@@ -475,7 +500,7 @@ function doAction(action) {
       refresh();
       return false;
     }
-    if (!session.net.action(action)) {
+    if (!session.net?.action(action)) {
       ui.toast = '接続が切れています。再接続を待っています…';
       refresh();
       return false;
@@ -493,7 +518,7 @@ function doAction(action) {
   try {
     state = dispatch(state, action);
   } catch (e) {
-    ui.toast = e.message;
+    ui.toast = /** @type {Error} */ (e).message;
     refresh();
     return false;
   }
@@ -547,7 +572,7 @@ function scheduleCpu() {
       sound.playFx(action, prevState, state);
     } catch (e) {
       // CPU の手が通らない場合は安全側でターン終了を試みる
-      console.error('CPU action failed:', e.message, action);
+      console.error('CPU action failed:', /** @type {Error} */ (e).message, action);
       try {
         state = dispatch(state, { type: 'END_TURN', player: pid });
       } catch {
@@ -562,6 +587,7 @@ function scheduleCpu() {
 // ---- 盤面クリック ----
 
 // 盤面要素の画面座標(3D はレイキャスト用の射影、2D は view から逆算)
+/** @type {App['boardPos']} */
 function boardPos(kind, id) {
   if (viewMode === '3d' && renderer3d) return renderer3d.screenPos(kind, id);
   if (!view) return null;
@@ -581,6 +607,7 @@ function boardPos(kind, id) {
 //
 // 何を選びかけるかの判断は src/board-click.js に置いてある
 // (DOM を触らないので試験できる)。ここは state と ui を渡して描き直すだけ。
+/** @param {Pick} pick */
 function boardClick(pick) {
   if (!state) return;
   applyBoardClick(state, ui, HUMAN, pick);
@@ -588,20 +615,24 @@ function boardClick(pick) {
 }
 
 canvas.addEventListener('click', (e) => {
-  if (!view) return;
+  const v = view;
+  if (!v) return;
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
   boardClick((kind, cands) => {
-    if (kind === 'vertex') return pickVertex(view, px, py, cands);
-    if (kind === 'edge') return pickEdge(view, px, py, cands);
-    return pickHex(view, px, py, cands);
+    if (kind === 'vertex') return pickVertex(v, px, py, cands);
+    if (kind === 'edge') return pickEdge(v, px, py, cands);
+    return pickHex(v, px, py, cands);
   });
 });
 
 // 3D: OrbitControls のドラッグとクリックを区別する
 function attach3dInput() {
-  const el = renderer3d.renderer.domElement;
+  const r = renderer3d;
+  if (!r) return;
+  /** @type {HTMLCanvasElement} */
+  const el = r.renderer.domElement;
   let downX = 0, downY = 0;
   el.addEventListener('pointerdown', (e) => {
     downX = e.clientX;
@@ -609,7 +640,7 @@ function attach3dInput() {
   });
   el.addEventListener('click', (e) => {
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // ドラッグは無視
-    boardClick((kind, cands) => renderer3d.pick(kind, e.clientX, e.clientY, cands));
+    boardClick((kind, cands) => r.pick(kind, e.clientX, e.clientY, cands));
   });
 }
 
@@ -646,6 +677,7 @@ if (typeof ResizeObserver !== 'undefined') {
 // ---- ボタン(data-act 委譲) ----
 
 // 画面の行き来と盤の見かた。どの画面の持ちものでもないぶん。知らない名前なら false
+/** @type {(act: string, arg?: any) => boolean} */
 function onAct(act, arg) {
   switch (act) {
     case 'new-game':
@@ -688,8 +720,10 @@ const actionHandlers = [
 ];
 
 document.addEventListener('click', (e) => {
-  const target = e.target.closest('[data-act]');
-  if (!target || target.disabled || !state) return;
+  const target = /** @type {HTMLButtonElement | null} */ (
+    /** @type {Element} */ (e.target).closest('[data-act]')
+  );
+  if (!target?.dataset.act || target.disabled || !state) return;
   const [act, arg] = target.dataset.act.split(':');
   ui.toast = null;
   actionHandlers.some((h) => h.onAct(act, arg));
@@ -701,7 +735,7 @@ islandInput.attach();
 guardPageZoom();
 scrollOpenedSections();
 registerServiceWorker();
-window.hexDebug = createDebugHooks(app);
+/** @type {any} */ (window).hexDebug = createDebugHooks(app);
 
 // 起動: タイトル画面。背景用にCPUなしの盤面を1つ生成して飾る
 document.body.dataset.screen = screen;

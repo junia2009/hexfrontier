@@ -1,6 +1,10 @@
+// @ts-check
 // 島への出入り(部屋の島・ひとりの島・後始末)と、歩いている間の上の表示
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App, Walk, WalkIsland } from '../app.d.ts' */
+/** @import { Mode } from '../types.d.ts' */
 
 import { track } from '../analytics.js';
 import { stepSound } from '../audio/footsteps.js';
@@ -12,11 +16,17 @@ import { owns } from '../shop.js';
 import { createGame } from '../state.js';
 import { lsGet, lsSet } from '../storage.js';
 
+/** @param {App} app */
 export function createIslandWalk(app) {
   // 散策部屋の島。合言葉の部屋から届いた「種 + 島の種類」で作る。
   // 盤面そのものは配らない ── 同じ種なら誰の端末でも同じ島になる。
+  /** @type {WalkIsland | null} */
   let walkIsland = null;   // { seed, mode }
 
+  /**
+   * @param {number} seed
+   * @param {Mode} mode
+   */
   function makeWalkIsland(seed, mode) {
     app.setGame(createGame({ seed, playerCount: 4, humanIndex: -1, mode }));
     walkIsland = { seed, mode };
@@ -24,6 +34,7 @@ export function createIslandWalk(app) {
 
   // 自分のすがた(species.js の番号)。選んだら次からも同じ姿で入る
   let myLook = cleanSpecies(lsGet('look') ?? DEFAULT_SPECIES);
+  /** @param {unknown} id */
   function setMyLook(id) {
     myLook = cleanSpecies(id);
     lsSet('look', myLook);
@@ -37,6 +48,7 @@ export function createIslandWalk(app) {
     if (b) b.textContent = speciesById(myLook).icon;
   }
 
+  /** @type {Walk | null} */
   let walk = null; // WalkMode | null
 
   // 盤がないと歩けないので、対戦中でなければ今の設定で島を1つ作る。
@@ -73,7 +85,7 @@ export function createIslandWalk(app) {
     const lobby = app.online.kind === 'walk' ? app.online.lobby : null;
     const seat = lobby ? app.net?.seat ?? null : null;
     if (lobby) {
-      makeWalkIsland(lobby.seed, lobby.settings?.mode ?? 'base');
+      makeWalkIsland(/** @type {number} */ (lobby.seed), lobby.settings?.mode ?? 'base');
     } else {
       const typed = String(app.menu.walkSetup.seed ?? '').trim();
       const seed = typed ? Number(typed) >>> 0 : (Date.now() % 0x7fffffff) || 1;
@@ -93,7 +105,7 @@ export function createIslandWalk(app) {
     walk = new mod.WalkMode(r, app.state, undefined, mySeatNo, myLook, wornHat(app.progress));
     if (mySeatNo != null) {
       if (lobby) walk.onPos = (p) => app.net?.pos(p);
-      walk.setWalkerNames(lobby ? lobby.seats : app.islandMeet.local.roster());
+      walk.setWalkerNames(lobby ? lobby.seats : (app.islandMeet.local?.roster() ?? []));
       // 受付に寄ったらパネルを出す
       walk.onDesk = app.islandMeet.onDesk;
     }
@@ -189,12 +201,14 @@ export function createIslandWalk(app) {
   // 島から出てしまうように見えて押せない。
   // **短く。** 上の帯はボタン6つで幅いっぱいなので、ここが長いと
   // 画面の外へはみ出す(実機の iPhone で「× 釣りをや…」と切れていた)。
+  /** @param {boolean} busy */
   function setWalkExitLabel(busy) {
     const el = document.querySelector('[data-act="walk-exit"]');
     if (el) el.textContent = busy ? '✕ やめる' : '✕ もどる';
   }
 
   // 円卓に着いている間は「席を立つ」。押すと卓から抜ける(島には残る)
+  /** @param {boolean} seated */
   function setTableExitLabel(seated) {
     const el = document.querySelector('[data-act="walk-exit"]');
     if (el && seated) el.textContent = '✕ 席を立つ';   // これも短いまま保つこと
@@ -214,6 +228,7 @@ export function createIslandWalk(app) {
 
   // 沈みきる手前で画面を水の色で覆い、岸へ戻ったらゆっくり明ける。
   // 沈んでいる間は演出に合わせて毎フレーム値を入れるので transition は切る。
+  /** @param {number} v */
   function setDiveVeil(v) {
     const el = document.getElementById('walk-dive');
     if (!el) return;
@@ -222,8 +237,10 @@ export function createIslandWalk(app) {
   }
 
   // 足音の記録(E2E 用)。ふだんは null で、何も溜めない
+  /** @type {{ terrain: string, motion: string, gait: number, at: number }[] | null} */
   let stepLog = null;
-  let walkNoteTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let walkNoteTimer;
   // 操作の説明を出す帯。**場所名とは別の枠**(#walk-note)。
   //
   // もとは場所名(#walk-where)に上書きしていたが、あそこは
@@ -232,6 +249,7 @@ export function createIslandWalk(app) {
   // ので、書いた説明はほとんど誰にも読まれていなかった。
   // 読む時間(2.8秒)は、ひと呼吸おいて目を上げても間に合う長さ。
   const NOTE_MS = 2800;
+  /** @param {string} text */
   function walkNote(text) {
     const el = document.getElementById('walk-note');
     if (!el) return;
@@ -241,6 +259,7 @@ export function createIslandWalk(app) {
     walkNoteTimer = setTimeout(() => el.classList.remove('on'), NOTE_MS);
   }
 
+  /** @type {Record<string, string>} */
   const TERRAIN_JP = {
     forest: '🌲 森', pasture: '🐑 牧草地', field: '🌾 畑', hill: '🧱 丘',
     mountain: '⛰ 山', desert: '🏜 砂漠', gold: '💰 金鉱', lake: '💧 湖', sea: '🌊 海',
@@ -255,6 +274,7 @@ export function createIslandWalk(app) {
       : '';
   }
 
+  /** @param {boolean} on */
   function recordSteps(on) {
     stepLog = on ? [] : null;
   }
@@ -265,6 +285,11 @@ export function createIslandWalk(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       case 'walk-enter':   // 散策部屋から島へ

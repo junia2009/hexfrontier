@@ -1,3 +1,4 @@
+// @ts-check
 // 島の上で開くパネル(店・持ち物・掲示板・釣り図鑑・あそびかた)と、
 // 上のバーから出す一覧(エモート・すがた)
 //
@@ -5,6 +6,8 @@
 // 見えないまま逃げられるし、歩いている途中なら海へ落ちる。
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App } from '../app.d.ts' */
 
 import { marketBoard } from '../market.js';
 import { EMOTES } from '../minigame/emote.js';
@@ -14,10 +17,12 @@ import { setHTML } from '../render/dom.js';
 import { meetGuideHtml } from '../render/meet-guide.js';
 import { bagHtml, fishbookHtml, questsHtml, storeHtml } from '../render/records.js';
 import { COIN_ICON } from '../rewards.js';
+import { keysOf } from '../typed.js';
 import {
   buyItem, cleanBagShelf, cleanShelf, ITEMS, ITEM_BY_ID, owns,
 } from '../shop.js';
 
+/** @param {App} app */
 export function createIslandPanels(app) {
   // ---- 中身 ----
 
@@ -25,6 +30,7 @@ export function createIslandPanels(app) {
   //
   // **どの棚を見ているか・どの品を開いているかは、ここが覚える。**
   // 描き直すのは買うたびなので、描く側が覚えると棚が毎回先頭に戻る。
+  /** @type {{ shelf: string, open: string | null }} */
   let shopView = { shelf: 'tool', open: null };
   function renderShop() {
     const el = document.getElementById('walk-shop-body');
@@ -35,6 +41,7 @@ export function createIslandPanels(app) {
   // 使えないのでは意味がない。何も持っていない人にはボタンごと出さない。
   // **どの棚を見ているか・どの品を開いているかは、ここが覚える**(店と同じ)。
   // 描き直すのは品を使うたびなので、描く側が覚えると毎回先頭に戻る。
+  /** @type {{ shelf: string, open: string | null }} */
   let bagView = { shelf: 'tool', open: null };
   function renderBag() {
     const el = document.getElementById('walk-bag-body');
@@ -56,7 +63,7 @@ export function createIslandPanels(app) {
     const gates = { deep: owns(app.progress, 'deepRod'), night: owns(app.progress, 'lantern') };
     // ぬしは港の種類が決まっているので、**いまの島にある港だけ**渡す
     // (島は歩くたびに作り直される。無い港のぬしを勧めても行きようがない)
-    const ports = app.walk?.spots?.map((s) => s.type) ?? null;
+    const ports = app.walk?.spots?.map((/** @type {{ type: string }} */ s) => s.type) ?? null;
     el.innerHTML = questsHtml(questBoard(app.progress), {
       here: app.walk?.mode ?? app.settings.mode,
       market: marketBoard(Date.now(), gates, ports),
@@ -65,7 +72,8 @@ export function createIslandPanels(app) {
 
   // 釣り図鑑。島を出ずに見られるようにする
   function renderBook() {
-    document.getElementById('walk-book-body').innerHTML = fishbookHtml(app.progress, { walk: true });
+    const el = document.getElementById('walk-book-body');
+    if (el) el.innerHTML = fishbookHtml(app.progress, { walk: true });
   }
 
   // あそびかた。
@@ -77,13 +85,15 @@ export function createIslandPanels(app) {
   // 何を入れたのかは、卓に着く前に読めないと意味がない。
   function renderGuide() {
     setHTML(document.getElementById('walk-guide-body'),
-      meetGuideHtml(app.walk.meet?.id, { rules: app.contest?.rules ?? null }));
+      meetGuideHtml(app.walk?.meet?.id, { rules: app.contest?.rules ?? null }));
   }
 
   // ---- 開け閉め ----
 
   // id は要素の `walk-<名前>`。closes は、開くときに代わりに閉じるパネル
   // (エモートとすがたの一覧は、どれを開いても閉じる)
+  /** @typedef {'shop' | 'bag' | 'quests' | 'book' | 'guide'} PanelName */
+  /** @type {Record<PanelName, { render: () => void, closes: PanelName[] }>} */
   const PANELS = {
     shop: { render: renderShop, closes: ['guide', 'book'] },
     bag: { render: renderBag, closes: ['guide', 'book'] },
@@ -91,8 +101,13 @@ export function createIslandPanels(app) {
     book: { render: renderBook, closes: ['guide', 'shop'] },
     guide: { render: renderGuide, closes: ['book'] },
   };
+  /** @type {Set<PanelName>} */
   const open = new Set();
 
+  /**
+   * @param {PanelName} name
+   * @param {boolean} on
+   */
   function setPanel(name, on) {
     if (!app.walk) return;
     const { render, closes } = PANELS[name];
@@ -116,6 +131,7 @@ export function createIslandPanels(app) {
 
   // エモート。上のバーのボタンで開いて、選ぶと1つ出して閉じる。
   let emotesOpen = false;
+  /** @param {boolean} on */
   function setEmotes(on) {
     const el = document.getElementById('walk-emotes');
     if (!el) return;
@@ -135,6 +151,7 @@ export function createIslandPanels(app) {
   // なく歩いている画面から開けるようにした(ロビーは散策部屋にしか無い)。
   // 中身は SPECIES から作る ── ここに名前を書くと species.js とずれる。
   let looksOpen = false;
+  /** @param {boolean} on */
   function setLooks(on) {
     const el = document.getElementById('walk-looks');
     if (!el) return;
@@ -169,7 +186,7 @@ export function createIslandPanels(app) {
   // 島を出る。**walk を捨てる前に呼ぶ**(捨てたあとの setPanel は何もしない)。
   // 1つでも残すと、次に入った島でパネルが開いたまま裏で時間が進む
   function closeAll() {
-    for (const name of Object.keys(PANELS)) setPanel(name, false);
+    for (const name of keysOf(PANELS)) setPanel(name, false);
     setEmotes(false);
     setLooks(false);
   }
@@ -193,6 +210,7 @@ export function createIslandPanels(app) {
 
   // 屋台のそばに来た/離れた。**店は島の上にある**ので、入口はここだけ
   // (画面の上に店のボタンは無い)。
+  /** @param {boolean} near */
   function onShopNear(near) {
     updateStoreButton();
     if (near) app.walkNote('🏪 島の店 ── 🏪 を押すと店主と話せる');
@@ -200,6 +218,7 @@ export function createIslandPanels(app) {
   }
 
   // 掲示板の前に立った/離れた。店とまったく同じ作法
+  /** @param {boolean} near */
   function onBoardNear(near) {
     updateBoardButton();
     if (near) app.walkNote('📌 島の掲示板 ── 📌 を押すと今日の依頼が読める');
@@ -209,6 +228,11 @@ export function createIslandPanels(app) {
   // 依頼を達成したことを伝える。**帯で出す** ── 掲示板まで戻らないと
   // 気づけないのでは、依頼を出した意味がない。
   // delay は、釣果の札など先に出ているものと重ねないための待ち。
+  /**
+   * @param {{ icon: string, text: string }[] | undefined} list
+   * @param {number} coins
+   * @param {number} [delay]
+   */
   function noteQuestsDone(list, coins, delay = 0) {
     if (!list?.length) return;
     const text = list.length === 1
@@ -222,6 +246,7 @@ export function createIslandPanels(app) {
 
   // ---- ボタン ----
 
+  /** @param {string} id */
   function buy(id) {
     const r = buyItem(app.progress, id);
     if (!r.ok) { app.walkNote(r.reason ?? '買えません'); return; }
@@ -237,6 +262,11 @@ export function createIslandPanels(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       case 'walk-shop': setPanel('shop', true); return true;
@@ -286,8 +316,8 @@ export function createIslandPanels(app) {
 
   return {
     get bookOpen() { return open.has('book'); },
-    setBag: (on) => setPanel('bag', on),
-    setBook: (on) => setPanel('book', on),
+    setBag: (/** @type {boolean} */ on) => setPanel('bag', on),
+    setBook: (/** @type {boolean} */ on) => setPanel('book', on),
     setEmotes,
     setLooks,
     closeTop,

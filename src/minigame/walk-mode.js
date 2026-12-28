@@ -218,6 +218,14 @@ export class WalkMode {
   // (回すとオンライン対戦で全員の乱数列がずれる)。
   // seat: 散策部屋での自分の席(1人で歩くときは null)。色分けに使う
   // look: すがた(species.js の番号)
+  /**
+   * @param {any} board3d
+   * @param {any} state
+   * @param {number} [fishSeed]
+   * @param {number | null} [seat]
+   * @param {number} [look]
+   * @param {string | null} [hat]
+   */
   constructor(
     board3d, state, fishSeed = Date.now() >>> 0, seat = null,
     look = DEFAULT_SPECIES, hat = null,
@@ -300,6 +308,7 @@ export class WalkMode {
       });
     }
     this.atDesk = false;
+    /** @type {((near: boolean) => void) | null} */
     this.onDesk = null;      // 受付に入った/出た
     // 「ドラゴンから逃げろ」の竜。居場所を決めるのはサーバー(dragon-hunt.js)で、
     // ここは届いた場所へ滑らかに寄せて描くだけ ── 各自で動かすと、端末ごとに
@@ -315,6 +324,7 @@ export class WalkMode {
     this.nestHex = nestHexOf(state);
     this.nestMesh = this.nestAt ? board3d.dragonMesh : null;
     this.atNest = false;
+    /** @type {((near: boolean) => void) | null} */
     this.onNest = null;      // 巣のそばに来た/離れた
     // 0 = 眠っている、1 = 起きてこちらを見ている
     this.nestWake = 0;
@@ -337,7 +347,15 @@ export class WalkMode {
     this.archeryFx = null;
     this.raid = null;         // 射っている間だけ Raid が入る
     this.atPost = false;
+    /** @type {((near: boolean) => void) | null} */
     this.onPost = null;       // 櫓のそばに来た/離れた
+    // 射っている最中の出来事・浜を破られた・矢を放った
+    /** @type {((e: any) => void) | null} */
+    this.onRaidEvent = null;
+    /** @type {((lives: number) => void) | null} */
+    this.onRaidHurt = null;
+    /** @type {((power: number) => void) | null} */
+    this.onLoose = null;
     this.drawT = 0;           // 弓を引き始めてからの秒数
     this.drawing = false;
     this.aimT = 0;
@@ -390,6 +408,7 @@ export class WalkMode {
     this.shopAt = null;
     this.store = null;
     this.atShop = false;
+    /** @type {((near: boolean) => void) | null} */
     this.onShop = null;      // 店に入った/出た
     if (shop) {
       this.shopAt = { x: shop.x, z: shop.z };
@@ -418,6 +437,7 @@ export class WalkMode {
     this.boardAt = null;
     this.notice = null;
     this.atBoard = false;
+    /** @type {((near: boolean) => void) | null} */
     this.onBoard = null;     // 掲示板の前に立った/離れた
     if (notice) {
       this.boardAt = { x: notice.x, z: notice.z };
@@ -440,10 +460,12 @@ export class WalkMode {
     this.baseObstacles = this.obstacles;
     this.decor = [];          // [{ spec, fx }] 島に置いてある飾り
     this.atDecor = null;      // 手の届くところにある飾り(拾える)
+    /** @type {((hit: any) => void) | null} */
     this.onDecor = null;      // それが変わったときに呼ぶ
     this.ghost = null;        // 置く前の見本(半透明)。setGhost / moveGhost
     this.ghostId = null;
     this.ghostOk = null;
+    /** @type {(() => void) | null} */
     this.onAim = null;        // 見本を動かすときに呼ぶ(main.js)
 
     this.species = speciesById(look);
@@ -477,8 +499,11 @@ export class WalkMode {
     this.contestFishing = false;
     this.fishT = 0;
     this.ffx = new FishingFx(board3d.scene, SEA_Y);
+    /** @type {((spot: any) => void) | null} */
     this.onSpot = null;      // 釣り場に入った/出た
+    /** @type {((v: any) => void) | null} */
     this.onFishStep = null;  // 毎フレームの状態(HUD 用)
+    /** @type {((name: string) => void) | null} */
     this.onFishEvent = null; // 'bite' / 'burst' / 'landed' / 'lost'
 
     this.paused = false;     // 図鑑を開いている間は時間を止める
@@ -494,15 +519,20 @@ export class WalkMode {
     this.camPitch = 0.40;
     this.camDist = sc(2.1);
     this.last = 0;
+    /** @type {(() => void) | null} */
     this.onRespawn = null;
+    /** @type {(() => void) | null} */
     this.onDrumFall = null;   // 丸太乗りで足元が抜けた(= その回は負け)
     this.rollShore = null;    // 落ちた人が戻る岸
     this.drumOut = false;     // その回はもう落ちている
     this.wasOnDrum = false;   // 前のフレームで丸太に乗っていたか
     this.onJump = null;
+    /** @type {(() => void) | null} */
     this.onSplash = null;
+    /** @type {((depth: number) => void) | null} */
     this.onSink = null;    // 沈み具合(0〜1)。画面を暗くするのに使う
     // 足音: (地形, 'walk'|'jump'|'land', 揺らぎ -1〜1, 歩く速さ 0〜1)
+    /** @type {((terrain: string, motion: string, vary: number, gait: number) => void) | null} */
     this.onStep = null;
     // 足元の地形。state をずっと抱えずに、見るところだけ切り出しておく
     this.terrainAt = (hid) => state.board.hexes[hid]?.terrain ?? null;
@@ -511,6 +541,7 @@ export class WalkMode {
     // 散策部屋。1人で歩くときは何も動かない(送らない・描かない)
     this.remote = new RemoteWalkers();
     this.remoteView = new RemoteView(board3d.scene, this.ground);
+    /** @type {((p: number[]) => void) | null} */
     this.onPos = null;       // 自分の位置を送る口(main.js が繋ぐ)
     this._sendAt = 0;
     this._sent = null;

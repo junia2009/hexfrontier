@@ -179,6 +179,7 @@ src/
 │   ├── skin.js          # 買った見た目を効かせる(盤まわり・空の時刻・灯り)
 │   └── admin-panel.js   # 管理者の隠し口の画面(中身は admin.js)
 ├── types.d.ts           # 盤・手・通信の形(型の定義だけ。実行されない)
+├── app.d.ts             # main.js の窓口 app と、画面側の形(同上)
 ├── typed.js             # キーの型を落とさない Object.entries / keys
 ├── shell.js             # ゲームの外側(版の確認・Service Worker・ページのズーム抑止)
 ├── debug-hooks.js       # window.hexDebug(E2E とデバッグ用)

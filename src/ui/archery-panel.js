@@ -1,17 +1,23 @@
+// @ts-check
 // 蛮族を射る遊びの画面(弓のボタン・波と残りのバー・外の敵の印・結果)と、
 // 大会の点の申告
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
+
+/** @import { App, Raid, RaidEvent } from '../app.d.ts' */
+/** @import { ContestView } from '../types.d.ts' */
 
 import { achievementById } from '../achievements.js';
 import { addRaidRun } from '../progress.js';
 import { COIN_ICON } from '../rewards.js';
 import { setHTML } from '../render/dom.js';
 
+/** @param {App} app */
 export function createArcheryPanel(app) {
   // ---- 蛮族を射る ----
 
   const bowEl = () => document.getElementById('walk-bow');
+  /** @type {(id: string, v: boolean) => void} */
   const on = (id, v) => document.getElementById(id)?.classList.toggle('on', !!v);
 
   // 大会として構えているか。立っているのは同じ櫓でも、種と点の行き先が変わる
@@ -25,6 +31,7 @@ export function createArcheryPanel(app) {
   // **数えるのは1回につき1度だけ。** 力尽きた時点('over')で数え、そのあと
   // 弓をおろしても二重には数えない ── 自己最高は伸びないが、遊んだ回数が
   // 2回増える。
+  /** @param {Raid | null} r */
   function noteRaidRun(r) {
     if (!r || raidCounted) return;
     raidCounted = true;
@@ -48,6 +55,10 @@ export function createArcheryPanel(app) {
 
   // 大会中の点をサーバーへ。合計を送るので、1通落ちても次で追いつく。
   // 変わっていないときは送らない(矢が外れるたびに送っても意味がない)。
+  /**
+   * @param {Raid | null} r
+   * @param {boolean} [over]
+   */
   function reportRaid(r, over = false) {
     if (!raidNet || !r) return;
     if (app.contest?.kind !== 'raid' || app.contest.phase !== 'running') return;
@@ -60,6 +71,7 @@ export function createArcheryPanel(app) {
   //
   // 始まったら大会の波へ切り替え、終わったら弓をおろす ── 時間切れのあとも
   // 撃てるままだと、順位が出たあとに点が伸びているように見える。
+  /** @param {ContestView | null} c */
   function syncRaidContest(c) {
     if (!app.walk || c?.kind !== 'raid') return;
     const seat = app.mySeat();
@@ -75,6 +87,7 @@ export function createArcheryPanel(app) {
   }
 
   // 櫓のそばに来た/離れた
+  /** @param {boolean} near */
   function onWatchPost(near) {
     if (app.walk?.isAiming) return;   // 射っている最中は触らない
     if (near) { setBowButton('ready'); app.walkNote('🏹 ここで弓を構えられる'); }
@@ -115,6 +128,7 @@ export function createArcheryPanel(app) {
     draw: ['🏹', 'ひく'],
     done: ['✓', 'おわり'],
   };
+  /** @param {'ready' | 'draw' | 'done'} kind */
   function setBowButton(kind) {
     const el = bowEl();
     if (!el) return;
@@ -169,6 +183,11 @@ export function createArcheryPanel(app) {
   // 波の合図。**本筋のターン開始(showTurnFx)と同じ見せ方を借りる。**
   // 帯が走って札が出る、あの形をそのまま使うと「区切りがついた」が一目で伝わる
   // ── 見せ方を2つに分けても覚えることが増えるだけ。
+  /**
+   * @param {string} title
+   * @param {string} sub
+   * @param {string} [tone]
+   */
   function showRaidFx(title, sub, tone = 'me') {
     const host = document.getElementById('aim-fx');
     if (!host) return;
@@ -196,10 +215,10 @@ export function createArcheryPanel(app) {
     if (!host || !w?.raid) return;
     const marks = w.offScreenTargets();
     // 数が変わったときだけ作り直す(毎回 innerHTML を書くと押せなくなる ── dom.js)
-    while (host.childElementCount > marks.length) host.lastElementChild.remove();
+    while (host.childElementCount > marks.length) host.lastElementChild?.remove();
     while (host.childElementCount < marks.length) host.appendChild(document.createElement('i'));
     marks.forEach((m, i) => {
-      const el = host.children[i];
+      const el = /** @type {HTMLElement} */ (host.children[i]);
       el.className = m.kind === 'foe' ? 'foe' : '';
       el.style.left = `${m.x}px`;
       el.style.top = `${m.y}px`;
@@ -208,6 +227,7 @@ export function createArcheryPanel(app) {
   }
 
   // 射終わり。結果を出して、少し置いてから弓をおろす
+  /** @param {Raid} r */
   function showRaidResult(r) {
     const el = document.getElementById('aim-result');
     if (!el) return;
@@ -219,17 +239,20 @@ export function createArcheryPanel(app) {
   }
 
   // 射っている最中の出来事(walk-mode の onRaidEvent)
+  /** @param {RaidEvent} e */
   function onRaidEvent(e) {
+    const raid = app.walk?.raid;
+    if (!raid) return;
     if (e.type === 'sink' || e.type === 'down') app.sfx.play('ui');
     if (e.type === 'over') {
-      showRaidResult(app.walk.raid);
+      showRaidResult(raid);
       setBowButton('done');
-      noteRaidRun(app.walk.raid);
+      noteRaidRun(raid);
       // 大会では、力尽きたらその回は終わり。構え直せると同じ波をもう一度
       // 撃ててしまう(サーバーは点を凍結するが、櫓に立ち続ける意味がない)
       if (raidNet) raidOver = true;
     }
-    reportRaid(app.walk.raid, e.type === 'over');
+    reportRaid(raid, e.type === 'over');
     if (e.type === 'cleared') {
       showRaidFx(`${e.wave}波 を凌いだ`, `撃退 ${e.score} ・ まもなく次の波`);
       app.sfx.play('ui');
@@ -248,7 +271,7 @@ export function createArcheryPanel(app) {
     if (!app.walk?.isAiming) return;
     const k = app.walk.draw;
     const bar = document.getElementById('aim-draw');
-    const fill = bar?.firstElementChild;
+    const fill = /** @type {HTMLElement | null | undefined} */ (bar?.firstElementChild);
     if (fill) fill.style.width = `${Math.round(k * 100)}%`;
     bar?.classList.toggle('full', k >= 1);
     renderAimMarks();

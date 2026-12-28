@@ -1,15 +1,28 @@
+// @ts-check
 // オンラインの部屋への出入りと、つながっている間の状態
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
+/** @import { App } from '../app.d.ts' */
+/** @import { LobbyInfo, NetStatus, RoomKind, ServerMessageOf } from '../types.d.ts' */
+
 import { track } from '../analytics.js';
 import { createRoom, NetClient, saveName, serverBase } from '../net/client.js';
 import { wornHat } from '../progress.js';
+import { inputEl } from '../render/dom.js';
 import { lsRemove, lsSet } from '../storage.js';
 
+/** @param {App} app */
 export function createNetSession(app) {
   // オンライン対戦の状態(null ならローカル戦)
+  /** @type {NetClient | null} */
   let net = null;
+  /**
+   * @type {{
+   *   code: string | null, kind: RoomKind, lobby: LobbyInfo | null,
+   *   status: 'idle' | NetStatus, error: string | null, busy: boolean,
+   * }}
+   */
   const online = {
     code: null,
     kind: 'game', // 'game'(対戦)/ 'walk'(みんなで島を歩く)
@@ -29,6 +42,7 @@ export function createNetSession(app) {
     return seat >= 0 && seat === net?.seat;
   }
 
+  /** @param {ServerMessageOf<'lobby'>} msg */
   function onNetLobby(msg) {
     online.lobby = msg;
     online.code = msg.code;
@@ -47,6 +61,7 @@ export function createNetSession(app) {
   // 散策部屋の名簿が届いた。
   // ホストが島を変えると種も変わるので、歩いている最中なら一度戻して作り直す
   // (放っておくと、めいめい違う島の上で相手の位置だけが動くことになる)。
+  /** @param {ServerMessageOf<'lobby'>} msg */
   function onWalkLobby(msg) {
     app.walk?.setWalkerNames(msg.seats);
     app.islandMeet.render();   // 名簿が変わると、順位表の名前とすがたも変わる
@@ -60,6 +75,11 @@ export function createNetSession(app) {
     app.setScreen('online');
   }
 
+  /**
+   * @param {string} code
+   * @param {string} name
+   * @param {RoomKind} [kind]
+   */
   function startNet(code, name, kind = 'game') {
     // 散策部屋なら、自分のすがたも一緒に名乗る
     saveName(name);
@@ -102,6 +122,7 @@ export function createNetSession(app) {
     app.onlinePanel.render();
   }
 
+  /** @param {boolean} [toTitle] */
   function leaveNet(toTitle = true) {
     if (app.walk) app.island.exit();
     net?.close();
@@ -123,6 +144,11 @@ export function createNetSession(app) {
   }
 
   // 知らない名前なら false
+  /**
+   * @param {string} act
+   * @param {any} [arg]
+   * @returns {boolean}
+   */
   function onAct(act, arg) {
     switch (act) {
       case 'goto-online':
@@ -133,7 +159,7 @@ export function createNetSession(app) {
       case 'net-create':
       case 'net-create-walk': {
         const kind = act === 'net-create-walk' ? 'walk' : 'game';
-        const name = document.getElementById('net-name')?.value.trim() || 'プレイヤー';
+        const name = inputEl('net-name')?.value.trim() || 'プレイヤー';
         online.busy = true;
         online.error = null;
         app.onlinePanel.render();
@@ -155,8 +181,8 @@ export function createNetSession(app) {
         return true;
       }
       case 'net-join': {
-        const name = document.getElementById('net-name')?.value.trim() || 'プレイヤー';
-        const code = (document.getElementById('net-code')?.value ?? '')
+        const name = inputEl('net-name')?.value.trim() || 'プレイヤー';
+        const code = (inputEl('net-code')?.value ?? '')
           .toUpperCase().replace(/[^A-Z]/g, '');
         if (code.length !== 4) {
           online.error = '合言葉は英字4文字です';
@@ -169,7 +195,7 @@ export function createNetSession(app) {
         return true;
       }
       case 'net-server-save': {
-        const url = document.getElementById('net-server')?.value.trim() ?? '';
+        const url = inputEl('net-server')?.value.trim() ?? '';
         if (url) lsSet('server', url.replace(/\/$/, ''));
         else lsRemove('server');
         // ?server= の一時指定より保存を優先させる(明示的な操作なので上書きしてよい)

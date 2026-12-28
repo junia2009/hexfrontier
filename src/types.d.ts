@@ -298,6 +298,8 @@ export type Dialog =
   | { type: 'settings'; settings: Record<string, any> };
 
 export type DialogType = Dialog['type'];
+type OneDialog<D, T> = D extends { type: infer U } ? T extends U ? Omit<D, 'type'> & { type: T } : never : never;
+export type DialogOf<T extends DialogType> = OneDialog<Dialog, T>;
 
 /** 選びかけの場所。どれか1つだけが入る */
 export interface Pending { vertexId?: VertexId; edgeId?: EdgeId; hexId?: HexId }

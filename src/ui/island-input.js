@@ -1,8 +1,12 @@
+// @ts-check
 // 島を歩く操作(なぞり・ジャンプ・弓と釣りのボタン・鍵盤)
 //
 // app は main.js の窓口(中身は main.js の `const app`)。
 
+/** @import { App } from '../app.d.ts' */
 
+
+/** @param {App} app */
 export function createIslandInput(app) {
   // ---- 島を歩く: 操作 ----
   //
@@ -10,25 +14,41 @@ export function createIslandInput(app) {
   // 盤面のタップ判定とはぶつからない(歩行中は data-screen が 'walk' なので
   // 対戦用のハンドラは state を見て何もしない)。
 
+  /** @typedef {{ id: number, x: number, y: number }} Touch */
+  /** @type {{ move: Touch | null, look: Touch | null }} */
   const walkTouch = { move: null, look: null };
   const stickEl = () => document.getElementById('walk-stick');
+  // つまみ(枠の中の丸)を動かす
+  /** @type {(el: HTMLElement, x: number, y: number) => void} */
+  const moveKnob = (el, x, y) => {
+    const knob = /** @type {HTMLElement} */ (el.firstElementChild);
+    knob.style.transform = `translate(${x}px, ${y}px)`;
+  };
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   function walkStickShow(x, y) {
     const el = stickEl();
     if (!el) return;
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     el.classList.add('on');
-    el.firstElementChild.style.transform = 'translate(0,0)';
+    moveKnob(el, 0, 0);
   }
 
+  /**
+   * @param {number} dx
+   * @param {number} dy
+   */
   function walkStickMove(dx, dy) {
     document.getElementById('walk-hud')?.classList.add('moved');
     const el = stickEl();
     const max = 44;
     const d = Math.hypot(dx, dy);
     const k = d > max ? max / d : 1;
-    if (el) el.firstElementChild.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    if (el) moveKnob(el, dx * k, dy * k);
     // 画面の下方向が -y(前に進む)
     app.walk?.setStick((dx * k) / max, (-dy * k) / max);
   }
@@ -49,11 +69,12 @@ export function createIslandInput(app) {
   // walk の API を呼ぶので、ここを通らない。
   const islandInputOff = () => app.demoRunning;
 
+  /** @param {PointerEvent} e */
   function walkPointerDown(e) {
     if (!app.walk || app.islandPanels.bookOpen || islandInputOff()) return;
     // ボタンの上で始まったなぞりは、移動にも視点にも使わない
     // (ジャンプや「もどる」を押しただけで視点が回ってしまう)
-    if (e.target.closest('button')) return;
+    if (/** @type {Element} */ (e.target).closest('button')) return;
     app.islandPanels.closeLists();
     const left = e.clientX < window.innerWidth / 2;
     // **弓を構えている間は、左半分で狙う。** 撃つボタンは右下にあるので、
@@ -76,6 +97,7 @@ export function createIslandInput(app) {
     }
   }
 
+  /** @param {PointerEvent} e */
   function walkPointerMove(e) {
     if (islandInputOff()) return;
     if (!app.walk) return;
@@ -92,6 +114,7 @@ export function createIslandInput(app) {
     }
   }
 
+  /** @param {PointerEvent} e */
   function walkPointerUp(e) {
     if (walkTouch.move?.id === e.pointerId) {
       walkTouch.move = null;

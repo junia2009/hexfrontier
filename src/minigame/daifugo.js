@@ -76,9 +76,12 @@ export function cleanRules(src) {
 // ---- 称号 ----
 
 export const TITLES = ['daifugo', 'fugo', 'heimin', 'hinmin', 'daihinmin'];
+/** @type {Record<string, string>} */
 export const TITLE_JP = {
   daifugo: '大富豪', fugo: '富豪', heimin: '平民', hinmin: '貧民', daihinmin: '大貧民',
 };
+/** @param {string} id */
+export const titleJp = (id) => TITLE_JP[id] ?? '';
 
 // 上がった順から称号を決める。人数が少ないと真ん中が無くなる。
 //   2人 … 大富豪 / 大貧民
