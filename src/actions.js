@@ -161,6 +161,9 @@ const AWAITING_ACTIONS = {
   spyPick: 'PICK_SPY',
 };
 
+// 割り込みへの返事でしか使えない種別
+const RESPONSE_ACTIONS = new Set(Object.values(AWAITING_ACTIONS));
+
 // 交易の一斉提案は1手番にこの回数まで(内容を変えて出し直せる)
 export const MAX_OFFERS_PER_TURN = 3;
 
@@ -212,6 +215,10 @@ export function validateAction(state, action) {
   } else {
     if (state.phase !== 'main') return 'メインフェーズではありません';
     if (pid !== state.currentPlayer) return 'あなたの手番ではありません';
+    // **返事の種別は、返事を待っているときにしか通さない。** 以前はここが抜けていて、
+    // 自分の手番に MOVE_ROBBER を送るだけで何度でも札を奪えた(画面からは出せない手だが、
+    // オンラインでは相手が何を送ってくるか分からない)
+    if (RESPONSE_ACTIONS.has(action.type)) return 'いまは選ぶ場面ではありません';
   }
 
   switch (action.type) {
@@ -244,7 +251,7 @@ export function validateAction(state, action) {
       if (sumRes(action.resources) !== need) return `ちょうど${need}枚捨ててください`;
       for (const r of ALL_CARD_KEYS) {
         const n = action.resources[r] ?? 0;
-        if (n < 0) return '不正な枚数です';
+        if (!Number.isInteger(n) || n < 0) return '不正な枚数です';
         if (n > cardCount(p, r)) return '手札が足りません';
       }
       return null;
@@ -509,7 +516,7 @@ export function validateAction(state, action) {
       if (sumRes(action.cards) !== need) return `ちょうど${need}枚選んでください`;
       for (const r of ALL_CARD_KEYS) {
         const n = action.cards[r] ?? 0;
-        if (n < 0) return '不正な枚数です';
+        if (!Number.isInteger(n) || n < 0) return '不正な枚数です';
         if (n > cardCount(p, r)) return '手札が足りません';
       }
       return null;
@@ -522,7 +529,7 @@ export function validateAction(state, action) {
       if (sumRes(action.cards) !== need) return `ちょうど${need}枚選んでください`;
       for (const r of ALL_CARD_KEYS) {
         const n = action.cards[r] ?? 0;
-        if (n < 0) return '不正な枚数です';
+        if (!Number.isInteger(n) || n < 0) return '不正な枚数です';
         // 相手の手札が伏せられている(自席以外を見ている)ときは手元では判定しない
         if (!handHidden(t) && n > cardCount(t, r)) return '相手はそれだけ持っていません';
       }
