@@ -3,7 +3,7 @@
 // 手札・ボタン・ダイアログは DOM で作る。クリックは data-act 属性で main.js に委譲。
 
 /** @import { IconName } from './icons.js' */
-/** @import { Cost, GameState, Pid, Piece, UiState } from '../types.d.ts' */
+/** @import { Cost, GameState, Pid, Piece, Player, UiState } from '../types.d.ts' */
 
 import { PIECE_LIMITS } from '../rules/build.js';
 import { RESOURCES, RES_JP, DEV_JP } from '../state.js';
@@ -17,7 +17,7 @@ import { FISH_USES, fishCount, hasOldShoe, shoeTargets } from '../rules/fish.js'
 import { SHIP_COST, SHIP_LIMIT, movableShips } from '../rules/sea.js';
 import { roadBuildingCount, roadBuildingSpots } from '../rules/road-building.js';
 import { achievementById } from '../achievements.js';
-import { legalSetupEdges } from '../ai/legal-moves.js';
+import { legalSettlementVertices, legalSetupEdges } from '../ai/legal-moves.js';
 import { diplomatMovable, weddingGiftSize } from '../rules/cak/progress-cards.js';
 import { BARBARIAN_TRACK_LENGTH, knightContribution, barbarianStrength } from '../rules/cak/barbarians.js';
 import {
@@ -248,6 +248,18 @@ function renderHand(state, ui) {
     (extra ? `<div class="hrow extra">${extra}</div>` : '');
 }
 
+// 建てるのに要る資源を、手札と同じ色の丸で並べる。持っているぶんは塗り、
+// 足りないぶんは輪だけ ── 費用を覚えていなくても、何が足りないかが分かる
+/**
+ * @param {Player} p
+ * @param {Cost} cost
+ */
+function costDots(p, cost) {
+  const dots = RESOURCES.flatMap((r) => Array.from({ length: cost[r] ?? 0 },
+    (_, i) => `<i class="${r}${p.resources[r] > i ? '' : ' no'}"></i>`));
+  return `<span class="cost" aria-hidden="true">${dots.join('')}</span>`;
+}
+
 // 手番のボタン一式を組み立てる。**DOM には触らない**ので、node から
 // そのまま検証できる(押せる/押せないの判断がルールエンジンと食い違って
 // いないか、test/hud-render.test.js が突き合わせている)。
@@ -269,12 +281,13 @@ export function controlsHtml(state, mobile) {
    * @param {string} [title]
    * @param {number | null} [stock]
    * @param {string} [cls]
+   * @param {Cost | null} [cost]
    */
-  const btn = (act, label, enabled, title = '', stock = null, cls = '') => {
+  const btn = (act, label, enabled, title = '', stock = null, cls = '', cost = null) => {
     const badge = stock == null
       ? ''
       : `<span class="stock ${stock === 0 ? 'out' : ''}">${stock}</span>`;
-    return `<button data-act="${act}"${cls ? ` class="${cls}"` : ''} ${enabled ? '' : 'disabled'} title="${title}">${label}${badge}</button>`;
+    return `<button data-act="${act}"${cls ? ` class="${cls}"` : ''} ${enabled ? '' : 'disabled'} title="${title}">${label}${badge}${cost ? costDots(p, cost) : ''}</button>`;
   };
 
   // 資源が足りていても、手元のコマが尽きていれば建てられない(公式ルール)。
@@ -293,7 +306,7 @@ export function controlsHtml(state, mobile) {
       : type === 'settlement'
         ? '開拓地のコマがありません(都市にすると1つ手元に戻ります)'
         : `${PIECE_JP[type]}のコマがありません`;
-    return btn(act, label, myTurn && rolled && canAfford(p, cost) && n > 0, title, n);
+    return btn(act, label, myTurn && rolled && canAfford(p, cost) && n > 0, title, n, '', cost);
   };
 
   /**
@@ -312,26 +325,26 @@ export function controlsHtml(state, mobile) {
    * @param {string} improve
    */
   const cakBtns = (knight, wall, improve) => [
-    btn('mode:knight', knight, myTurn && rolled && canAfford(p, KNIGHT_COSTS.build), '羊毛1 鉱石1(不活性で配置。各レベル2体まで)'),
+    btn('mode:knight', knight, myTurn && rolled && canAfford(p, KNIGHT_COSTS.build), '羊毛1 鉱石1(不活性で配置。各レベル2体まで)', null, '', KNIGHT_COSTS.build),
     btn('mode:wall', wall, myTurn && rolled && canAfford(p, WALL_COST) && wallsLeft(state, HUMAN) > 0,
-      `レンガ2(手札上限+2。残り${wallsLeft(state, HUMAN)}枚)`, wallsLeft(state, HUMAN)),
+      `レンガ2(手札上限+2。残り${wallsLeft(state, HUMAN)}枚)`, wallsLeft(state, HUMAN), '', WALL_COST),
     btn('improve-open', improve, myTurn && rolled, '商品で都市を改良'),
   ];
   const devLeft = state.bank.devDeck.length;
   /** @param {string} label */
   const devBtn = (label) =>
     btn('buy-dev', label, myTurn && rolled && canAfford(p, COSTS.devCard) && devLeft > 0,
-      devLeft > 0 ? `羊毛1 小麦1 鉱石1(山札の残り${devLeft}枚)` : '発展カードの山札がなくなりました', devLeft);
+      devLeft > 0 ? `羊毛1 小麦1 鉱石1(山札の残り${devLeft}枚)` : '発展カードの山札がなくなりました', devLeft, '', COSTS.devCard);
   const dragonMode = state.mode === 'dragon';
   /** @param {string} label */
   const towerBtn = (label) =>
-    btn('mode:tower', label, myTurn && rolled && canAfford(p, TOWER_COST), '木材1 レンガ1 鉱石1(隣接ヘックスの襲撃を撃退して財宝)');
+    btn('mode:tower', label, myTurn && rolled && canAfford(p, TOWER_COST), '木材1 レンガ1 鉱石1(隣接ヘックスの襲撃を撃退して財宝)', null, '', TOWER_COST);
   const seaMode = state.mode === 'sea';
   const shipsLeft = SHIP_LIMIT - Object.values(state.ships ?? {}).filter((x) => x.player === HUMAN).length;
   /** @param {string} label */
   const shipBtn = (label) =>
     btn('mode:ship', label, myTurn && rolled && canAfford(p, SHIP_COST) && shipsLeft > 0,
-      `木材1 羊毛1(海に面した辺。残り${shipsLeft}隻)`, shipsLeft);
+      `木材1 羊毛1(海に面した辺。残り${shipsLeft}隻)`, shipsLeft, '', SHIP_COST);
   /** @param {string} label */
   const moveShipBtn = (label) =>
     btn('mode:moveship', label,
@@ -488,12 +501,13 @@ export function statusText(state, ui) {
 // 自分の手番で何も選んでいないときの一言。
 // 建てられるものがあればそれを、無ければ**いちばん近い目標まであと何が要るか**を出す
 // (必要な資源を覚えていない人が、交易で何をもらえばいいか分かるように)。
-// 置ける場所があるかまでは見ない ── 光る場所はボタンを押せば出る
+// 開拓地は置ける角があるときだけ目標にする。無ければ、まず道をのばす番
 /** @param {GameState} state */
 export function nextBuildHint(state) {
   const p = state.players[HUMAN];
   const goals = /** @type {const} */ (['city', 'settlement', 'road'])
     .filter((t) => piecesLeft(state, HUMAN, t) > 0
+      && (t !== 'settlement' || legalSettlementVertices(state, HUMAN).length > 0)
       && (t !== 'city' || piecesLeft(state, HUMAN, 'settlement') < PIECE_LIMITS.settlement))
     .map((t) => {
       const need = RESOURCES

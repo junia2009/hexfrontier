@@ -14,6 +14,25 @@ const TEXT = { road: '最長', army: '騎士' };
 /** @type {Map<string, HTMLCanvasElement>} */
 const cache = new Map();
 
+const FONT = '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
+
+/** はじめての対戦のおすすめ。番号は丸、行き先は「次はここ」 @param {CanvasRenderingContext2D} g @param {number} count */
+function drawTip(g, count) {
+  g.fillStyle = '#ffd23f';
+  g.strokeStyle = '#17384d';
+  g.lineWidth = 6;
+  g.beginPath();
+  if (count) g.arc(SIGN_W / 2, SIGN_H / 2, SIGN_H / 2 - 4, 0, Math.PI * 2);
+  else g.roundRect(4, 8, SIGN_W - 8, SIGN_H - 16, 16);
+  g.fill();
+  g.stroke();
+  g.fillStyle = '#17384d';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `800 ${count ? 62 : 44}px ${FONT}`;
+  g.fillText(count ? String(count) : '次はここ', SIGN_W / 2, SIGN_H / 2 + 4, SIGN_W - 24);
+}
+
 /** 札の絵。左の帯が持ち主の色 @param {HonorSign} sign */
 export function signCanvas({ kind, player, count }) {
   const key = `${kind}:${player}:${count}`;
@@ -23,6 +42,11 @@ export function signCanvas({ kind, player, count }) {
   cv.width = SIGN_W;
   cv.height = SIGN_H;
   const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
+  if (kind === 'tip') {
+    drawTip(g, count);
+    cache.set(key, cv);
+    return cv;
+  }
   g.fillStyle = PLAYER_COLORS[player];
   g.beginPath();
   g.roundRect(3, 3, SIGN_W - 6, SIGN_H - 6, 12);
@@ -32,7 +56,7 @@ export function signCanvas({ kind, player, count }) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillStyle = '#fff';
-  g.font = '800 54px "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
+  g.font = `800 54px ${FONT}`;
   g.fillText(TEXT[kind], 69, SIGN_H / 2 + 3, 112);
   g.fillStyle = '#17384d';
   g.font = '800 62px system-ui, sans-serif';

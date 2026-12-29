@@ -2045,6 +2045,65 @@
   .title-foot button.big.sub { font-size: 15.5px; padding-top: 13px; padding-bottom: 13px; background: var(--panel); }
   #load-note:not(:empty) { background: var(--panel); padding: 3px 12px; border-radius: var(--r); }
 
+  /* 初めての人には「はじめての対戦」を主役に、ふつうの対戦を控えめに */
+  #title-lesson { display: none; flex-direction: column; gap: 2px; }
+  #title-lesson small { font-size: 12px; font-weight: 500; opacity: 0.92; }
+  body.newcomer #title-lesson { display: flex; }
+  body.newcomer #title-start {
+    background: var(--panel); color: var(--head); border-color: var(--head);
+    font-size: 15.5px; padding-top: 13px; padding-bottom: 13px;
+  }
+  .lesson-row {
+    display: block; width: 100%; margin-bottom: 10px; padding: 12px 14px; text-align: left; white-space: normal;
+    background: #fff6d6; border: 1.5px solid var(--head); border-radius: var(--r); color: var(--head);
+  }
+  .lesson-row b { font-size: 15.5px; }
+  .lesson-row small { display: block; margin-top: 2px; color: var(--dim); }
+
+  /* はじめての対戦の案内。盤の下の端、手札の欄のすぐ上 */
+  #coach { display: none; }
+  body[data-screen="game"] #coach.on {
+    display: block; position: fixed; z-index: 6; left: 12px;
+    bottom: calc(var(--bottom-h, 0px) + 10px); width: 340px; max-width: calc(100vw - 24px);
+    padding: 10px 12px; background: #fff6d6; color: var(--head);
+    border: 1.5px solid var(--head); border-radius: var(--r2);
+    box-shadow: 0 4px 14px rgba(9, 32, 48, 0.28);
+  }
+  body.mobile[data-screen="game"] #coach.on { left: 8px; right: 8px; width: auto; max-width: none; bottom: calc(var(--bottom-h, 0px) + 6px); }
+  body[data-screen="game"] #coach.on.up { z-index: 11; top: calc(12px + env(safe-area-inset-top, 0px)); bottom: auto; }
+  body[data-screen="game"] #coach.on.off { width: auto; right: auto; padding: 0; border: none; background: none; box-shadow: none; }
+  #coach.off button { font-size: 12px; padding: 6px 12px; background: #fff6d6; }
+  .coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .coach-head b { font-size: 14.5px; line-height: 1.35; }
+  .coach-head button { flex: none; padding: 4px 10px; font-size: 11px; background: none; border-color: transparent; color: var(--dim); }
+  #coach p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--ink, var(--head)); }
+  #coach .coach-note { margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(23, 56, 77, 0.35); font-weight: 700; }
+  .coach-spots { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-top: 7px; }
+  .coach-spot {
+    position: relative; padding: 7px 6px 6px 31px; min-width: 0;
+    text-align: left; white-space: normal; background: var(--panel); line-height: 1.3;
+  }
+  .coach-spot i {
+    position: absolute; left: 5px; top: 7px; width: 22px; height: 22px; border-radius: 50%; background: #ffd23f; border: 1.5px solid var(--head);
+    font: 800 13px/20px system-ui, sans-serif; text-align: center;
+  }
+  .coach-spot b { display: block; font-size: 11.5px; }
+  .coach-spot small { display: block; margin-top: 2px; font-size: 10px; font-weight: 500; color: var(--dim); }
+  /* 低い画面では、場所を選んでいる間だけ文を省いて盤を見せる */
+  @media (max-height: 740px) { #coach.pick p:not(.coach-note) { display: none; } #coach.pick .coach-note { border: none; padding-top: 0; } }
+  .coach-glow { animation: coachglow 1.3s ease-in-out infinite; }
+  @keyframes coachglow { 50% { box-shadow: 0 0 0 4px #ffd23f; } }
+  @media (prefers-reduced-motion: reduce) { .coach-glow { animation: none; box-shadow: 0 0 0 3px #ffd23f; } }
+
+  /* 建てるのに要る資源。塗りは持っているぶん、輪は足りないぶん */
+  .cost { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: 1px; }
+  .cost i { width: 7px; height: 7px; border-radius: 50%; background: var(--cr); border: 1.5px solid var(--cr); }
+  .cost i.no { background: transparent; }
+  .cost .wood { --cr: #1f7a35; } .cost .brick { --cr: #b5452f; } .cost .sheep { --cr: #6f9a1f; }
+  .cost .wheat { --cr: #c98a10; } .cost .ore { --cr: #66788c; }
+  body.mobile .cost { margin: 0; gap: 1.5px; }
+  body.mobile .cost i { width: 6px; height: 6px; border-width: 1.2px; }
+
   /* 遊ぶ以外の入口。アイコン+小ラベルを1行に並べる */
   .title-dock {
     display: flex; width: 100%; padding: 4px;
@@ -2525,7 +2584,9 @@
       </div>
       <div class="title-foot">
         <div id="load-note"></div>
-        <button class="primary big" data-act="goto-select">対戦をはじめる</button>
+        <!-- まだ1戦も終えていない人にだけ、いちばん上に出す(ui/lesson-panel.js) -->
+        <button class="primary big" id="title-lesson" data-act="lesson-start">はじめての対戦<small>案内を見ながら、5点で終わる短い1戦</small></button>
+        <button class="primary big" id="title-start" data-act="goto-select">対戦をはじめる</button>
         <button class="big sub" data-act="goto-online"><i data-ic="people"></i>友だちとオンライン</button>
         <!-- 遊ぶ以外の入口。アイコン+小さなラベルの一列にまとめる -->
         <div class="title-dock">
@@ -2571,6 +2632,9 @@
   <div id="screen-demos" class="screen">
     <div class="select-panel rules-panel" id="demos-panel"></div>
   </div>
+
+  <!-- はじめての対戦の案内(src/lesson.js) -->
+  <div id="coach" aria-live="polite"></div>
 
   <div id="walk-hud">
     <div class="walk-top">

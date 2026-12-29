@@ -289,7 +289,8 @@ test('案内: 建てられるものか、いちばん近い目標まであと何
   hold({ wheat: 2, ore: 2 });
   assert.equal(nextBuildHint(state), '都市まで、あと鉱石1');
   hold({ wood: 1, brick: 1, sheep: 1, wheat: 1 });
-  assert.match(nextBuildHint(state), /開拓地・道の資源/);
+  // 開拓地は、建てられる角があるときだけ言う(序盤は道をのばすまで無い)
+  assert.match(nextBuildHint(state), /\(道の資源/);
   // 盤に開拓地が1つも無ければ、都市は目標にしない
   hold({ wheat: 2, ore: 2 });
   state.buildings = {};

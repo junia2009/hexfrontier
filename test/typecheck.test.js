@@ -12,7 +12,7 @@ const url = (f) => new URL(`../${f}`, import.meta.url);
 const dir = (d) => readdirSync(url(`${d}/`)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`);
 
 const TYPED = [
-  'src/actions.js', 'src/state.js', 'src/rng.js', 'src/storage.js', 'src/typed.js',
+  'src/actions.js', 'src/state.js', 'src/rng.js', 'src/storage.js', 'src/typed.js', 'src/lesson.js',
   ...dir('src/rules'), ...dir('src/rules/cak'), ...dir('src/net'), ...dir('server'),
   ...dir('src/ai'),
   'src/ui-sync.js', 'src/ui-highlights.js', 'src/ui-confirm.js', 'src/board-click.js',

@@ -181,6 +181,8 @@ export interface GameState {
   barbarians: { position: number };
   metropolis: Record<Track, VertexId | null>;
   winner: Pid | null;
+  /** 勝利点を既定から変えた対戦(はじめての対戦)だけにある */
+  goal?: number;
   log: string[];
 }
 
@@ -306,7 +308,13 @@ export interface Pending { vertexId?: VertexId; edgeId?: EdgeId; hexId?: HexId }
 
 /** 光らせる場所(= いま選べる場所) */
 /** 最長交易路・最大騎士力の札。vertexId の上に立てる */
-export interface HonorSign { kind: 'road' | 'army'; player: Pid; count: number; vertexId: VertexId }
+/** tip は、はじめての対戦のおすすめ(count は 1〜3 の番号。0 なら「次はここ」) */
+export interface HonorSign { kind: 'road' | 'army' | 'tip'; player: Pid; count: number; vertexId: VertexId }
+
+// ---- はじめての対戦(lesson.js) ----
+export interface LessonSpot { vertexId: VertexId; label: string; why: string }
+/** 案内の札。act は光らせるボタンの data-act('' なら無し) */
+export interface LessonAdvice { head: string; text: string; act?: string; spots?: LessonSpot[] }
 
 export interface Highlights { vertices?: VertexId[]; edges?: EdgeId[]; hexes?: HexId[] }
 

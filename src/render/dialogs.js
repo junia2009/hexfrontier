@@ -751,7 +751,16 @@ function dlgWinner(state, ui, d, p) {
       <span><b>${a.name}</b><small>${a.desc}</small></span></div>`)
     .join('') + (rest > 0 ? `<div class="ach new"><span class="aicon">${icon('cup')}</span>
       <span><b>ほか${rest}件</b><small>「実績」で確認できます</small></span></div>` : '');
-  return `<h3 class="win-title">${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!</h3>
+  const title = `<h3 class="win-title">${state.players[/** @type {Pid} */ (state.winner)].name}の勝利!</h3>`;
+  // はじめての対戦は記録に残さないので、戦績のかわりに次の対戦へ誘う
+  if (state.goal != null) {
+    return `${title}${rows}
+      <p>${state.winner === HUMAN ? '勝ち方はもう分かりましたね。' : 'ひととおりの流れは、これで全部です。'}ふつうの対戦は10点まで。やることは同じです。</p>
+      <div class="row end"><button data-act="goto-title">タイトルへ</button>
+        <button data-act="lesson-start">もう一度</button>
+        <button class="primary" data-act="goto-select">ふつうの対戦へ</button></div>`;
+  }
+  return `${title}
     ${rows}
     ${got ? `<p class="ach-head">実績を解除しました</p>${got}` : ''}
     <div class="row end">

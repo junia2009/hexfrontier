@@ -19,7 +19,8 @@ export const VICTORY_POINTS_TO_WIN_DRAGON = 12;
  */
 export function pointsToWin(state, pid = null) {
   let goal = VICTORY_POINTS_TO_WIN;
-  if (state.mode === 'cak') goal = VICTORY_POINTS_TO_WIN_CAK;
+  if (state.goal != null) goal = state.goal; // 対戦ごとに決めた点(はじめての対戦)
+  else if (state.mode === 'cak') goal = VICTORY_POINTS_TO_WIN_CAK;
   else if (state.mode === 'dragon') goal = VICTORY_POINTS_TO_WIN_DRAGON;
   else if (state.mode === 'sea') goal = SEA_VICTORY_POINTS;
   if (pid != null && state.players[pid]?.fish?.includes('shoe')) goal += 1;

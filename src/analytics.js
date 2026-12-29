@@ -56,6 +56,8 @@ const EVENTS = {
   'game-end-cpu': (m) => mode(m) && {
     path: `🏁 CPU戦を最後まで遊んだ ― ${mode(m)}`, title: '勝敗がつくまで遊んだ(途中でやめていない)',
   },
+  'lesson-start': () => ({ path: '🔰 はじめての対戦を始めた', title: '案内つきの、5点で終わる対戦' }),
+  'lesson-end': () => ({ path: '🔰 はじめての対戦を最後まで遊んだ', title: '勝敗がつくまで遊んだ' }),
   'online-start': (m) => mode(m) && {
     path: `🌐 オンライン対戦が始まった ― ${mode(m)}`, title: '合言葉の部屋で対戦が始まった(部屋ごとに1回)',
   },

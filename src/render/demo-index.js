@@ -65,6 +65,8 @@ export function demoIndexHtml(sections, chapters, { open = null } = {}) {
   const n = sections.filter((s) => chapters.some((c) => c.section === s.id)).length;
   return `<h3>▶ あそびかた</h3>
     <div class="panel-scroll">
+      <button class="lesson-row" data-act="lesson-start"><b>はじめての対戦</b>
+        <small>案内を見ながら、5点で終わる短い1戦。やって覚えたい人に</small></button>
       <div class="net-note">本物の画面がそのまま動きます。途中でやめられます。</div>
       ${n > 1 ? `<button class="rsec-all" data-act="demos-openall">${
         open === 'all' ? '⊖ ぜんぶ閉じる' : `⊕ ぜんぶ開く（${n}節・${chapters.length}本）`}</button>` : ''}

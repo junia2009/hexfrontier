@@ -1843,6 +1843,10 @@ export class Board3D {
     // 画面が白むだけ。何個置いてあるか・大会中かどうかの判定は main.js が
     // 持つ(砂時計と同じ。夜の見えにくさで差が付く形にしない)。
     this.nightGlow = 0;
+    // 盤の上に札が重なるあいだの、映す範囲のずらし(setClear)
+    /** @type {{ k: number, x: number, y: number }} */
+    this._clear = { k: 1, x: 0, y: 0 };
+    this._clearTo = { k: 1, x: 0, y: 0 };
     // サイコロの柄(gear.js)。null で既定。**盤の state には入れない** ──
     // 自分の画面だけの話で、相手には届かない(gear.js の1つめ)
     /** @type {DiceGear | null} */
@@ -2018,6 +2022,7 @@ export class Board3D {
         // damping でカメラを動かし続ける ── そのまま呼ぶと、ミニゲーム側の
         // カメラ操作と毎フレーム取り合って画面がガタつく。
         if (!this.onFrame) this.controls.update();
+        this._tickClear();
         // 選べる場所は屋外のスマホでも見える濃さで点滅させる(下限を上げる)
         const a = 0.62 + 0.18 * Math.sin(t / 260);
         for (const m of this.pulseMats) m.opacity = a;
@@ -3246,8 +3251,9 @@ export class Board3D {
    */
   _addSigns(ui) {
     const h = ui.highlights ?? {};
-    if (h.vertices?.length || h.edges?.length || h.hexes?.length || ui.selected) return;
+    const busy = h.vertices?.length || h.edges?.length || h.hexes?.length || ui.selected;
     for (const sign of ui.signs ?? []) {
+      if (busy && sign.kind !== 'tip') continue;   // おすすめの札は、選んでいる間にこそ要る
       const key = `honor:${sign.kind}:${sign.player}:${sign.count}`;
       let m = this._signMats.get(key);
       if (!m) {
@@ -3302,6 +3308,52 @@ export class Board3D {
       if (k === kind && cands.has(id)) return id;
     }
     return null;
+  }
+
+  // 盤を、画面のこの範囲(キャンバスの中のピクセル)に収める。null で元どおり。
+  // カメラは動かさず映す範囲だけをずらすので、向きも拡大も利用者のもののまま残る
+  /**
+   * @param {{ left: number, top: number, right: number, bottom: number } | null} box
+   * @param {Board} [board]
+   */
+  setClear(box, board) {
+    this._clearTo = { k: 1, x: 0, y: 0 };
+    if (!box || !board) return;
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    this.camera.clearViewOffset();
+    this.camera.updateMatrixWorld();
+    const pts = boardVertexIds(board).map((v) => vpos(v).project(this.camera));
+    const xs = pts.map((p) => ((p.x + 1) / 2) * w);
+    const ys = pts.map((p) => ((1 - p.y) / 2) * h);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    // 縮めすぎると角を押せなくなるので、6割で止める
+    const k = Math.max(0.6, Math.min(1, (box.right - box.left) / (x1 - x0), (box.bottom - box.top) / (y1 - y0)));
+    this._clearTo = {
+      k,
+      x: (x0 + x1) / 2 - (box.left + box.right) / 2 / k,
+      y: (y0 + y1) / 2 - (box.top + box.bottom) / 2 / k,
+    };
+    this._applyClear();
+  }
+
+  _tickClear() {
+    const a = this._clear;
+    const b = this._clearTo;
+    if (a.k === b.k && a.x === b.x && a.y === b.y) return;
+    const near = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 0.5 && Math.abs(a.k - b.k) < 0.002;
+    this._clear = near ? { ...b } : {
+      k: a.k + (b.k - a.k) * 0.18, x: a.x + (b.x - a.x) * 0.18, y: a.y + (b.y - a.y) * 0.18,
+    };
+    this._applyClear();
+  }
+
+  _applyClear() {
+    const { k, x, y } = this._clear;
+    const w = this.container.clientWidth || 1;
+    const h = this.container.clientHeight || 1;
+    if (k === 1 && !x && !y) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w, h, x, y, w / k, h / k);
   }
 
   // 視点を初期アングルに戻す

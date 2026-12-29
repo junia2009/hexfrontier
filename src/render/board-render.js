@@ -1475,9 +1475,11 @@ export function drawBoard(ctx, width, height, state, ui, time = 0) {
 
   const lit = ui.highlights ?? {};
   // 置く場所を選んでいる間は、選べる場所を隠さないように札を引っこめる
-  if (!lit.vertices?.length && !lit.edges?.length && !lit.hexes?.length && !ui.selected) {
-    for (const sign of ui.signs ?? []) drawSign(ctx, view, sign);
-  }
+  // (はじめての対戦のおすすめだけは、選んでいる間にこそ要る)
+  const busy = !!(lit.vertices?.length || lit.edges?.length || lit.hexes?.length || ui.selected);
+  const signs = (ui.signs ?? []).filter((s) => !busy || s.kind === 'tip');
+  if (!busy) for (const sign of signs) drawSign(ctx, view, sign);
   drawHighlights(ctx, view, lit, ui.selected, time);
+  if (busy) for (const sign of signs) drawSign(ctx, view, sign);
   return view;
 }

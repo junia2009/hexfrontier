@@ -79,7 +79,7 @@ export const isMode = (m) => MODE_IDS.includes(m);
 /**
  * @param {{
  *   seed?: number, playerCount?: number, humanIndex?: number, names?: string[] | null,
- *   mode?: Mode, difficulty?: Difficulty, diceMode?: DiceMode,
+ *   mode?: Mode, difficulty?: Difficulty, diceMode?: DiceMode, goal?: number | null,
  * }} [opts]
  * @returns {GameState}
  */
@@ -87,6 +87,7 @@ export function createGame({
   seed = 1, playerCount = 4, humanIndex = 0, names = null, mode = 'base',
   difficulty = 'hard', // CPU難易度: 'easy' | 'normal' | 'hard'(評価ノイズ量)
   diceMode = 'random', // 出目: 'random'(毎回独立。既定) | 'balanced'(36通りの山札)
+  goal = null, // 勝利点をルールの既定から変える(はじめての対戦だけ)
 } = {}) {
   let rng = makeRng(seed);
   let board;
@@ -146,6 +147,7 @@ export function createGame({
   for (let i = playerCount - 1; i >= 0; i--) queue.push({ player: i, round: 2 });
 
   return {
+    ...(goal == null ? {} : { goal }),
     seed,
     mode,
     difficulty,

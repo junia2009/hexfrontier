@@ -23,6 +23,8 @@ import { actionForPending, cancelPending } from './ui-confirm.js';
 import { applyBoardClick } from './board-click.js';
 import { computeHighlights, honorSigns, longestRoute } from './ui-highlights.js';
 import { createAdminPanel } from './ui/admin-panel.js';
+import { createLessonPanel } from './ui/lesson-panel.js';
+import { cpuRests, isLesson } from './lesson.js';
 import { createArcheryPanel } from './ui/archery-panel.js';
 import { createBoardFx } from './ui/board-fx.js';
 import { createCardPlay } from './ui/card-play.js';
@@ -190,6 +192,7 @@ const cards = createCardPlay(app);
 const gameActions = createGameActions(app);
 const onlinePanel = createOnlinePanel(app);
 const admin = createAdminPanel(app);
+const lesson = createLessonPanel(app);
 const skin = createSkin(app);
 // 島
 const island = createIslandWalk(app);
@@ -344,6 +347,8 @@ function recordFinishedGame() {
   if (recordedState === state) return;
   recordedState = state;
   if (session.isWatching()) return;
+  // はじめての対戦は5点で終わる。最短勝利や実績に混ぜると、ふつうの記録が壊れる
+  if (isLesson(state)) return lesson.finished();
   if (!demo.running) track(session.isOnline() ? 'game-end-online' : 'game-end-cpu', state.mode);
   // オンライン対戦は席の入れ替わりや観戦があるので、まずは CPU 戦だけ数える
   if (session.isOnline()) return;
@@ -457,7 +462,7 @@ function refresh() {
   }
   ui.highlights = screen === 'game' ? computeHighlights(state, ui, HUMAN) : {};
   ui.route = screen === 'game' ? longestRoute(state) : [];
-  ui.signs = screen === 'game' ? honorSigns(state, ui.route) : [];
+  ui.signs = lesson.sync() ?? (screen === 'game' ? honorSigns(state, ui.route) : []);
   ui.selected = ui.pending ?? (ui.pendingVertex ? { vertexId: ui.pendingVertex } : null);
   applyViewMode();
   if (viewMode === '3d' && renderer3d) {
@@ -476,6 +481,7 @@ function refresh() {
     }
   }
   renderHUD(state, ui);
+  lesson.render();
   boardFx.maybeTurnFx();
 }
 
@@ -567,9 +573,11 @@ function scheduleCpu() {
   if (demo.running) return; // あそびかたデモ中は台本だけが盤面を動かす
   const pid = actingCpu();
   if (pid == null) return;
-  const delay = state.awaiting ? 300 : state.phase === 'setup' ? 450 : 550;
+  // はじめての対戦では、相手が何をしたか目で追えるようにゆっくり打つ
+  const delay = isLesson(state) ? 950 : state.awaiting ? 300 : state.phase === 'setup' ? 450 : 550;
   cpuTimer = setTimeout(() => {
-    const action = chooseAction(state, pid);
+    /** @type {Action | null} */
+    const action = cpuRests(state, pid) ? { type: 'END_TURN', player: pid } : chooseAction(state, pid);
     if (!action) return;
     const prevState = state;
     try {
@@ -727,7 +735,7 @@ function onAct(act, arg) {
 // test/actions.test.js が、受け手の無いボタンと二重の受け手を見張っている
 const actionHandlers = [
   { onAct }, menu, session, demo, sound, island, islandPanels, islandMeet, dfg,
-  decor, skin, walkMap, fishing, admin, gameActions,
+  decor, skin, walkMap, fishing, admin, lesson, gameActions,
 ];
 
 document.addEventListener('click', (e) => {
