@@ -4,20 +4,72 @@
 // ここが返す候補から board-click.js が選び、ui-confirm.js がアクションにする。
 // **DOM に触らない**ので、そのまま検証できる(test/ui-highlights.test.js)。
 
-/** @import { Action, GameState, Highlights, Pid, ProgressParams, UiState } from './types.d.ts' */
+/** @import { Action, EdgeId, GameState, Highlights, HonorSign, VertexId, Pid, ProgressParams, UiState } from './types.d.ts' */
 
 import { validateAction } from './actions.js';
 import {
   legalCityVertices, legalRoadEdges, legalRobberHexes, legalSettlementVertices,
   legalSetupEdges, legalSetupVertices, legalShipEdges,
 } from './ai/legal-moves.js';
-import { boardVertexIds } from './rules/board.js';
+import { LAYOUT, boardVertexIds } from './rules/board.js';
 import { razableCities } from './rules/cak/barbarians.js';
 import {
   diplomatMovable, diplomatDestinations, deserterKnights, deserterSpots,
 } from './rules/cak/progress-cards.js';
+import { longestRoadPath } from './rules/victory.js';
 import { pieceForEdge, roadBuildingSpots } from './rules/road-building.js';
 import { movableShips } from './rules/sea.js';
+
+// 最長交易路になっている道と船(たどった順)。持ち主がいなければ空。
+// 選べる場所ではないので highlights とは分けて持つ
+/** @param {GameState} state */
+export function longestRoute(state) {
+  const holder = state.longestRoad.player;
+  return holder == null ? [] : longestRoadPath(state, holder);
+}
+
+// 上がタイルのまん中ではなく辺になっている角か。ここに立てた札は、
+// 左右のタイルのあいだに収まって数字チップを隠さない
+/** @param {VertexId} vid */
+function openAbove(vid) {
+  const at = LAYOUT.vertices[vid];
+  return LAYOUT.vertexEdges[vid].some((e) => LAYOUT.edges[e].v.some((o) => {
+    const v = LAYOUT.vertices[o];
+    return Math.abs(v.x - at.x) < 0.01 && v.y < at.y - 0.01;
+  }));
+}
+
+// 盤に立てる札。最長交易路は道のまん中あたり、最大騎士力は持ち主の町の上。
+// 札どうしが重なって読めなくならないよう、騎士の札は道の札からいちばん遠い町を選ぶ
+/**
+ * @param {GameState} state
+ * @param {EdgeId[]} route
+ * @returns {HonorSign[]}
+ */
+export function honorSigns(state, route) {
+  /** @type {HonorSign[]} */
+  const signs = [];
+  const { longestRoad, largestArmy } = state;
+  if (longestRoad.player != null && route.length > 1) {
+    // となり合う辺が分け合う角。1つおきに「上が空いた角」になる
+    const joints = route.slice(1).map((e, i) =>
+      /** @type {VertexId} */ (LAYOUT.edges[e].v.find((v) => LAYOUT.edges[route[i]].v.includes(v))));
+    const mid = Math.floor(joints.length / 2);
+    const vertexId = [joints[mid], joints[mid - 1], joints[mid + 1]].find((v) => v && openAbove(v))
+      ?? joints[mid];
+    if (vertexId) signs.push({ kind: 'road', player: longestRoad.player, count: longestRoad.length, vertexId });
+  }
+  if (state.mode !== 'cak' && largestArmy.player != null) {
+    const from = signs.length ? LAYOUT.vertices[signs[0].vertexId] : { x: 0, y: 0 };
+    /** @param {string} v */
+    const far = (v) => Math.hypot(LAYOUT.vertices[v].x - from.x, LAYOUT.vertices[v].y - from.y);
+    const own = Object.keys(state.buildings).filter((v) => state.buildings[v].player === largestArmy.player);
+    const vertexId = own.sort((a, b) => Number(openAbove(b)) - Number(openAbove(a))
+      || far(b) - far(a) || (a < b ? -1 : 1))[0];
+    if (vertexId) signs.push({ kind: 'army', player: largestArmy.player, count: largestArmy.count, vertexId });
+  }
+  return signs;
+}
 
 // 光らせる場所を { vertices | edges | hexes } で返す。無ければ {}
 /**

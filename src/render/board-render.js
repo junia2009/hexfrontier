@@ -6,12 +6,13 @@
 
 /**
  * @import {
- *   Board, GameState, Highlights, Knight, Pending, Pid, Resource, Terrain, UiState,
+ *   Board, GameState, Highlights, HonorSign, Knight, Pending, Pid, Resource, Terrain, UiState,
  * } from '../types.d.ts'
  */
 /** @import { BoardGear, BoardView, Rng, RoofShape } from '../render.d.ts' */
 
 import { LAYOUT, PIPS, LAKE_NUMBERS, boardVertexIds } from '../rules/board.js';
+import { SIGN_H, SIGN_W, signCanvas } from './honor-sign.js';
 import { boardBottom, boardTop } from '../gear.js';
 
 export const PLAYER_COLORS = ['#e04848', '#3d7dd8', '#f0973c', '#9d5fd8'];
@@ -1048,6 +1049,43 @@ function drawPirate(ctx, view, hid) {
   ctx.restore();
 }
 
+// 札。町や道を隠さないよう、交点の少し上に出す
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {HonorSign} sign
+ */
+function drawSign(ctx, view, sign) {
+  const v = LAYOUT.vertices[sign.vertexId];
+  const [px, py] = toPixel(view, v.x, v.y);
+  const w = Math.max(view.scale * 0.82, 42);
+  const h = (w * SIGN_H) / SIGN_W;
+  ctx.drawImage(signCanvas(sign), px - w / 2, py - view.scale * 0.2 - h, w, h);
+}
+
+// 最長交易路の光。道の下に、辺の端から端まで明るい帯を敷く
+/**
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {BoardView} view
+ * @param {string[]} route
+ */
+function drawRoute(ctx, view, route) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#fff6cf';
+  ctx.shadowColor = '#ffe27a';
+  ctx.shadowBlur = view.scale * 0.22;
+  ctx.lineWidth = view.scale * 0.21;
+  ctx.beginPath();
+  for (const eid of route) {
+    const [a, b] = LAYOUT.edges[eid].v.map((v) => LAYOUT.vertices[v]);
+    ctx.moveTo(...toPixel(view, a.x, a.y));
+    ctx.lineTo(...toPixel(view, b.x, b.y));
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * @param {CanvasRenderingContext2D} ctx
  * @param {BoardView} view
@@ -1409,6 +1447,7 @@ export function drawBoard(ctx, width, height, state, ui, time = 0) {
 
   if (state.board.pirate != null) drawPirate(ctx, view, state.board.pirate);
 
+  if (ui.route?.length) drawRoute(ctx, view, ui.route);
   for (const [eid, road] of Object.entries(state.roads)) {
     drawRoad(ctx, view, eid, road.player);
   }
@@ -1434,6 +1473,11 @@ export function drawBoard(ctx, width, height, state, ui, time = 0) {
     drawKnight(ctx, view, vid, k);
   }
 
-  drawHighlights(ctx, view, ui.highlights ?? {}, ui.selected, time);
+  const lit = ui.highlights ?? {};
+  // 置く場所を選んでいる間は、選べる場所を隠さないように札を引っこめる
+  if (!lit.vertices?.length && !lit.edges?.length && !lit.hexes?.length && !ui.selected) {
+    for (const sign of ui.signs ?? []) drawSign(ctx, view, sign);
+  }
+  drawHighlights(ctx, view, lit, ui.selected, time);
   return view;
 }

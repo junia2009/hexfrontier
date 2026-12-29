@@ -26,20 +26,20 @@ export function pointsToWin(state, pid = null) {
   return goal;
 }
 
-// pid の最長交易路(辺の本数)。敵の建物がある頂点は通り抜けられない。
+// pid の最長交易路(たどった順の辺)。盤で光らせるのにも使う。敵の建物がある頂点は通り抜けられない。
 // 航海者たちでは道と船を合算するが、両者は「自分の建物の上でだけ」つながる(公式)。
 /**
  * @param {GameState} state
  * @param {Pid} pid
  */
-export function longestRoadLength(state, pid) {
+export function longestRoadPath(state, pid) {
   const roadSet = new Set(
     Object.keys(state.roads).filter((eid) => state.roads[eid].player === pid),
   );
   const shipSet = new Set(
     Object.keys(state.ships ?? {}).filter((eid) => state.ships[eid].player === pid),
   );
-  if (roadSet.size + shipSet.size === 0) return 0;
+  if (roadSet.size + shipSet.size === 0) return [];
 
   const blocked = (/** @type {VertexId} */ v) => {
     const b = state.buildings[v];
@@ -54,10 +54,15 @@ export function longestRoadLength(state, pid) {
 
   /** @type {Set<EdgeId>} */
   const used = new Set();
+  /** @type {EdgeId[]} */
+  let best = [];
+  /** @type {EdgeId[]} */
+  const trail = [];
   // kind: 直前にたどった辺の種類('road' | 'ship')。null は起点。
-  /** @type {(v: VertexId, kind: Piece | null) => number} */
+  /** @type {(v: VertexId, kind: Piece | null) => void} */
   const dfs = (v, kind) => {
-    let max = 0;
+    if (trail.length > best.length) best = [...trail];
+    if (trail.length && blocked(v)) return;
     for (const eid of LAYOUT.vertexEdges[v]) {
       if (used.has(eid)) continue;
       const next = roadSet.has(eid) ? 'road' : shipSet.has(eid) ? 'ship' : null;
@@ -65,19 +70,21 @@ export function longestRoadLength(state, pid) {
       // 種類が変わる乗り継ぎは、自分の開拓地・都市の上でしかできない
       if (kind && kind !== next && !isMine(v)) continue;
       used.add(eid);
+      trail.push(eid);
       const [a, b] = LAYOUT.edges[eid].v;
       const other = a === v ? b : a;
-      const len = 1 + (blocked(other) ? 0 : dfs(other, next));
-      if (len > max) max = len;
+      dfs(other, next);
+      trail.pop();
       used.delete(eid);
     }
-    return max;
   };
 
-  let best = 0;
-  for (const v of startVerts) best = Math.max(best, dfs(v, null));
+  for (const v of startVerts) dfs(v, null);
   return best;
 }
+
+/** @type {(state: GameState, pid: Pid) => number} */
+export const longestRoadLength = (state, pid) => longestRoadPath(state, pid).length;
 
 // 保持者は「他者に厳密に超えられる」まで維持。5本未満になったら失う。
 /** @param {GameState} state */

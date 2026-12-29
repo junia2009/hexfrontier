@@ -15,7 +15,7 @@
 // (登録側は updateViaCache: 'none' で HTTP キャッシュを介さず sw.js を確認する)
 
 // >>> precache:generated (scripts/gen-precache.mjs で生成。手で編集しない)
-const PRECACHE_VERSION = '5280ff5f0737';
+const PRECACHE_VERSION = '6ebe877bf7b4';
 const PRECACHE = [
   './',
   './icons/apple-touch-icon.png',
@@ -105,6 +105,7 @@ const PRECACHE = [
   './src/render/dialogs.js',
   './src/render/dom.js',
   './src/render/gear-swatch.js',
+  './src/render/honor-sign.js',
   './src/render/hud-common.js',
   './src/render/hud-render.js',
   './src/render/icons.js',

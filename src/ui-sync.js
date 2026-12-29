@@ -101,6 +101,8 @@ export function freshUi() {
     toast: null,
     highlights: {},
     selected: null,
+    route: [], // 最長交易路の光
+    signs: [], // 最長交易路・最大騎士力の札
     expandedPlayer: null, // モバイルのプレイヤーチップ展開
     unlocked: [], // 直前の対戦で新しく解除した実績(勝敗ダイアログで出す)
   };

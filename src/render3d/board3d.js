@@ -18,6 +18,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   LAYOUT, PIPS, LAKE_NUMBERS, boardVertexIds, boardEdgeIds,
 } from '../rules/board.js';
+import { SIGN_H, SIGN_W, signCanvas } from '../render/honor-sign.js';
 import { RES_JP_SHORT } from '../state.js';
 import { nightAt, skyPhase } from '../minigame/daynight.js';
 import { BARBARIAN_TRACK_LENGTH as BARB_TRACK } from '../rules/cak/barbarians.js';
@@ -159,6 +160,7 @@ function extrudedHex(scale, height, bevel = 0.025) {
 }
 
 const GEO = {
+  glow: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), // 最長交易路の光
   tile: extrudedHex(0.965, TILE_TOP - 0.06),
   beach: extrudedHex(1.08, 0.09),
   hexFlat: (() => {
@@ -784,6 +786,29 @@ function basePlate(pid, r = 0.2) {
   );
   m.position.y = 0.018;
   return m;
+}
+
+// 光のにじみ。まん中が濃く、ふちへ消える
+/** @type {THREE.CanvasTexture | null} */
+let glowTex = null;
+function glowTexture() {
+  if (glowTex) return glowTex;
+  const cv = document.createElement('canvas');
+  cv.width = 128;
+  cv.height = 64;
+  const g = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d'));
+  // 線を重ねて描き、ふちへ向けて薄くする(filter の blur は iOS で効かない)
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  for (let w = 54; w > 14; w -= 3) {
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(30, 32);
+    g.lineTo(98, 32);
+    g.stroke();
+  }
+  glowTex = new THREE.CanvasTexture(cv);
+  return glowTex;
 }
 
 /**
@@ -1947,6 +1972,13 @@ export class Board3D {
     this.pulseMats = [];
     /** @type {Map<string, THREE.MeshBasicMaterial>} */
     this._markMats = new Map();
+    // 最長交易路の光。たどった順に1辺1つ(流れる光の濃さを別々に変える)
+    /** @type {THREE.MeshBasicMaterial[]} */
+    this._routeMats = [];
+    this._routeLen = 0;
+    /** @type {Map<string, THREE.SpriteMaterial>} */
+    this._signMats = new Map();
+    this._calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     // 外した静的レイヤー。次に1枚描き終えてから捨てる(_sweep)
     /** @type {THREE.Object3D[]} */
     this._stale = [];
@@ -1989,6 +2021,7 @@ export class Board3D {
         // 選べる場所は屋外のスマホでも見える濃さで点滅させる(下限を上げる)
         const a = 0.62 + 0.18 * Math.sin(t / 260);
         for (const m of this.pulseMats) m.opacity = a;
+        this._tickRoute(t);
         this._tickDice(t);
         if (this.seaUniforms) this.seaUniforms.uTime.value = t / 1000;
         this._tickSky(t);
@@ -3144,6 +3177,9 @@ export class Board3D {
       this.highlightGroup.add(s);
     }
 
+    this._addRoute(state, ui.route ?? []);
+    this._addSigns(ui);
+
     const sel = ui.selected;
     if (sel) {
       if (sel.vertexId) {
@@ -3163,6 +3199,83 @@ export class Board3D {
         s.position.set(c.x, TILE_TOP + 0.045, c.y);
         this.highlightGroup.add(s);
       }
+    }
+  }
+
+  /**
+   * 最長交易路を光らせる。道の下に明るい帯を敷き、端から端へ光を流す。
+   * 道の色は変えない(誰の道かが分からなくなる)
+   * @param {GameState} state
+   * @param {string[]} route
+   */
+  _addRoute(state, route) {
+    this._routeLen = route.length;
+    route.forEach((eid, i) => {
+      const m = (this._routeMats[i] ??= new THREE.MeshBasicMaterial({
+        map: glowTexture(), color: 0xffe9a0, transparent: true, depthWrite: false, toneMapped: false,
+      }));
+      const [v1, v2] = LAYOUT.edges[eid].v.map(vpos);
+      const dir = v2.clone().sub(v1);
+      const g = new THREE.Group();
+      // 下の帯は道からはみ出すにじみ、上の線は道の背の光
+      const halo = new THREE.Mesh(GEO.glow, m);
+      const line = new THREE.Mesh(GEO.box, m);
+      if (state.ships?.[eid]) {
+        placeShip(g, eid, state.board);   // 船は海の上、岸から離れた所にいる
+        halo.scale.set(dir.length() * 1.1, 1, 0.9);
+        halo.position.y = 0.02;
+        g.add(halo);
+      } else {
+        g.position.copy(v1).add(v2).multiplyScalar(0.5);
+        g.position.y = TILE_TOP;
+        g.rotation.y = -Math.atan2(dir.z, dir.x);
+        halo.scale.set(dir.length() * 1.12, 1, 0.62);
+        halo.position.y = 0.035;
+        line.scale.set(dir.length() * 0.6, 0.012, 0.04);
+        line.position.y = 0.118;
+        g.add(halo, line);
+      }
+      this.highlightGroup.add(g);
+    });
+  }
+
+  /**
+   * 最長交易路・最大騎士力の札を立てる。置く場所を選んでいる間は、
+   * 選べる場所を隠さないように引っこめる
+   * @param {UiState} ui
+   */
+  _addSigns(ui) {
+    const h = ui.highlights ?? {};
+    if (h.vertices?.length || h.edges?.length || h.hexes?.length || ui.selected) return;
+    for (const sign of ui.signs ?? []) {
+      const key = `honor:${sign.kind}:${sign.player}:${sign.count}`;
+      let m = this._signMats.get(key);
+      if (!m) {
+        const tex = new THREE.CanvasTexture(signCanvas(sign));
+        tex.colorSpace = THREE.SRGBColorSpace;
+        m = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, toneMapped: false });
+        this._signMats.set(key, m);
+      }
+      const sp = new THREE.Sprite(m);
+      const w = 0.98 * (this.boardK ?? 1);   // 広い盤では引いて写るので、そのぶん大きく
+      sp.scale.set(w, (w * SIGN_H) / SIGN_W, 1);
+      sp.center.set(0.5, 0);
+      sp.position.copy(vpos(sign.vertexId));
+      sp.position.y += 0.4;
+      sp.renderOrder = 5;
+      this.highlightGroup.add(sp);
+    }
+  }
+
+  /** @param {number} t */
+  _tickRoute(t) {
+    const n = this._routeLen;
+    if (!n) return;
+    const head = (t / 170) % (n + 7);   // 流れきってから少し間を置く
+    for (let i = 0; i < n; i += 1) {
+      const wave = this._calm?.matches ? 0.4 : Math.exp(-((head - 1 - i) ** 2) / 1.6);
+      this._routeMats[i].opacity = 0.72 + 0.28 * wave;
+      this._routeMats[i].color.setRGB(1, 0.78 + 0.2 * wave, 0.3 + 0.6 * wave);
     }
   }
 

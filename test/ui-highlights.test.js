@@ -13,7 +13,9 @@ import { dispatch, validateAction } from '../src/actions.js';
 import { chooseAction } from '../src/ai/cpu-player.js';
 import { applyBoardClick } from '../src/board-click.js';
 import { actionForPending } from '../src/ui-confirm.js';
-import { computeHighlights } from '../src/ui-highlights.js';
+import { longestRoadLength } from '../src/rules/victory.js';
+import { LAYOUT } from '../src/rules/board.js';
+import { computeHighlights, honorSigns, longestRoute } from '../src/ui-highlights.js';
 
 const ui0 = (over = {}) => ({
   mode: 'idle', pending: null, pendingVertex: null, pendingEdges: [], pendingPieces: [],
@@ -103,4 +105,55 @@ test('ハイライト: 何も選んでいないときは光らない', () => {
   // 動かす船・騎士を選ぶ前も同じ
   assert.deepEqual(computeHighlights(s, ui0({ mode: 'move-knight' }), 0), {});
   assert.deepEqual(computeHighlights(s, ui0({ mode: 'move-ship-to' }), 0), {});
+});
+
+test('最長交易路の光: 持ち主の道と船だけを、つながった順に、記録の本数ぶん光らせる', () => {
+  let seen = 0;
+  for (const mode of ['base', 'sea', 'cak']) {
+    for (const seed of [2, 5]) {
+      for (const { s } of boards(mode, seed, 700)) {
+        const route = longestRoute(s);
+        const { player, length } = s.longestRoad;
+        if (player == null) {
+          assert.deepEqual(route, [], '持ち主がいないのに光る');
+          continue;
+        }
+        seen += 1;
+        assert.equal(route.length, length);
+        assert.equal(route.length, longestRoadLength(s, player));
+        assert.equal(new Set(route).size, route.length, '同じ辺を2度通っている');
+        for (const e of route) assert.equal((s.roads[e] ?? s.ships?.[e])?.player, player);
+        for (let i = 1; i < route.length; i += 1) {
+          const prev = LAYOUT.edges[route[i - 1]].v;
+          assert.ok(LAYOUT.edges[route[i]].v.some((v) => prev.includes(v)), '途中で切れている');
+        }
+      }
+    }
+  }
+  assert.ok(seen > 50, `最長交易路のある盤が少ない(${seen})`);
+});
+
+test('札: 最長交易路は光る道の上、最大騎士力は持ち主の町の上に立ち、記録の数を出す', () => {
+  const seen = { road: 0, army: 0 };
+  for (const mode of ['base', 'sea', 'cak']) {
+    for (const { s } of boards(mode, 3, 900)) {
+      const route = longestRoute(s);
+      const signs = honorSigns(s, route);
+      const road = signs.find((x) => x.kind === 'road');
+      const army = signs.find((x) => x.kind === 'army');
+      assert.equal(!!road, s.longestRoad.player != null);
+      assert.equal(!!army, mode !== 'cak' && s.largestArmy.player != null);
+      if (road) {
+        seen.road += 1;
+        assert.deepEqual([road.player, road.count], [s.longestRoad.player, s.longestRoad.length]);
+        assert.ok(route.some((e) => LAYOUT.edges[e].v.includes(road.vertexId)));
+      }
+      if (army) {
+        seen.army += 1;
+        assert.deepEqual([army.player, army.count], [s.largestArmy.player, s.largestArmy.count]);
+        assert.equal(s.buildings[army.vertexId].player, army.player);
+      }
+    }
+  }
+  assert.ok(seen.road > 20 && seen.army > 20, JSON.stringify(seen));
 });

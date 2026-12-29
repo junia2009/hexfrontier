@@ -305,6 +305,9 @@ export type DialogOf<T extends DialogType> = OneDialog<Dialog, T>;
 export interface Pending { vertexId?: VertexId; edgeId?: EdgeId; hexId?: HexId }
 
 /** 光らせる場所(= いま選べる場所) */
+/** 最長交易路・最大騎士力の札。vertexId の上に立てる */
+export interface HonorSign { kind: 'road' | 'army'; player: Pid; count: number; vertexId: VertexId }
+
 export interface Highlights { vertices?: VertexId[]; edges?: EdgeId[]; hexes?: HexId[] }
 
 /** 画面側の状態。対戦の state とは別で、保存も送信もしない(main.js の freshUi が作る) */
@@ -331,6 +334,10 @@ export interface UiState {
   dialog: Dialog | null;
   toast: string | null;
   highlights: Highlights;
+  /** 盤で光らせる最長交易路(たどった順)。選べる場所ではない */
+  route: EdgeId[];
+  /** 盤に立てる札 */
+  signs: HonorSign[];
   selected: Pending | null;
   expandedPlayer: Pid | null;
   unlocked: string[];

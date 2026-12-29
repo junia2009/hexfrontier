@@ -21,7 +21,7 @@ import { initAnalytics, track } from './analytics.js';
 import { freshUi, syncUi as syncUiCore } from './ui-sync.js';
 import { actionForPending, cancelPending } from './ui-confirm.js';
 import { applyBoardClick } from './board-click.js';
-import { computeHighlights } from './ui-highlights.js';
+import { computeHighlights, honorSigns, longestRoute } from './ui-highlights.js';
 import { createAdminPanel } from './ui/admin-panel.js';
 import { createArcheryPanel } from './ui/archery-panel.js';
 import { createBoardFx } from './ui/board-fx.js';
@@ -456,6 +456,8 @@ function refresh() {
     }
   }
   ui.highlights = screen === 'game' ? computeHighlights(state, ui, HUMAN) : {};
+  ui.route = screen === 'game' ? longestRoute(state) : [];
+  ui.signs = screen === 'game' ? honorSigns(state, ui.route) : [];
   ui.selected = ui.pending ?? (ui.pendingVertex ? { vertexId: ui.pendingVertex } : null);
   applyViewMode();
   if (viewMode === '3d' && renderer3d) {
