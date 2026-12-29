@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Hexfrontier">
 <title>Hexfrontier</title>
 <style>
@@ -105,6 +105,20 @@
     user-select: none;
   }
 
+  /* iOS のホーム画面版は、時計の帯のぶん短い高さで始まり、下に地の色の帯が
+     残ることがある(iOS 26。帯の中には何も描けない)。ページが画面より長いと
+     iOS が高さを取り直すので、根元だけ帯のぶん伸ばす。取り直したあとや、帯の
+     無い端末では 100% と同じ高さになり、送れるようにはならない。
+     overflow を html に置くのは、body の hidden が画面全体に効くと、長いことが
+     iOS に伝わらないため */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html {
+      min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+      overflow: auto; overscroll-behavior: none;
+    }
+    body { height: 100dvh; }
+  }
+
   /* ---------- トップバー ---------- */
   #topbar {
     display: flex; align-items: center; gap: 12px;
@@ -137,7 +151,7 @@
     display: none;
     
   }
-  body.mobile #view-reset { right: 8px; top: calc(106px + env(safe-area-inset-top)); }
+  body.mobile #view-reset { right: 8px; top: 106px; }   /* 盤の枠が帯の下から始まるので、帯のぶんは足さない */
   #fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 
   /* ---------- サイドパネル ---------- */
@@ -2312,7 +2326,10 @@
   /* 盤は下の欄の手前で終える(高さは main.js が測って入れる)。
      下に敷くと、手札が増えたときに島の手前が隠れて置けなくなる */
   body.mobile #board-wrap { position: fixed; inset: 0; }
-  body.mobile[data-screen="game"] #board-wrap { bottom: var(--bottom-h, 0px); }
+  /* 上は時計の帯の下から。帯は iOS が塗りつぶすので、下に敷くと手番の枠の上辺が切れる */
+  body.mobile[data-screen="game"] #board-wrap {
+    top: env(safe-area-inset-top, 0px); bottom: var(--bottom-h, 0px);
+  }
   body.mobile #board3d canvas, body.mobile #board { touch-action: none; }
 
   /* サイド → 上部オーバーレイ(プレイヤーチップ横並び、ログ非表示) */

@@ -15,7 +15,7 @@
 // (登録側は updateViaCache: 'none' で HTTP キャッシュを介さず sw.js を確認する)
 
 // >>> precache:generated (scripts/gen-precache.mjs で生成。手で編集しない)
-const PRECACHE_VERSION = '5e51c071f87d';
+const PRECACHE_VERSION = '5280ff5f0737';
 const PRECACHE = [
   './',
   './icons/apple-touch-icon.png',
