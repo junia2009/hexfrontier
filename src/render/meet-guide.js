@@ -115,7 +115,7 @@ export const GUIDES = {
       ['🪑', 'エントリー', `受付でエントリーします。${MIN_PLAYERS}人からはじめられます`],
       ['🃏', 'えらぶ', '円卓に着くと画面の下半分が自分の手札です。出す札をタップして選びます'],
       ['👊', 'だす', '場より強ければ「出す」。出せないときは「パス」'],
-      ['⏱', 'まかせる', `${minutes(45000)}で手番が切れると、いちばん弱い手が自動で出ます`],
+      ['⏱', 'まかせる', `持ち時間(ふつうは${minutes(45000)})が切れると、代わりに自動で打ちます`],
     ],
     rules: [
       '弱い順に <b>3 4 5 6 7 8 9 10 J Q K A 2</b>、いちばん強いのがジョーカー',
@@ -148,16 +148,18 @@ const list = (items) => `<ul class="mg-list">${items.map((t) => `<li>${t}</li>`)
 /** @param {DfgRules | null} rules */
 function dfgRulesHtml(rules) {
   const rows = DFG_RULES.map((r) => {
-    const on = rules ? !!rules[r.id] : r.on;
-    const tag = rules
+    // 値から選ぶものは、いまの値(渡されなければ既定)を出す
+    const pick = r.opts?.find(([v]) => v === (rules?.[r.id] ?? r.on)) ?? r.opts?.find(([v]) => v === r.on);
+    const on = pick ? true : rules ? !!rules[r.id] : r.on;
+    const tag = pick ? `<span class="mg-on">${pick[1]}</span>` : rules
       ? (on ? '<span class="mg-on">入っている</span>' : '<span class="mg-off">なし</span>')
       : (r.on ? '<span class="mg-on">はじめから入っている</span>' : '');
     return `<div class="rrow mg-rule${on ? ' on' : ''}"><b>${r.name}</b>
       <span class="rcost">${tag}</span></div><p class="mg-desc">${r.desc}</p>`;
   }).join('');
-  return `<h4 class="sub">🃏 入れるルール(13種)</h4>
+  return `<h4 class="sub">🃏 入れるルール(${DFG_RULES.length}種)</h4>
     <p>${rules ? 'この卓に' : 'ゲームマスターが'}入れるものを選びます。${
-      rules ? '' : '5つは<b>はじめから入っています</b>。'}</p>${rows}`;
+      rules ? '' : `${DFG_RULES.filter((r) => !r.opts && r.on).length}つは<b>はじめから入っています</b>。`}</p>${rows}`;
 }
 
 // 集まり1つぶんの説明。id は meets.js の id(fishing / dragonhunt / raid / daifugo)

@@ -104,7 +104,14 @@ export interface Anchor extends XZ { angle: number }
 // ---- 大富豪 ----
 
 export type DfgTitle = 'daifugo' | 'fugo' | 'heimin' | 'hinmin' | 'daihinmin';
-export type DfgRules = Record<string, boolean>;
+/** 入/切は真偽、選ぶものは値 */
+export type DfgRules = Record<string, boolean | number | string>;
+export interface DfgRuleDef {
+  id: string; group: string; name: string; desc: string; on: boolean | number | string;
+  opts?: [number | string, string][]; needs?: string;
+}
+/** 場が流れたわけ */
+export type DfgCut = 'spade3' | 'kiri8' | 'rokuro' | 'kyukyu' | 'agari';
 /** 席 → 称号 */
 export type DfgTitles = Record<number, DfgTitle>;
 
@@ -116,16 +123,16 @@ export interface DfgPlay { kind: 'set' | 'seq'; n: number; rank: number; suits: 
 export interface DfgField extends DfgPlay { cards: number[]; by: number }
 export type DfgAwaiting =
   | { type: 'exchange' | 'give'; player: number; count: number; to: number }
-  | { type: 'discard'; player: number; count: number; to?: undefined };
-export interface DfgAction { type: string; player: number; cards?: number[] }
+  | { type: 'discard' | 'bomb'; player: number; count: number; to?: undefined };
+export interface DfgAction { type: string; player: number; cards?: number[]; ranks?: number[] }
 
 /** 卓の記録1つ。中身は t ごとに違う */
 export interface DfgLog {
   t: 'swap' | 'give' | 'discard' | 'pass' | 'play' | 'kakumei' | 'jback' | 'shibari' | 'reverse'
-    | 'clear' | 'out' | 'end' | DfgWhy;
+    | 'clear' | 'out' | 'end' | 'down' | 'bomb' | DfgWhy;
   by?: number; from?: number; to?: number; n?: number; place?: number;
   on?: boolean; forced?: boolean; reason?: string | null;
-  cards?: number[]; suits?: number[]; order?: number[];
+  cards?: number[]; suits?: number[]; order?: number[]; ranks?: number[]; cut?: DfgCut;
 }
 export interface DfgDemoted { player: number; why: DfgWhy; reason: string | null }
 
@@ -146,7 +153,8 @@ export interface DfgState {
   swapped: Record<number, boolean>;
   result: { order: number[]; titles: DfgTitles } | null;
   awaiting: DfgAwaiting | null;
-  pendingClear: boolean;
+  pendingClear: DfgCut | null;
+  steps: { type: 'give' | 'discard' | 'bomb'; count: number }[];
   phase: 'playing' | 'exchange' | 'ended';
   log: DfgLog[];
 }

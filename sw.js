@@ -15,7 +15,7 @@
 // (登録側は updateViaCache: 'none' で HTTP キャッシュを介さず sw.js を確認する)
 
 // >>> precache:generated (scripts/gen-precache.mjs で生成。手で編集しない)
-const PRECACHE_VERSION = '6ebe877bf7b4';
+const PRECACHE_VERSION = '5cd924d996e6';
 const PRECACHE = [
   './',
   './icons/apple-touch-icon.png',
@@ -70,6 +70,7 @@ const PRECACHE = [
   './src/minigame/logroll-fx.js',
   './src/minigame/logroll.js',
   './src/minigame/meet/cpu.js',
+  './src/minigame/meet/daifugo-cpu.js',
   './src/minigame/meet/daifugo-table.js',
   './src/minigame/meet/dragon-hunt.js',
   './src/minigame/meet/fishing-contest.js',

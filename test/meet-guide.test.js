@@ -95,7 +95,7 @@ test('あそびかた: 入れるルールの印は卓に合わせて変わる', 
   assert.equal(off.includes('入っている'), false, 'なしの卓なのに「入っている」が出る');
   const all = Object.fromEntries(DFG_RULES.map((r) => [r.id, true]));
   const on = guideBodyHtml('daifugo', { rules: all });
-  assert.equal(on.includes('>なし<'), false, '全部入りの卓なのに「なし」が出る');
+  assert.equal(on.includes('mg-off'), false, '全部入りの卓なのに「なし」が出る');
   // 渡さないときは既定(はじめから入っている5つ)を出す
   const plain = guideBodyHtml('daifugo');
   assert.match(plain, /はじめから入っている/);

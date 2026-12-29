@@ -12,21 +12,23 @@
 // 動くので、_step が「決着したら true」を返して早じまいさせている。
 // 制限時間のほうは、卓に着いたまま誰も戻ってこない部屋を畳むための保険。
 
-/** @import { DfgPlay, DfgAction, DfgState, DfgTitles, MeetOpts, MeetReply, RankRow } from '../../island.d.ts' */
+/** @import { DfgAction, DfgState, DfgTitles, MeetOpts, MeetReply, RankRow } from '../../island.d.ts' */
 /** @import { ContestView } from '../../types.d.ts' */
 
 import { MeetCore, RESULT_MS, MIN_PLAYERS } from './meet-core.js';
 import { makeRng, rngNext } from '../../rng.js';
 import {
-  TITLES, apply, classify, cleanRules, createTable, defaultRules,
-  forbiddenFinish, legalPlays, retire, validate, viewFor as tableViewFor,
+  TITLES, apply, cleanRules, createTable, defaultRules, retire, validate, viewFor as tableViewFor,
 } from '../daifugo.js';
+import { choosePick, choosePlay, weakestPlay } from './daifugo-cpu.js';
+
+export { weakestPlay };
 
 export { RESULT_MS, MIN_PLAYERS };
 
 // 卓に着いていられる時間の上限(保険)。ふつうは決着で先に終わる
 export const TABLE_MS = 30 * 60 * 1000;
-// ひとりが考え込んでいてよい時間。過ぎたらサーバーが代わりに打つ
+// ひとりが考え込んでいてよい時間(既定。ルールの「持ち時間」で変わる)。過ぎたらサーバーが代わりに打つ
 // ── 誰か1人が席を外しただけで、卓の全員が動けなくなるのを防ぐ。
 export const AUTO_MS = 45000;
 
@@ -45,7 +47,7 @@ export function dealSeed(base, round) {
 /** @type {Record<string, string>} */
 const PLAY_OPS = { play: 'PLAY', pass: 'PASS' };
 /** @type {Record<string, string>} */
-const PICK_OPS = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD' };
+const PICK_OPS = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD', bomb: 'BOMB' };
 
 export class DaifugoTable extends MeetCore {
   /** @param {MeetOpts} [opts] */
@@ -65,6 +67,9 @@ export class DaifugoTable extends MeetCore {
   }
 
   get perSeat() { return true; }
+
+  // いまの卓の持ち時間
+  get autoMs() { return Number(this.table?.rules.limit ?? this.rules.limit) * 1000 || AUTO_MS; }
 
   // 席の点は卓が持っている。器のほうには何も置かない
   _score() { return {}; }
@@ -114,7 +119,7 @@ export class DaifugoTable extends MeetCore {
   /** @param {number} now */
   _step(now) {
     if (!this.table) return false;
-    if (!this.table.result && now - this.actedAt >= AUTO_MS) this.autoPlay(now);
+    if (!this.table.result && now - this.actedAt >= this.autoMs) this.autoPlay(now);
     return !!this.table.result;
   }
 
@@ -142,8 +147,7 @@ export class DaifugoTable extends MeetCore {
     this.cpuMove(t, who, now);
   }
 
-  // CPU の1手。**いちばん弱い出せる手を出す**(大富豪の基本の打ちかた)。
-  // 出せる手が無ければパス。反則負けになる手は weakestPlay が後回しにする。
+  // CPU の1手。打ちかたは daifugo-cpu.js(強さはルールの「CPUの強さ」)
   /**
    * @param {DfgState} t
    * @param {number} who
@@ -151,20 +155,27 @@ export class DaifugoTable extends MeetCore {
    */
   cpuMove(t, who, now) {
     this.actedAt = now;
+    // でたらめは卓の種から引く(Math.random は使わない)
+    const next = structuredClone(t);
+    const rand = () => {
+      const [s, v] = rngNext(next.rng);
+      next.rng = s;
+      return v;
+    };
     if (t.awaiting) {
       const type = PICK_OPS[t.awaiting.type];
-      const pick = t.hands[who].slice(0, t.awaiting.count);
-      this.table = apply(structuredClone(t), { type, player: who, cards: pick });
+      this.table = apply(next, { type, player: who, ...choosePick(t, t.awaiting, rand) });
+      if (this.table.result) this.tick(now);
       return;
     }
-    const best = weakestPlay(t, who);
+    const best = choosePlay(t, who, rand);
     if (!best) {
       // 場が無いのに出せる手が無いことは無い(手札があれば必ず何か出せる)。
-      // ここへ来るのは場があって返せないときだけ。
-      this.table = apply(structuredClone(t), { type: 'PASS', player: who });
+      // ここへ来るのは場があって返さないときだけ。
+      this.table = apply(next, { type: 'PASS', player: who });
       return;
     }
-    this.table = apply(structuredClone(t), { type: 'PLAY', player: who, cards: best });
+    this.table = apply(next, { type: 'PLAY', player: who, cards: best });
     if (this.table.result) this.tick(now);
   }
 
@@ -231,7 +242,8 @@ export class DaifugoTable extends MeetCore {
     const cards = Array.isArray(msg?.cards) ? msg.cards : [];
     if (what === 'pick') {
       const type = PICK_OPS[this.table?.awaiting?.type ?? ''];
-      return type ? { type, player: seat, cards } : null;
+      const ranks = Array.isArray(msg?.ranks) ? msg.ranks : [];
+      return type ? { type, player: seat, cards, ranks } : null;
     }
     const type = PLAY_OPS[what];
     if (type === 'PASS') return { type, player: seat };
@@ -250,8 +262,7 @@ export class DaifugoTable extends MeetCore {
     this.actedAt = now;
     if (t.awaiting) {
       const type = PICK_OPS[t.awaiting.type];
-      const pick = t.hands[who].slice(0, t.awaiting.count);
-      this.table = apply(structuredClone(t), { type, player: who, cards: pick });
+      this.table = apply(structuredClone(t), { type, player: who, ...choosePick(t, t.awaiting, () => 0.5) });
       return;
     }
     if (t.field) {
@@ -306,7 +317,7 @@ export class DaifugoTable extends MeetCore {
       titles: this.titles ? { ...this.titles } : null,
       // 考える時間の残り。0 になるとサーバーが代わりに打つ
       turnRemain: this.table && !this.table.result
-        ? Math.max(0, AUTO_MS - (now - this.actedAt))
+        ? Math.max(0, this.autoMs - (now - this.actedAt))
         : 0,
     };
   }
@@ -338,7 +349,7 @@ export class DaifugoTable extends MeetCore {
     const t = new DaifugoTable({ ms: o?.ms ?? TABLE_MS })._load(o);
     t.base = makeRng(Number(o?.base) || 1);
     t.rules = cleanRules(o?.rules);
-    t.table = o?.table ?? null;
+    t.table = o?.table ? { ...o.table, rules: cleanRules(o.table.rules) } : null;
     t.titles = cleanTitles(o?.titles);
     t.game = Number(o?.game) || 0;
     t.actedAt = Number(o?.actedAt) || 0;
@@ -361,26 +372,4 @@ function cleanTitles(src) {
     out[k] = v;
   }
   return Object.keys(out).length ? out : null;
-}
-
-// いちばん弱い手。反則負けになる手は最後に回す
-/**
- * @param {DfgState} t
- * @param {number} who
- */
-export function weakestPlay(t, who) {
-  const list = legalPlays(t, who);
-  if (!list.length) return null;
-  /** @param {number[]} cs */
-  const key = (cs) => {
-    const play = /** @type {DfgPlay} */ (classify(cs, t.rules));   // 出せる手しか来ない
-    const foul = t.hands[who].length === cs.length && forbiddenFinish(t, play, cs) ? 1 : 0;
-    return [foul, cs.length, play.rank];
-  };
-  return list.reduce((best, cs) => {
-    const a = key(cs);
-    const b = key(best);
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? cs : best;
-    return best;
-  });
 }

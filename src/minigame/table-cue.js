@@ -20,7 +20,7 @@
 // (別の周回の同じ人のパスなど)にたまたま合って、まだ見ていない
 // 出来事を見たことにしてしまう。
 /** @type {(keyof DfgLog)[]} */
-const LOG_KEYS = ['t', 'by', 'from', 'to', 'n', 'place', 'on', 'reason', 'forced'];
+const LOG_KEYS = ['t', 'by', 'from', 'to', 'n', 'place', 'on', 'reason', 'forced', 'cut', 'ranks'];
 /**
  * @param {DfgLog | undefined} a
  * @param {DfgLog | undefined} b
@@ -121,6 +121,7 @@ export function actsFrom(entries) {
     else if (e.t === 'shibari') out.push({ kind: 'shibari' });
     else if (e.t === 'reverse') out.push({ kind: 'reverse', seat: e.by });
     else if (e.t === 'clear') out.push({ kind: 'clear', seat: e.by });
+    else if (e.t === 'bomb') out.push({ kind: 'bomb', seat: e.by });
     else if (e.t === 'foul') out.push({ kind: 'lose', seat: e.by });
   }
   return out;

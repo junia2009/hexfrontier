@@ -231,6 +231,7 @@ src/
 │       ├── dragon-hunt.js    # ドラゴンから逃げろ。竜を動かすのもここ
 │       ├── raid-contest.js   # 蛮族を射る。波の種を配る
 │       ├── logroll-contest.js # 丸太乗り。丸太の種と浮かべた場所を配る
+│       ├── daifugo-cpu.js    # 大富豪の CPU の打ちかた(弱い・普通・強い)
 │       ├── daifugo-table.js  # 大富豪。**席ごとに違うものを配る**
 │       ├── cpu.js            # 集まりに混ぜる CPU(体を島の上で動かす)
 │       └── local.js          # ひとりで歩くときに手元で回す器

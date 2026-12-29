@@ -4,15 +4,14 @@
 // app は main.js の窓口(読むだけ。中身は main.js の `const app`)。
 
 /** @import { App } from '../app.d.ts' */
-/** @import { DfgView } from '../island.d.ts' */
+/** @import { DfgLog, DfgRules, DfgView } from '../island.d.ts' */
 /** @import { ContestView } from '../types.d.ts' */
 
 import {
-  RULES as DFG_RULES, SUITS as DFG_SUITS, RANKS as DFG_RANKS, titleJp,
-  beatsField, classify, defaultRules, fitsShibari, forbiddenFinish,
+  RULES as DFG_RULES, RULE_GROUPS, SUITS as DFG_SUITS, RANKS as DFG_RANKS, titleJp,
+  beatsField, classify, cleanRules, defaultRules, finishFoul, fitsShibari,
   isJoker, playsFor, rankOf, suitOf,
 } from '../minigame/daifugo.js';
-import { AUTO_MS as DFG_AUTO_MS } from '../minigame/meet/daifugo-table.js';
 import { actsFrom, newLogEntries } from '../minigame/table-cue.js';
 import { setHTML } from '../render/dom.js';
 
@@ -26,6 +25,9 @@ export function createDaifugoPanel(app) {
   // 札を沈めて見せられる。通るかどうかを決めるのは、あくまでサーバー。
   /** @type {number[]} */
   let dfgSel = [];          // いま選んでいる札
+  /** @type {number[]} */
+  let dfgRanks = [];        // 12ボンバーで指名する数字
+  let dfgRulesSent = false; // 前に決めたルールを、この島の卓へ送ったか
   let dfgHandKey = '';      // 手札が変わったときだけ組み直すための目印
   let dfgRulesOpen = false;
   let dfgSeated = false;    // 円卓に座らせたか
@@ -90,7 +92,7 @@ export function createDaifugoPanel(app) {
       return { ok: false, why: `しばり中(${t.shibari.map((/** @type {number} */ x) => DFG_SUITS[x]).join('')})` };
     }
     // 反則負けになる手は止めない(公式どおり出せる)。代わりに必ず警告を出す
-    const foul = t.hand.length === dfgSel.length ? forbiddenFinish(t, play, dfgSel) : null;
+    const foul = finishFoul(t, t.hand, dfgSel);
     return { ok: true, why: foul ? `⚠ ${foul}` : '' };
   }
 
@@ -107,14 +109,16 @@ export function createDaifugoPanel(app) {
     if (!app.walk) return;
     const who = t.awaiting ? t.awaiting.player : t.turn;
     const idx = who == null ? null : t.players.indexOf(who);
-    const remain = (app.contest?.turnRemain ?? 0) / DFG_AUTO_MS;
+    const remain = (app.contest?.turnRemain ?? 0) / (Number(t.rules.limit) * 1000);
     app.walk.setTableTurn(idx == null || idx < 0 ? null : idx, who === seat, remain, who);
     app.walk.setTableHands(t.counts);
     // 出す/パス/上がり のしぐさ。**届いた記録の差分から出す** ──
     // 自分の操作だけで出すと、相手が打ったときに誰も動かない。
     // 配り直し(game が変わる)をまたいで差分を取らない。
     if (dfgLogGame !== t.game) { dfgLogGame = t.game; dfgLog = null; }
-    const acts = actsFrom(newLogEntries(dfgLog, t.log));
+    const fresh = newLogEntries(dfgLog, t.log);
+    if (dfgLog) dfgPop(fresh);   // 席に着いた直後は、前のぶんを出さない
+    const acts = actsFrom(fresh);
     dfgLog = t.log;
     if (acts.length) app.walk.setTableActs(acts);
   }
@@ -130,6 +134,7 @@ export function createDaifugoPanel(app) {
     if (!on) {
       dfgSel = []; dfgHandKey = ''; dfgPrev = null; dfgFieldKey = '';
       dfgLog = null; dfgLogGame = 0;
+      setHTML(document.getElementById('dfg-pop'), '');
       return;
     }
 
@@ -159,7 +164,8 @@ export function createDaifugoPanel(app) {
   function renderDfgTop(t, seat, mine) {
     const flags = [];
     if (t.revolution) flags.push('<span class="flag">革命</span>');
-    if (t.jback) flags.push('<span class="flag">Jバック</span>');
+    if (t.jback) flags.push('<span class="flag">11バック</span>');
+    if (t.dir < 0) flags.push('<span class="flag">逆回り</span>');
     if (t.shibari) flags.push(`<span class="flag">しばり ${t.shibari.map((/** @type {number} */ x) => DFG_SUITS[x]).join('')}</span>`);
     const who = t.awaiting ? t.awaiting.player : t.turn;
     const turn = who === seat
@@ -253,8 +259,41 @@ export function createDaifugoPanel(app) {
       if (a.to === seat) return `${who} から ${a.count}枚 届きます`;
       return `${who} が渡す札を選んでいます`;
     }
+    if (a.type === 'bomb') {
+      if (a.player === seat) return `12ボンバー! 全員が捨てる数字を ${a.count}つ 選んでください`;
+      return `${who} が12ボンバーの数字を選んでいます`;
+    }
     if (a.player === seat) return `捨てる ${a.count}枚 を選んでください`;
     return `${who} が捨てる札を選んでいます`;
+  }
+
+  // 起きたことを円卓の上に大きく出す。**場の札だけ見ても分からない**もの
+  // (なぜ流れたか・何の数字が消えたか)があるので、CPU がすぐ次を打っても
+  // 読めるように、手番とは別に2秒ほど残す
+  /** @param {DfgLog[]} entries */
+  function dfgPop(entries) {
+    const CUT = {
+      kiri8: '8切り', spade3: 'スペ3返し', rokuro: 'ろくろ首', kyukyu: '救急車', agari: 'あがり流し',
+    };
+    /** @type {string[][]} */
+    const lines = [];
+    for (const e of entries) {
+      const who = e.by == null ? '' : app.seatName(e.by);
+      if (e.t === 'bomb') {
+        const names = (e.ranks ?? []).map((r) => DFG_RANKS[r]).join('・');
+        lines.push(['12ボンバー', `${who}: ${names} が消えた(${e.n}枚)`]);
+      } else if (e.t === 'clear' && e.cut) lines.push([CUT[e.cut], '場が流れた']);
+      else if (e.t === 'kakumei') lines.push(['革命', `${who}: 強さが逆さに`]);
+      else if (e.t === 'jback') lines.push(['11バック', '流れるまで逆さ']);
+      else if (e.t === 'reverse') lines.push(['9リバース', '逆回り']);
+      else if (e.t === 'down') lines.push(['ダウンナンバー', who]);
+      else if (e.t === 'foul') lines.push(['反則負け', `${who}: ${e.reason ?? ''}`]);
+      else if (e.t === 'miyakoochi') lines.push(['都落ち', who]);
+    }
+    const el = document.getElementById('dfg-pop');
+    if (!el || !lines.length) return;
+    // 出し直すたびに要素を作り替えて、消えるまでの動きを頭から始める
+    el.innerHTML = `<div>${lines.map(([a, b]) => `<b>${a}</b><small>${b}</small>`).join('')}</div>`;
   }
 
   /**
@@ -266,6 +305,19 @@ export function createDaifugoPanel(app) {
   function renderDfgAct(t, seat, mine, waiting) {
     const el = document.getElementById('dfg-act');
     const note = document.getElementById('dfg-note');
+    if (t.awaiting?.type !== 'bomb' || !waiting) dfgRanks = [];
+    if (waiting && t.awaiting?.type === 'bomb') {
+      const { count } = t.awaiting;
+      // 自分が何枚持っているかも出す(自分も捨てるので)
+      const keys = DFG_RANKS.map((name, r) => {
+        const own = t.hand.filter((/** @type {number} */ c) => rankOf(c) === r).length;
+        return `<button class="${dfgRanks.includes(r) ? 'sel' : ''}" data-act="dfg-rank:${r}">${name}<small>${own ? `手札${own}` : '&nbsp;'}</small></button>`;
+      }).join('');
+      setHTML(note, `${dfgWaitNote(t, seat)}(${dfgRanks.length}/${count})`);
+      setHTML(el, `<div class="dfg-ranks">${keys}</div>
+        <button class="primary" data-act="dfg-pick" ${dfgRanks.length === count ? '' : 'disabled'}>この数字を捨てさせる</button>`);
+      return;
+    }
     if (waiting && t.awaiting) {
       const a = t.awaiting;
       setHTML(note, `${dfgWaitNote(t, seat)}(${dfgSel.length}/${a.count})`);
@@ -298,13 +350,57 @@ export function createDaifugoPanel(app) {
   function renderDfgRules() {
     const el = document.getElementById('dfg-rules');
     if (!el || !dfgRulesOpen) return;
-    const now = app.contest?.rules ?? defaultRules();
-    const rows = DFG_RULES.map((r) => `<button class="dfg-rule ${now[r.id] ? 'on' : ''}" data-act="dfg-rule:${r.id}">
-      <span class="box">${now[r.id] ? '✓' : ''}</span>
-      <span><b>${r.name}</b><small>${r.desc}</small></span>
-    </button>`).join('');
+    const now = nowRules();
+    const rows = RULE_GROUPS.map(([group, title]) => `<h5>${title}</h5>${
+      DFG_RULES.filter((r) => r.group === group).map((r) => {
+        if (r.opts) {
+          return `<div class="dfg-rule choose"><span><b>${r.name}</b><small>${r.desc}</small>
+            <span class="opts">${r.opts.map(([v, label], i) =>
+              `<button class="${now[r.id] === v ? 'on' : ''}" data-act="dfg-rule:${r.id}=${i}">${label}</button>`).join('')}</span></span></div>`;
+        }
+        // 相手のルールが入っていないと働かないもの(7渡しあがり禁止など)は沈める
+        const idle = r.needs && !now[r.needs];
+        const need = idle ? `(${DFG_RULES.find((x) => x.id === r.needs)?.name}を入れたとき)` : '';
+        return `<button class="dfg-rule ${now[r.id] ? 'on' : ''} ${idle ? 'idle' : ''}" data-act="dfg-rule:${r.id}">
+          <span class="box">${now[r.id] ? '✓' : ''}</span>
+          <span><b>${r.name}</b><small>${r.desc}${need}</small></span>
+        </button>`;
+      }).join('')}`).join('');
     setHTML(el, `<h4>🃏 入れるルールを決める</h4>${rows}
-      <div class="row end"><button class="primary" data-act="dfg-rules-close">とじる</button></div>`);
+      <div class="row end"><button data-act="dfg-rules-reset">初期化</button>
+        <button class="primary" data-act="dfg-rules-close">とじる</button></div>`);
+  }
+
+  const nowRules = () => cleanRules(app.contest?.rules);
+
+  // 決めたルールは端末に覚えておく。項目が多いので、島に入るたびに
+  // 選び直させない
+  const RULES_KEY = 'hexfrontier.dfgRules';
+  /** @param {DfgRules} rules */
+  function sendRules(rules) {
+    dfgRulesSent = true;
+    app.meetSend('rules', { rules });
+    try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* 保存できなくても遊べる */ }
+  }
+
+  // 前に決めたルールを、自分がホストの卓へ1度だけ送る。誰かがもう
+  // 変えたあと(既定と違う)なら、そちらを残す
+  /**
+   * @param {ContestView} c
+   * @param {number | null} seat
+   */
+  function restoreRules(c, seat) {
+    if (dfgRulesSent || c.phase === 'running' || seat == null || seat !== c.hostSeat) return;
+    dfgRulesSent = true;
+    try {
+      const raw = localStorage.getItem(RULES_KEY);
+      if (!raw) return;
+      const mine = cleanRules(JSON.parse(raw));
+      const base = JSON.stringify(defaultRules());
+      if (JSON.stringify(cleanRules(c.rules)) === base && JSON.stringify(mine) !== base) {
+        app.meetSend('rules', { rules: mine });
+      }
+    } catch { /* 壊れた保存は使わない */ }
   }
 
   // 卓が立った/畳まれたのに合わせて、円卓の席へ座らせる。
@@ -314,6 +410,7 @@ export function createDaifugoPanel(app) {
   function syncTable(c) {
     if (!app.walk || c?.kind !== 'daifugo') return;
     const seat = app.mySeat();
+    restoreRules(c, seat);
     const t = c.table;
     const sit = c.phase === 'running' && !!t && seat != null && t.players.includes(seat);
     if (sit === dfgSeated) return;
@@ -340,7 +437,9 @@ export function createDaifugoPanel(app) {
   // 島を出た。次の卓へ何も持ち越さない
   function reset() {
     dfgSeated = false;
+    dfgRulesSent = false;
     dfgSel = [];
+    dfgRanks = [];
     dfgHandKey = '';
     dfgPrev = null;
     dfgFieldKey = '';
@@ -370,17 +469,30 @@ export function createDaifugoPanel(app) {
         dfgSel = [];
         return true;
       case 'dfg-pick':
-        app.meetSend('pick', { cards: [...dfgSel] });
+        app.meetSend('pick', { cards: [...dfgSel], ranks: [...dfgRanks] });
         dfgSel = [];
+        dfgRanks = [];
         return true;
       case 'dfg-rules': setDfgRules(true); return true;
       case 'dfg-rules-close': setDfgRules(false); return true;
-      case 'dfg-rule': {         // ホストだけが押せる(サーバーも弾く)
-        const now = { ...(app.contest?.rules ?? defaultRules()) };
-        now[arg] = !now[arg];
-        app.meetSend('rules', { rules: now });
+      case 'dfg-rank': {          // 12ボンバーの数字
+        const r = Number(arg);
+        const max = dfgTable()?.awaiting?.count ?? 1;
+        dfgRanks = dfgRanks.includes(r) ? dfgRanks.filter((x) => x !== r) : [...dfgRanks, r].slice(-max);
+        renderDaifugo();
         return true;
       }
+      case 'dfg-rule': {         // ホストだけが押せる(サーバーも弾く)
+        const [id, pick] = String(arg).split('=');
+        const def = DFG_RULES.find((r) => r.id === id);
+        if (!def) return true;
+        const now = { ...nowRules() };
+        // 選ぶものは「何番目か」で届く。入/切は裏返す
+        now[id] = def.opts ? def.opts[Number(pick)]?.[0] ?? def.on : !now[id];
+        sendRules(now);
+        return true;
+      }
+      case 'dfg-rules-reset': sendRules(defaultRules()); return true;
       default: return false;
     }
   }

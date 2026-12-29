@@ -1330,6 +1330,24 @@
   #dfg.on { display: flex; }
   #dfg > * { pointer-events: auto; }
 
+  /* 技の知らせ。円卓の上、手札にかからない高さに2秒ほど */
+  #dfg-pop { position: absolute; z-index: 5; left: 0; right: 0; top: 20%; pointer-events: none; text-align: center; }
+  #dfg-pop > div {
+    display: inline-block; padding: 9px 24px; border-radius: 14px; opacity: 0;
+    background: rgba(6,18,32,0.88); border: 1.5px solid #ffd97d;
+    animation: dfgpop 2.3s ease-out;
+  }
+  #dfg-pop b { display: block; font-size: 23px; color: #ffd97d; letter-spacing: 0.06em; }
+  #dfg-pop small { display: block; font-size: 12.5px; color: #fff; }
+  #dfg-pop small + b { margin-top: 5px; }
+  @keyframes dfgpop {
+    0% { opacity: 0; transform: scale(0.7); } 9% { opacity: 1; transform: scale(1.07); }
+    15%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    @keyframes dfgpop { 0%, 82% { opacity: 1; } 100% { opacity: 0; } }
+  }
+
   #dfg-top {
     display: flex; align-items: center; justify-content: center; gap: 8px;
     font-size: 12.5px; font-weight: 700; color: #fff;
@@ -1394,7 +1412,7 @@
   #dfg-field .dfg-card { width: 34px; height: 46px; }
   #dfg-field .dfg-card .r { font-size: 15px; }
 
-  #dfg-act { display: flex; gap: 8px; justify-content: center; }
+  #dfg-act { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
   #dfg-act button { min-width: 96px; }
 
   /* ルールを決める画面(ゲームマスターだけ)。
@@ -1405,8 +1423,8 @@
   #dfg-rules {
     position: absolute; inset: 0; z-index: 6; display: none;
     pointer-events: auto;
-    background: rgba(4,12,22,0.94);
-    padding: calc(54px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+    background: rgba(4,12,22,0.98);
+    padding: calc(54px + env(safe-area-inset-top)) 12px 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -1430,17 +1448,28 @@
     border: 2px solid rgba(255,255,255,0.4);
     display: flex; align-items: center; justify-content: center; font-size: 13px;
   }
+  #dfg-rules h5 { margin: 14px 2px 6px; font-size: 13px; color: #ffd97d; }
+  .dfg-rule.idle { opacity: 0.5; }
+  .dfg-rule.choose { justify-content: flex-start; }
+  .dfg-rule .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .dfg-rule .opts button { padding: 7px 12px; font-size: 12.5px; }
+  .dfg-rule .opts button.on { background: var(--accent2); color: #0a1c2e; border-color: transparent; }
+  /* 12ボンバーの数字えらび */
+  .dfg-ranks { flex: 1 0 100%; display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+  #dfg-act .dfg-ranks button { min-width: 0; padding: 6px 0; font-size: 16px; font-weight: 800; line-height: 1.1; }
+  .dfg-ranks small { display: block; font-size: 9.5px; font-weight: 400; opacity: 0.75; }
+  .dfg-ranks button.sel { background: #ffd97d; color: #0a1c2e; border-color: transparent; }
   .dfg-rule.on .box { border-color: var(--accent2); color: var(--accent2); }
   /* 説明は折り返させる。flex の子は既定で縮まないので、
      min-width を切らないと右端で切れる(実際そうなっていた) */
   .dfg-rule > span:last-child { min-width: 0; }
   .dfg-rule b { font-size: 13px; }
   .dfg-rule small { display: block; font-size: 11px; color: var(--dim); margin-top: 1px; }
-  /* 「とじる」は下に貼りつける。13行あるので、いちばん下まで送らないと
+  /* 「とじる」は下に貼りつける。行が多いので、いちばん下まで送らないと
      閉じられない、では戻れなくなる */
   #dfg-rules .row {
-    position: sticky; bottom: 0; padding-top: 8px;
-    background: linear-gradient(to top, rgba(4,12,22,0.96) 70%, rgba(4,12,22,0));
+    position: sticky; bottom: 0; padding: 10px 0 calc(12px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgb(4,12,22) 82%, rgba(4,12,22,0));
   }
 
   /* 波・撃退数・残り。上のバーの下に細く */
@@ -2613,6 +2642,7 @@
     <button id="walk-bow" type="button">🏹<span>いる</span></button>
     <div id="aim-result"></div>
     <!-- 大富豪。円卓に着いている間だけ出る(手札・場・出す/パス) -->
+    <div id="dfg-pop" aria-live="polite"></div>
     <div id="dfg">
       <div id="dfg-top"></div>
       <div id="dfg-field"></div>

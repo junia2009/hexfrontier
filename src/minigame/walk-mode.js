@@ -1469,6 +1469,7 @@ export class WalkMode {
     for (const a of acts ?? []) {
       this.remoteView.startAct(a.seat, a.kind);
       if (a.kind === 'kakumei') this.table?.flash(0xb06ef0);
+      else if (a.kind === 'bomb') this.table?.flash(0xff6a3d);
       else if (a.kind === 'clear') this.table?.flash(0xffd97d);
       else if (a.kind === 'win') this.table?.flash(0xfff0c0);
     }

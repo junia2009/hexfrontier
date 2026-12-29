@@ -11,8 +11,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  DECK, JOKER, RANKS, SUITS, RULES, RULE_IDS, SPADE3, TITLE_JP,
-  cardName, cleanRules, classify, createTable, defaultRules, dispatch, isJoker,
+  DECK, JOKER, RANKS, SUITS, RULES, RULE_GROUPS, RULE_IDS, SPADE3, TITLE_JP,
+  cardName, cleanRules, classify, createTable, defaultRules, dispatch, finishFoul, isJoker,
   legalPlays, playsFor, rankOf, suitOf, titlesFor, validate, viewFor,
 } from '../src/minigame/daifugo.js';
 
@@ -780,7 +780,10 @@ test('ルール: 表がそろっていて、既定が拾える', () => {
   assert.equal(new Set(RULE_IDS).size, RULE_IDS.length, 'id が重複している');
   for (const r of RULES) {
     assert.ok(r.name && r.desc, `${r.id}: 名前か説明が無い`);
-    assert.equal(typeof r.on, 'boolean', `${r.id}: 既定が真偽でない`);
+    if (r.opts) assert.ok(r.opts.some(([v]) => v === r.on), `${r.id}: 既定が選択肢に無い`);
+    else assert.equal(typeof r.on, 'boolean', `${r.id}: 既定が真偽でない`);
+    assert.ok(RULE_GROUPS.some(([g]) => g === r.group), `${r.id}: 画面に出る見出しが無い`);
+    if (r.needs) assert.ok(RULE_IDS.includes(r.needs), `${r.id}: 相手のルールが無い`);
   }
   const def = defaultRules();
   assert.deepEqual(Object.keys(def).sort(), [...RULE_IDS].sort());
@@ -791,6 +794,9 @@ test('ルール: 知らない名前や壊れた値は捨てる', () => {
   assert.equal(r.kiri8, false);
   assert.equal(r.kaidan, true, '真偽に直していない');
   assert.equal('ないるーる' in r, false, '知らない名前が入った');
+  assert.equal(cleanRules({ joker: 1 }).joker, 1);
+  assert.equal(cleanRules({ joker: 99 }).joker, 2, '選択肢に無い値が通った');
+  assert.equal(cleanRules({ limit: true }).limit, 45);
   for (const bad of [null, undefined, 'あ', 3]) {
     assert.deepEqual(cleanRules(bad), defaultRules(), `${String(bad)} で既定に戻らない`);
   }
@@ -805,6 +811,7 @@ test('通し: どの人数・どのルールでも、必ず決着まで進む', 
     {},
     Object.fromEntries(RULE_IDS.map((id) => [id, true])),   // 全部入り
     Object.fromEntries(RULE_IDS.map((id) => [id, false])),  // 全部なし
+    { ...Object.fromEntries(RULE_IDS.map((id) => [id, true])), passLimit: false, joker: 0, sekigae: 'random', start: 'random' },
   ];
   for (const rules of combos) {
     for (const n of [2, 3, 4, 5, 8]) {
@@ -817,8 +824,9 @@ test('通し: どの人数・どのルールでも、必ず決着まで進む', 
           const who = st.awaiting ? st.awaiting.player : st.players[st.turn];
           if (st.awaiting) {
             const pick = st.hands[who].slice(0, st.awaiting.count);
-            const kind = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD' }[st.awaiting.type];
-            const r = dispatch(st, { type: kind, player: who, cards: pick });
+            const ranks = [...Array(st.awaiting.count).keys()].map((i) => (seed * 3 + steps + i) % 13);
+            const kind = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD', bomb: 'BOMB' }[st.awaiting.type];
+            const r = dispatch(st, { type: kind, player: who, cards: pick, ranks });
             assert.equal(r.error, undefined, `${n}人 種${seed}: ${st.awaiting.type} が通らない (${r.error})`);
             st = r.state;
             continue;
@@ -881,4 +889,160 @@ test('札の番号: 名前と数字とマークが噛み合っている', () => 
   assert.equal(isJoker(51), false);
   // 0〜53 で名前が付く(通信に乗る番号なので抜けがあると困る)
   for (let i = 0; i < DECK; i++) assert.ok(cardName(i).length >= 2, `${i} に名前が無い`);
+});
+
+// ---- 足したローカルルール ----
+
+const last = (st, kind) => st.log.filter((e) => e.t === kind).at(-1);
+const bomb = (st, player, ...names) => dispatch(st, { type: 'BOMB', player, ranks: names.map((n) => RANKS.indexOf(n)) });
+
+for (const [id, label, low, name] of [['rokuro', '6', '5', 'ろくろ首'], ['kyukyu', '9', '8', '救急車']]) {
+  test(`${name}: ${label}を2枚で出すと場が流れ、続けて自分から`, () => {
+    const hands = {
+      0: cards(`♥${low}`, `♣${low}`, '♠3'), 1: cards(`♠${label}`, `♥${label}`, `♦${label}`, '♣K'), 2: cards('♠K', '♠A'),
+    };
+    const start = (on) => play(table(hands, { [id]: on, kiri8: false }), 0, cards(`♥${low}`, `♣${low}`));
+    const st = play(start(true), 1, cards(`♠${label}`, `♥${label}`));
+    assert.equal(st.field, null);
+    assert.equal(st.players[st.turn], 1);
+    assert.equal(last(st, 'clear').cut, id);
+    assert.ok(play(start(false), 1, cards(`♠${label}`, `♥${label}`)).field, '入れていないのに流れた');
+    // 1枚・3枚では流れない
+    assert.ok(play(table({ ...hands, 0: hands[1] }, { [id]: true }), 0, cards(`♠${label}`)).field);
+    assert.ok(play(table({ ...hands, 0: hands[1] }, { [id]: true }), 0, cards(`♠${label}`, `♥${label}`, `♦${label}`)).field);
+  });
+}
+
+test('ダウンナンバー: 1枚の場に、同じマークの1つ弱い札だけ出せる', () => {
+  const hands = { 0: cards('♦10', '♠3'), 1: cards('♦9', '♣9', '♦8', '♣K'), 2: cards('♠K') };
+  const st = play(table(hands, { down: true }), 0, cards('♦10'));
+  const go = (s, list) => deny(s, { type: 'PLAY', player: 1, cards: list });
+  assert.equal(go(st, cards('♦9')), null);
+  assert.ok(go(st, cards('♣9')), 'マークが違うのに出せる');
+  assert.ok(go(st, cards('♦8')), '2つ弱いのに出せる');
+  assert.ok(go(play(table(hands), 0, cards('♦10')), cards('♦9')), '入れていないのに出せる');
+  assert.ok(legalPlays(st, 1).some((p) => p[0] === c('♦9')), '出せる手の一覧に無い');
+});
+
+test('ダウンナンバー: 革命中は「弱い」の向きも逆', () => {
+  const st = table({ 0: cards('♦10', '♠3'), 1: cards('♦J', '♦A'), 2: cards('♠K') }, { down: true });
+  st.revolution = true;
+  const next = play(st, 0, cards('♦10'));
+  assert.equal(deny(next, { type: 'PLAY', player: 1, cards: cards('♦J') }), null);
+  assert.ok(deny(next, { type: 'PLAY', player: 1, cards: cards('♦A') }));
+});
+
+test('12ボンバー: Qの枚数だけ数字を指名し、本人も含む全員が捨てる', () => {
+  let st = play(table({
+    0: cards('♠Q', '♥Q', '♠3', '♠4', '♠5'), 1: cards('♥3', '♣3', '♥K'), 2: cards('♦4', '♦A'),
+  }, { bomber12: true }), 0, cards('♠Q', '♥Q'));
+  assert.deepEqual(st.awaiting, { type: 'bomb', player: 0, count: 2 });
+  assert.ok(bomb(st, 0, '3').error, '数が足りないのに通る');
+  assert.ok(bomb(st, 0, '3', '3').error, '同じ数字を2度選べる');
+  assert.ok(bomb(st, 1, '3', '4').error, '本人でないのに選べる');
+  assert.ok(dispatch(st, { type: 'BOMB', player: 0, ranks: [0, 13] }).error, 'ジョーカーを指名できる');
+  st = bomb(st, 0, '3', '4').state;
+  assert.deepEqual([0, 1, 2].map((p) => st.hands[p]), [cards('♠5'), cards('♥K'), cards('♦A')]);
+  assert.equal(last(st, 'bomb').n, 5);
+  assert.equal(st.players[st.turn], 1);
+});
+
+test('12ボンバー: いっぺんに上がったら、出した本人が先・あとは手番の順', () => {
+  const mid = table({
+    0: cards('♠Q', '♠3'), 1: cards('♠K'), 2: cards('♥3'), 3: cards('♦3', '♦A'),
+  }, { bomber12: true });
+  const next = bomb(play(mid, 0, cards('♠Q')), 0, '3').state;
+  assert.deepEqual(next.out, [0, 2]);
+  assert.equal(next.players[next.turn], 1);
+});
+
+test('12ボンバー: 全員の手札が無くなっても決着する', () => {
+  const st = bomb(play(table({
+    0: cards('♠Q', '♠3'), 1: cards('♥3'), 2: cards('♦3'),
+  }, { bomber12: true }), 0, cards('♠Q')), 0, '3').state;
+  assert.deepEqual(st.result.order, [0, 1, 2]);
+});
+
+test('禁止あがり: 8つを別々に選べる', () => {
+  const foul = (rules, hand, field = null) => {
+    let st = table({ 0: field ?? cards('♠4', '♣4'), 1: hand, 2: cards('♠K', '♠A') }, rules);
+    if (field) { st.hands[0].push(c('♣4')); st = play(st, 0, field); } else st.turn = 1;
+    st = play(st, 1, hand.slice(0, 1));
+    if (st.awaiting?.type === 'bomb') st = bomb(st, 1, RANKS[rankOf(st.hands[1][0])]).state;
+    else if (st.awaiting) {
+      const type = { give: 'GIVE', discard: 'DISCARD' }[st.awaiting.type];
+      st = dispatch(st, { type, player: 1, cards: st.hands[1] }).state;
+    }
+    return st.demoted.some((d) => d.player === 1 && d.why === 'foul');
+  };
+  /** 禁止の名前, 効果のルール, 手札, 場 */
+  const table8 = [
+    ['kin2', {}, ['♠2']], ['kin8', { kiri8: true }, ['♠8']], ['kinJoker', {}, ['🃏']],
+    ['kinS3', { spade3: true }, ['♠3'], ['🃏']], ['kin11', { jback: true }, ['♠J']],
+    ['kin12', { bomber12: true }, ['♠Q']], ['kin12', { bomber12: true }, ['♠Q', '♠5']],
+    ['kin7', { watashi7: true }, ['♠7']], ['kin7', { watashi7: true }, ['♠7', '♠5']],
+    ['kin10', { sute10: true }, ['♠10']], ['kin10', { sute10: true }, ['♠10', '♠5']],
+  ];
+  for (const [id, base, hand, field] of table8) {
+    const f = field ? cards(...field) : null;
+    assert.equal(foul({ ...base, [id]: true }, cards(...hand), f), true, `${id} ${hand}: 反則にならない`);
+    assert.equal(foul(base, cards(...hand), f), false, `${id} ${hand}: 入れていないのに反則`);
+  }
+  // 効果のルールが入っていなければ、ただの札
+  assert.equal(foul({ kin7: true }, cards('♠7')), false);
+});
+
+test('禁止あがり: 出す前に、渡して・捨てて無くなる反則も分かる', () => {
+  const st = table({ 0: cards('♠7', '♠5'), 1: cards('♠K') }, { watashi7: true, kin7: true });
+  assert.match(finishFoul(st, st.hands[0], cards('♠7')), /7渡し/);
+  assert.equal(finishFoul(st, st.hands[0], cards('♠5')), null);
+});
+
+test('ジョーカー: 枚数を選べて、札は配り切る', () => {
+  for (const n of [0, 1, 2]) {
+    const st = createTable({ seed: 3, players: [0, 1, 2], rules: { joker: n } });
+    const all = Object.values(st.hands).flat();
+    assert.equal(all.length, 52 + n);
+    assert.equal(all.filter(isJoker).length, n);
+  }
+});
+
+test('ジョーカーの効果: 入れると、混ぜたジョーカーも1枚に数える', () => {
+  const hands = { 0: cards('♠7', '🃏', '♠3', '♠4', '♠5'), 1: cards('♠K', '♠A') };
+  assert.equal(play(table(hands, { watashi7: true }), 0, cards('♠7', '🃏')).awaiting.count, 1);
+  assert.equal(play(table(hands, { watashi7: true, jokerFx: true }), 0, cards('♠7', '🃏')).awaiting.count, 2);
+});
+
+test('進行: スタートの札・あがり流し・パス制限', () => {
+  const st = createTable({ seed: 5, players: [0, 1, 2, 3], rules: { start: 'spade3' } });
+  assert.ok(st.hands[st.players[st.turn]].includes(c('♠3')));
+
+  const hands = { 0: cards('♠9'), 1: cards('♠10', '♠3'), 2: cards('♠J', '♠4') };
+  const flow = play(table(hands, { agari: true }), 0, cards('♠9'));
+  assert.equal(flow.field, null);
+  assert.equal(flow.players[flow.turn], 1);
+  assert.ok(play(table(hands), 0, cards('♠9')).field);
+
+  // 0が出す → 1がパス → 2が出す → 0が出す → 1に回ってくるか
+  const round = (passLimit) => {
+    let s = table({ 0: cards('♠4', '♠9', '♠3'), 1: cards('♠10', '♠J'), 2: cards('♠5', '♠K') }, { passLimit });
+    s = pass(play(s, 0, cards('♠4')), 1);
+    s = play(play(s, 2, cards('♠5')), 0, cards('♠9'));
+    return s.players[s.turn];
+  };
+  assert.equal(round(true), 2);
+  assert.equal(round(false), 1);
+});
+
+test('進行: 席替えは座る順だけを入れ替える', () => {
+  const titles = { 0: 'daihinmin', 1: 'heimin', 2: 'daifugo' };
+  const rank = createTable({ seed: 1, players: [0, 1, 2], rules: { sekigae: 'rank' }, titles });
+  assert.deepEqual(rank.players, [2, 1, 0]);
+  const orders = new Set();
+  for (let seed = 1; seed < 20; seed++) {
+    const st = createTable({ seed, players: [0, 1, 2], rules: { sekigae: 'random' } });
+    assert.deepEqual([...st.players].sort(), [0, 1, 2]);
+    orders.add(st.players.join());
+  }
+  assert.ok(orders.size > 2, '席が混ざっていない');
 });

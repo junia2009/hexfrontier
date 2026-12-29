@@ -53,20 +53,52 @@ export const byStrength = (a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(
 // ---- 入れるルール ----
 //
 // `on` は既定値。「これだけ入っていれば大富豪として成立する」ところに置く。
+// opts を持つものは入/切ではなく、並んだ値から1つ選ぶ。
+// needs は「これが入っていないと働かない」相手(画面で沈めて見せる)。
+/** @type {import('../island.d.ts').DfgRuleDef[]} */
 export const RULES = [
-  { id: 'kaidan', name: '階段', on: true, desc: '同じマークの連番3枚以上を、ひとまとまりで出せる' },
-  { id: 'kiri8', name: '8切り', on: true, desc: '8を含めて出すと場が流れ、続けて自分から出せる' },
-  { id: 'kakumei', name: '革命', on: true, desc: '同じ数字4枚(階段なら5枚)で、強さが逆さになる' },
-  { id: 'spade3', name: 'スペ3返し', on: true, desc: 'ジョーカー1枚だけの場には ♠3 で返せる' },
-  { id: 'koukan', name: 'カード交換', on: true, desc: '2回戦から、大貧民は強い札を大富豪へ渡す(大富豪は好きな札を返す)' },
-  { id: 'jback', name: 'Jバック', on: false, desc: 'J を出すと、場が流れるまで強さが逆さになる' },
-  { id: 'shibari', name: 'しばり', on: false, desc: '同じマークが続けて出ると、場が流れるまでそのマークしか出せない' },
-  { id: 'gotobashi', name: '5飛ばし', on: false, desc: '5を出すと、その枚数だけ次の人を飛ばす' },
-  { id: 'reverse9', name: '9リバース', on: false, desc: '9を出すと、順番が逆回りになる' },
-  { id: 'watashi7', name: '7渡し', on: false, desc: '7を出すと、その枚数だけ手札を次の人へ渡す' },
-  { id: 'sute10', name: '10捨て', on: false, desc: '10を出すと、その枚数だけ手札を捨てられる' },
-  { id: 'kinshi', name: '禁止上がり', on: false, desc: '2・ジョーカー・8切り・スペ3で上がると反則負け(いちばん下になる)' },
-  { id: 'miyakoochi', name: '都落ち', on: false, desc: '大富豪が1番に上がれなかったら、その場で大貧民になる' },
+  { id: 'kaidan', group: 'basic', name: '階段', on: true, desc: '同じマークの連番3枚以上を、ひとまとまりで出せる' },
+  { id: 'kakumei', group: 'basic', name: '革命', on: true, desc: '同じ数字4枚(階段なら5枚)で、強さが逆さになる' },
+  { id: 'shibari', group: 'basic', name: 'しばり', on: false, desc: '同じマークが続けて出ると、場が流れるまでそのマークしか出せない' },
+  { id: 'down', group: 'basic', name: 'ダウンナンバー', on: false, desc: '1枚の場には、同じマークなら1つ弱い札も出せる(♦10 に ♦9)' },
+  { id: 'miyakoochi', group: 'basic', name: '都落ち', on: false, desc: '大富豪が1番に上がれなかったら、その場で大貧民になる' },
+  { id: 'koukan', group: 'basic', name: 'カード交換', on: true, desc: '2回戦から、大貧民は強い札を大富豪へ渡す(大富豪は好きな札を返す)' },
+
+  { id: 'gotobashi', group: 'number', name: '5飛ばし', on: false, desc: '5を出すと、その枚数だけ次の人を飛ばす' },
+  { id: 'rokuro', group: 'number', name: 'ろくろ首', on: false, desc: '6を2枚で出すと場が流れ、続けて自分から出せる' },
+  { id: 'watashi7', group: 'number', name: '7渡し', on: false, desc: '7を出すと、その枚数だけ手札を次の人へ渡す' },
+  { id: 'kiri8', group: 'number', name: '8切り', on: true, desc: '8を含めて出すと場が流れ、続けて自分から出せる' },
+  { id: 'reverse9', group: 'number', name: '9リバース', on: false, desc: '9を出すと、順番が逆回りになる' },
+  { id: 'kyukyu', group: 'number', name: '救急車', on: false, desc: '9を2枚で出すと場が流れ、続けて自分から出せる' },
+  { id: 'sute10', group: 'number', name: '10捨て', on: false, desc: '10を出すと、その枚数だけ手札を捨てられる' },
+  { id: 'jback', group: 'number', name: '11バック', on: false, desc: 'J を出すと、場が流れるまで強さが逆さになる' },
+  { id: 'bomber12', group: 'number', name: '12ボンバー', on: false, desc: 'Q を出すと、その枚数だけ数字を指名し、全員がその数字を全部捨てる(クイーンボンバー)' },
+
+  { id: 'joker', group: 'joker', name: 'ジョーカーの枚数', on: 2, opts: [[0, 'なし'], [1, '1枚'], [2, '2枚']], desc: '山札に入れるジョーカーの数' },
+  { id: 'jokerFx', group: 'joker', name: 'ジョーカーの効果', on: false, desc: '混ぜたジョーカーも、その数字の1枚として効果に数える(7とジョーカーなら2枚渡す)' },
+  { id: 'spade3', group: 'joker', name: 'スペ3返し', on: true, desc: 'ジョーカー1枚だけの場には ♠3 で返せる' },
+
+  { id: 'kin2', group: 'finish', name: '2あがり禁止', on: false, desc: '2 を出して上がると反則負け(いちばん下になる)' },
+  { id: 'kinJoker', group: 'finish', name: 'ジョーカーあがり禁止', on: false, desc: 'ジョーカーを出して上がると反則負け' },
+  { id: 'kinS3', group: 'finish', needs: 'spade3', name: 'スペ3あがり禁止', on: false, desc: 'スペ3返しで上がると反則負け' },
+  { id: 'kin8', group: 'finish', needs: 'kiri8', name: '8切りあがり禁止', on: false, desc: '8切りで上がると反則負け' },
+  { id: 'kin7', group: 'finish', needs: 'watashi7', name: '7渡しあがり禁止', on: false, desc: '7を出して、または7渡しで手札が無くなると反則負け' },
+  { id: 'kin10', group: 'finish', needs: 'sute10', name: '10捨てあがり禁止', on: false, desc: '10を出して、または10捨てで手札が無くなると反則負け' },
+  { id: 'kin11', group: 'finish', needs: 'jback', name: '11バックあがり禁止', on: false, desc: 'J を出して上がると反則負け' },
+  { id: 'kin12', group: 'finish', needs: 'bomber12', name: '12ボンバーあがり禁止', on: false, desc: 'Q を出して、または自分のボンバーで手札が無くなると反則負け' },
+
+  { id: 'cpu', group: 'flow', name: 'CPUの強さ', on: 'normal', opts: [['easy', '弱い'], ['normal', '普通'], ['hard', '強い']], desc: '席に入れた CPU の打ちかた' },
+  { id: 'limit', group: 'flow', name: '持ち時間', on: 45, opts: [[15, '15秒'], [30, '30秒'], [45, '45秒'], [60, '60秒'], [90, '90秒']], desc: '過ぎると、代わりに弱い手が打たれる' },
+  { id: 'start', group: 'flow', name: 'スタート', on: 'dia3', opts: [['dia3', '♦3'], ['spade3', '♠3'], ['random', 'ランダム']], desc: '1回戦で最初に出す人。♦3・♠3 はその札を持つ人。2回戦からは大貧民' },
+  { id: 'sekigae', group: 'flow', name: '席替え', on: 'off', opts: [['off', 'なし'], ['random', 'ランダム'], ['rank', '順位順']], desc: '回が始まるたびに、座る順番を入れ替える' },
+  { id: 'agari', group: 'flow', name: 'あがり流し', on: false, desc: '誰かが上がると場が流れ、次の人から好きな札を出せる' },
+  { id: 'passLimit', group: 'flow', name: 'パス制限', on: true, desc: '一度パスすると、場が流れるまで出せない。切ると、次に回ってきたときまた出せる' },
+];
+
+/** 画面での見出し */
+export const RULE_GROUPS = [
+  ['basic', '基本のルール'], ['number', '数字の効果'], ['joker', 'ジョーカー'],
+  ['finish', '禁止あがり'], ['flow', 'ゲームの進行'],
 ];
 
 export const RULE_IDS = RULES.map((r) => r.id);
@@ -78,7 +110,7 @@ export function defaultRules() {
   return out;
 }
 
-// 知らない名前や壊れた値が来ても遊べるように、表にあるものだけを真偽で拾う
+// 知らない名前や壊れた値が来ても遊べるように、表にあるものだけを拾う
 /**
  * @param {any} src
  * @returns {DfgRules}
@@ -86,7 +118,13 @@ export function defaultRules() {
 export function cleanRules(src) {
   const out = defaultRules();
   if (!src || typeof src !== 'object') return out;
-  for (const r of RULES) if (r.id in src) out[r.id] = !!src[r.id];
+  for (const r of RULES) {
+    if (!(r.id in src)) continue;
+    if (!r.opts) out[r.id] = !!src[r.id];
+    else if (r.opts.some(([v]) => v === src[r.id])) out[r.id] = src[r.id];
+  }
+  // 禁止あがりが1つにまとまっていたころの設定
+  if (src.kinshi) for (const id of ['kin2', 'kinJoker', 'kin8', 'kinS3']) if (!(id in src)) out[id] = true;
   return out;
 }
 
@@ -177,6 +215,29 @@ export function classify(cards, rules = {}) {
   return { kind: 'seq', n, rank: hi, suits };
 }
 
+// その手が「どの数字を何枚出したか」。効果(7渡し・8切り…)はこれで数える。
+// ジョーカーは、ふつうは数えない。ジョーカーの効果を入れると、
+// 埋めている数字の1枚として数える。
+/**
+ * @param {DfgRules} rules
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ */
+export function effectRanks(rules, play, cards) {
+  if (!rules.jokerFx) return cards.filter((c) => !isJoker(c)).map(rankOf);
+  if (play.kind === 'seq') return Array.from({ length: play.n }, (_, i) => play.rank - i);
+  return play.rank === JOKER ? [] : cards.map(() => play.rank);
+}
+
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay} play
+ * @param {number[]} cards
+ * @param {string} label
+ */
+const countOf = (st, play, cards, label) =>
+  effectRanks(st.rules, play, cards).filter((r) => r === R[label]).length;
+
 // ---- 強さくらべ ----
 
 // いま強さが逆さかどうか。革命とJバックは重なると打ち消し合う
@@ -208,6 +269,19 @@ function isSpade3Return(st, field, play, cards) {
     && play.n === 1 && cards[0] === SPADE3;
 }
 
+// ダウンナンバー(1枚の場に、同じマークの1つ弱い札)か。
+// 強さが逆さのときは「1つ弱い」も逆を向く
+/**
+ * @param {DfgBoard} st
+ * @param {DfgPlay} field
+ * @param {DfgPlay} play
+ */
+function isDown(st, field, play) {
+  if (!st.rules.down || field.n !== 1 || play.n !== 1) return false;
+  if (field.rank === JOKER || play.rank === JOKER || field.suits[0] !== play.suits[0]) return false;
+  return play.rank === field.rank + (reversed(st) ? 1 : -1);
+}
+
 // 場に出せるか。field が null なら何でも出せる(場が流れている)
 /**
  * @param {DfgBoard} st
@@ -219,6 +293,7 @@ export function beatsField(st, play, cards) {
   if (!f) return true;
   if (isSpade3Return(st, f, play, cards)) return true;
   if (f.kind !== play.kind || f.n !== play.n) return false;
+  if (isDown(st, f, play)) return true;
   return stronger(play.rank, f.rank, reversed(st));
 }
 
@@ -232,7 +307,7 @@ export function fitsShibari(st, play) {
   return sameSuits(st.shibari, play.suits);
 }
 
-// この手で場が流れるか(8切り・スペ3返し)。
+// この手で場が流れるか。流れるなら、そのわけを返す。
 // **field は「出す前の場」を渡すこと** ── 出したあとの場を渡すと
 // スペ3返しが自分自身と比べられて、いつまでも成立しない。
 /**
@@ -242,8 +317,13 @@ export function fitsShibari(st, play) {
  * @param {number[]} cards
  */
 export function clearsField(st, field, play, cards) {
-  if (st.rules.kiri8 && cards.some((c) => !isJoker(c) && rankOf(c) === R['8'])) return true;
-  return isSpade3Return(st, field, play, cards);
+  if (isSpade3Return(st, field, play, cards)) return 'spade3';
+  if (st.rules.kiri8 && countOf(st, play, cards, '8')) return 'kiri8';
+  if (play.kind === 'set' && play.n === 2) {
+    if (st.rules.rokuro && countOf(st, play, cards, '6') === 2) return 'rokuro';
+    if (st.rules.kyukyu && countOf(st, play, cards, '9') === 2) return 'kyukyu';
+  }
+  return null;
 }
 
 // 禁止上がりに触れるか(その手で手札が空になるときだけ見る)。
@@ -261,11 +341,46 @@ export function clearsField(st, field, play, cards) {
  * @param {DfgPlay | null} [field]
  */
 export function forbiddenFinish(st, play, cards, field = st.field) {
-  if (!st.rules.kinshi) return null;
-  if (cards.some(isJoker)) return 'ジョーカーで上がると反則';
-  if (cards.some((c) => rankOf(c) === R['2'])) return '2 で上がると反則';
-  if (clearsField(st, field, play, cards)) {
-    return cards.includes(SPADE3) ? '♠3 返しで上がると反則' : '8切りで上がると反則';
+  const { rules } = st;
+  if (rules.kinJoker && cards.some(isJoker)) return 'ジョーカーで上がると反則';
+  if (rules.kin2 && cards.some((c) => rankOf(c) === R['2'])) return '2 で上がると反則';
+  const cut = clearsField(st, field, play, cards);
+  if (rules.kinS3 && cut === 'spade3') return '♠3 返しで上がると反則';
+  if (rules.kin8 && cut === 'kiri8') return '8切りで上がると反則';
+  /** @type {(rule: string, ban: string, label: string) => boolean} */
+  const hit = (rule, ban, label) => !!rules[rule] && !!rules[ban] && countOf(st, play, cards, label) > 0;
+  if (hit('watashi7', 'kin7', '7')) return FOUL.give;
+  if (hit('sute10', 'kin10', '10')) return FOUL.discard;
+  if (hit('jback', 'kin11', 'J')) return '11バックで上がると反則';
+  if (hit('bomber12', 'kin12', 'Q')) return FOUL.bomb;
+  return null;
+}
+
+const FOUL = {
+  give: '7渡しで上がると反則', discard: '10捨てで上がると反則', bomb: '12ボンバーで上がると反則',
+};
+/** 出したあとの選びで手札が尽きたときに見る禁止あがり */
+const STEP_BAN = { give: 'kin7', discard: 'kin10', bomb: 'kin12' };
+
+// その手を出すと、反則負けになるか(出す前の警告と CPU が使う)。
+// 7渡し・10捨てで残りが全部無くなる場合も含む ── 選ぶ余地なく上がってしまう
+/**
+ * @param {DfgBoard} st
+ * @param {number[]} hand
+ * @param {number[]} cards
+ */
+export function finishFoul(st, hand, cards) {
+  const play = classify(cards, st.rules);
+  if (!play) return null;
+  let rest = hand.length - cards.length;
+  if (rest === 0) return forbiddenFinish(st, play, cards);
+  if (st.rules.watashi7) {
+    rest -= countOf(st, play, cards, '7');
+    if (rest <= 0) return st.rules.kin7 ? FOUL.give : null;
+  }
+  if (st.rules.sute10) {
+    rest -= countOf(st, play, cards, '10');
+    if (rest <= 0) return st.rules.kin10 ? FOUL.discard : null;
   }
   return null;
 }
@@ -306,10 +421,12 @@ export function createTable({
     swapped: {},         // 交換で「返した」人
     result: null,        // 決着したら { order, titles }
     awaiting: null,      // { type: 'exchange'|'give'|'discard', player, count, to? }
-    pendingClear: false, // 8切りだが、先に7渡し/10捨てを選んでもらっている
+    pendingClear: null,  // 場が流れる手だが、先に7渡し/10捨て/ボンバーを選んでもらっている
+    steps: [],           // 出したあとに選ぶことの残り(7渡し → 10捨て → ボンバー)
     phase: 'playing',
     log: [],
   };
+  reseat(st);
   deal(st, shuffle);
   // 交換のある回は、まず交換から
   if (st.rules.koukan && st.titles && players.length >= 2) {
@@ -330,13 +447,28 @@ function draw(st) {
   return v;
 }
 
+// 席替え。座る順番は手番の順番でもある
+/** @param {DfgState} st */
+function reseat(st) {
+  const { titles } = st;
+  if (st.rules.sekigae === 'random') {
+    for (let i = st.players.length - 1; i > 0; i--) {
+      const j = Math.floor(draw(st) * (i + 1));
+      [st.players[i], st.players[j]] = [st.players[j], st.players[i]];
+    }
+  } else if (st.rules.sekigae === 'rank' && titles) {
+    st.players.sort((a, b) => TITLES.indexOf(titles[a]) - TITLES.indexOf(titles[b]));
+  }
+}
+
 /**
  * @param {DfgState} st
  * @param {((deck: number[]) => number[]) | null} shuffle
  */
 function deal(st, shuffle) {
   let deck = [];
-  for (let i = 0; i < DECK; i++) deck.push(i);
+  const size = 52 + Number(st.rules.joker);
+  for (let i = 0; i < size; i++) deck.push(i);
   if (shuffle) {
     deck = shuffle(deck);
   } else {
@@ -395,7 +527,7 @@ function move(st, from, to, cards) {
   st.hands[to] = [...st.hands[to], ...cards].sort(byStrength);
 }
 
-// 最初に出す人。1回戦は ♦3 を持っている人、2回戦からは前回の大貧民
+// 最初に出す人。1回戦は決めた札(ふつうは ♦3)を持っている人、2回戦からは前回の大貧民
 /** @param {DfgState} st */
 function startPlay(st) {
   st.phase = 'playing';
@@ -406,7 +538,10 @@ function startPlay(st) {
     const last = st.players.findIndex((p) => titles[p] === 'daihinmin');
     if (last >= 0) first = last;
   } else {
-    const who = st.players.findIndex((p) => st.hands[p].includes(DIA3));
+    const key = st.rules.start === 'spade3' ? SPADE3 : DIA3;
+    const who = st.rules.start === 'random'
+      ? Math.floor(draw(st) * st.players.length)
+      : st.players.findIndex((p) => st.hands[p].includes(key));
     if (who >= 0) first = who;
   }
   st.turn = first;
@@ -434,8 +569,15 @@ export function validate(st, action) {
   const a = action ?? {};
   if (st.awaiting) {
     if (a.player !== st.awaiting.player) return 'あなたの番ではありません';
-    const want = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD' }[st.awaiting.type];
+    const want = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD', bomb: 'BOMB' }[st.awaiting.type];
     if (a.type !== want) return 'いま選ぶのは別のものです';
+    if (st.awaiting.type === 'bomb') {
+      const ranks = Array.isArray(a.ranks) ? a.ranks : [];
+      if (ranks.length !== st.awaiting.count) return `数字を${st.awaiting.count}つ 選んでください`;
+      if (new Set(ranks).size !== ranks.length) return '同じ数字は選べません';
+      if (!ranks.every((r) => Number.isInteger(r) && r >= 0 && r < JOKER)) return '選べない数字です';
+      return null;
+    }
     const cards = a.cards ?? [];
     if (cards.length !== st.awaiting.count) return `${st.awaiting.count}枚 選んでください`;
     if (new Set(cards).size !== cards.length) return '同じ札は選べません';
@@ -489,15 +631,25 @@ function applyChoice(st, action) {
     const { to } = wait;
     move(st, player, to, cards);
     st.log.push({ t: 'give', from: player, to, n: cards.length });
+  } else if (wait.type === 'bomb') {
+    const ranks = [...(action.ranks ?? [])];
+    let n = 0;
+    for (const p of st.players) {
+      const keep = st.hands[p].filter((c) => !ranks.includes(rankOf(c)));
+      n += st.hands[p].length - keep.length;
+      st.hands[p] = keep;
+    }
+    st.log.push({ t: 'bomb', by: player, ranks, n });
   } else {
     st.hands[player] = st.hands[player].filter((c) => !cards.includes(c));
     st.log.push({ t: 'discard', by: player, n: cards.length });
   }
   st.awaiting = null;
-  // 渡した・捨てた結果あがることがある(7渡し・10捨てで手札が尽きる)
-  if (st.hands[player].length === 0) goOut(st, player);
+  // 渡した・捨てた結果あがることがある。ボンバーでは何人もいっぺんに上がる
+  const foul = st.rules[STEP_BAN[wait.type]] ? FOUL[wait.type] : null;
+  settle(st, player, foul);
   if (st.result) return st;
-  return afterPlay(st, player, st.lastPlayed ?? []);
+  return afterPlay(st, player);
 }
 
 /** @param {DfgState} st */
@@ -533,12 +685,17 @@ function applyPlay(st, action) {
   const before = st.field;
   const wasShibari = !!before && sameSuits(before.suits, play.suits);
   const cleared = clearsField(st, before, play, cards);
+  const down = !!before && isDown(st, before, play);
+  const has = (/** @type {string} */ label) => countOf(st, play, cards, label);
 
   st.hands[me] = st.hands[me].filter((c) => !cards.includes(c));
   st.field = { cards, kind: play.kind, n: play.n, rank: play.rank, suits: play.suits, by: me };
   st.lead = me;
   st.lastPlayed = cards;
+  // パス制限を切っていると、誰かが出すたびにパスした人も戻ってこられる
+  if (!st.rules.passLimit) st.passed = {};
   st.log.push({ t: 'play', by: me, cards });
+  if (down) st.log.push({ t: 'down', by: me });
 
   // 革命(同じ数字4枚 / 階段5枚以上)
   const isKakumei = (play.kind === 'set' && play.n >= 4) || (play.kind === 'seq' && play.n >= 5);
@@ -547,7 +704,7 @@ function applyPlay(st, action) {
     st.log.push({ t: 'kakumei', by: me, on: st.revolution });
   }
   // Jバック(場が流れるまで)
-  if (st.rules.jback && cards.some((c) => !isJoker(c) && rankOf(c) === R['J'])) {
+  if (st.rules.jback && has('J')) {
     st.jback = true;
     st.log.push({ t: 'jback', by: me });
   }
@@ -557,72 +714,66 @@ function applyPlay(st, action) {
     st.log.push({ t: 'shibari', suits: st.shibari });
   }
   // 9リバース
-  if (st.rules.reverse9 && cards.some((c) => !isJoker(c) && rankOf(c) === R['9'])) {
+  if (st.rules.reverse9 && has('9')) {
     st.dir = -st.dir;
     st.log.push({ t: 'reverse', by: me });
   }
 
-  if (st.hands[me].length === 0) {
-    // 禁止上がりに触れていたら、上がりではなく反則負け
-    const foul = forbiddenFinish(st, play, cards, before);
-    if (foul) demote(st, me, 'foul', foul);
-    else goOut(st, me);
-  }
+  // 禁止上がりに触れていたら、上がりではなく反則負け
+  settle(st, me, st.hands[me].length ? null : forbiddenFinish(st, play, cards, before));
   if (st.result) return st;
 
-  // 7渡し・10捨ては出したあとに選ぶ。上がった人はもう渡すものがない
-  const pending = st.hands[me].length ? pendingChoice(st, me, cards) : null;
-  if (pending) {
-    st.pendingClear = cleared;
-    st.awaiting = pending;
-    return st;
+  // 7渡し・10捨て・ボンバーは出したあとに選ぶ。上がった人はもう選ばない
+  st.pendingClear = cleared;
+  st.steps = [];
+  if (st.hands[me].length) {
+    if (st.rules.watashi7 && has('7')) st.steps.push({ type: 'give', count: has('7') });
+    if (st.rules.sute10 && has('10')) st.steps.push({ type: 'discard', count: has('10') });
+    if (st.rules.bomber12 && has('Q')) st.steps.push({ type: 'bomb', count: has('Q') });
   }
-  if (cleared) {
-    st.log.push({ t: 'clear', by: me });
+  return afterPlay(st, me);
+}
+
+// 次に選んでもらうこと。無ければ null
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ * @returns {DfgAwaiting | null}
+ */
+function nextStep(st, me) {
+  const left = st.hands[me].length;
+  const step = left ? st.steps?.shift() : null;
+  if (!step) return null;
+  if (step.type === 'bomb') return { type: 'bomb', player: me, count: step.count };
+  const count = Math.min(step.count, left);
+  if (step.type === 'give') return { type: 'give', player: me, count, to: nextActive(st, me) };
+  return { type: 'discard', player: me, count };
+}
+
+// 出したあと。選ぶことが残っていれば待ち、無ければ手番を送る
+/**
+ * @param {DfgState} st
+ * @param {number} me
+ */
+function afterPlay(st, me) {
+  st.awaiting = nextStep(st, me);
+  if (st.awaiting) return st;
+  st.steps = [];
+  const why = st.pendingClear;
+  st.pendingClear = null;
+  if (why) {
+    st.log.push({ t: 'clear', by: me, cut: why });
     clearField(st, me);
     return st;
   }
-  return afterPlay(st, me, cards);
-}
-
-// 7渡し / 10捨ての待ちを作る。両方あるときは 7 が先(数字の順)
-/**
- * @param {DfgState} st
- * @param {number} me
- * @param {number[]} cards
- * @returns {DfgAwaiting | null}
- */
-function pendingChoice(st, me, cards) {
-  /** @param {string} label */
-  const count = (label) => cards.filter((c) => !isJoker(c) && rankOf(c) === R[label]).length;
-  if (st.rules.watashi7) {
-    const n = Math.min(count('7'), st.hands[me].length);
-    if (n > 0) return { type: 'give', player: me, count: n, to: nextActive(st, me) };
-  }
-  if (st.rules.sute10) {
-    const n = Math.min(count('10'), st.hands[me].length);
-    if (n > 0) return { type: 'discard', player: me, count: n };
-  }
-  return null;
-}
-
-// 出したあとの手番送り
-/**
- * @param {DfgState} st
- * @param {number} me
- * @param {number[]} [cards]
- */
-function afterPlay(st, me, cards = []) {
-  if (st.pendingClear) {
-    st.pendingClear = false;
-    st.log.push({ t: 'clear', by: me });
+  // あがり流し: 出した人が上がったら、次の人から出し直す
+  if (st.rules.agari && st.out.includes(me)) {
+    st.log.push({ t: 'clear', by: me, cut: 'agari' });
     clearField(st, me);
     return st;
   }
   let step = 1;
-  if (st.rules.gotobashi) {
-    step += cards.filter((c) => !isJoker(c) && rankOf(c) === R['5']).length;
-  }
+  if (st.rules.gotobashi && st.field) step += countOf(st, st.field, st.field.cards, '5');
   advance(st, step);
   return st;
 }
@@ -701,19 +852,30 @@ function advance(st, step) {
   st.turn = at;
 }
 
+// 手札が無くなった人を上がらせる。ボンバーでは何人もいっぺんに無くなるので、
+// **出した本人が先、あとは手番の順**に数える。foul は本人の反則のわけ。
 /**
  * @param {DfgState} st
  * @param {number} me
+ * @param {string | null} foul
  */
-function goOut(st, me) {
-  st.out.push(me);
-  st.log.push({ t: 'out', by: me, place: st.out.length });
-  // 都落ち: 前回の大富豪が1番に上がれなかった
-  if (st.rules.miyakoochi && st.out.length === 1 && st.titles) {
+function settle(st, me, foul) {
+  const at = st.players.indexOf(me);
+  const n = st.players.length;
+  for (let i = 0; i < n; i++) {
+    const p = st.players[((at + i * st.dir) % n + n) % n];
+    if (st.hands[p].length || st.out.includes(p) || st.demoted.some((d) => d.player === p)) continue;
+    if (p === me && foul) {
+      fall(st, p, 'foul', foul);
+      continue;
+    }
+    st.out.push(p);
+    st.log.push({ t: 'out', by: p, place: st.out.length });
+    // 都落ち: 前回の大富豪が1番に上がれなかった
     const { titles } = st;
-    const king = st.players.find((p) => titles[p] === 'daifugo');
-    if (king != null && king !== me && st.hands[king].length > 0) {
-      demote(st, king, 'miyakoochi');
+    if (st.rules.miyakoochi && st.out.length === 1 && titles) {
+      const king = st.players.find((q) => titles[q] === 'daifugo');
+      if (king != null && king !== p && !st.demoted.some((d) => d.player === king)) fall(st, king, 'miyakoochi');
     }
   }
   checkFinish(st);
@@ -726,11 +888,10 @@ function goOut(st, me) {
  * @param {DfgWhy} why
  * @param {string | null} [reason]
  */
-function demote(st, me, why, reason = null) {
+function fall(st, me, why, reason = null) {
   st.hands[me] = [];
   st.demoted.push({ player: me, why, reason });
   st.log.push({ t: why, by: me, reason });
-  checkFinish(st);
 }
 
 /** @param {DfgState} st */
@@ -766,12 +927,16 @@ export function retire(st, pid) {
   const wasAwaited = st.awaiting?.player === pid;
   // 出したあとの 7渡し/10捨てを待っていたなら、そこは飛ばす
   // (選ぶ人がもう居ない)。8切りだけは効かせる。
-  if (wasAwaited) st.awaiting = null;
+  if (wasAwaited) {
+    st.awaiting = null;
+    st.steps = [];
+  }
   st.passed[pid] = true;
-  demote(st, pid, 'left');
+  fall(st, pid, 'left');
+  checkFinish(st);
   if (st.result) return st;
   if (st.pendingClear) {
-    st.pendingClear = false;
+    st.pendingClear = null;
     clearField(st, null);
     return st;
   }

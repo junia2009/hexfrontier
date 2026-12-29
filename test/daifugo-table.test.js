@@ -7,10 +7,14 @@
 //   - 決着で結果へ、席を立たれても回が壊れない、放置されたら代わりに打つ
 
 import test from 'node:test';
+import { choosePick, choosePlay } from '../src/minigame/meet/daifugo-cpu.js';
+import { rngNext } from '../src/rng.js';
 import assert from 'node:assert/strict';
 
 import { DaifugoTable, AUTO_MS, TABLE_MS, dealSeed, weakestPlay } from '../src/minigame/meet/daifugo-table.js';
-import { defaultRules, legalPlays, rankOf } from '../src/minigame/daifugo.js';
+import {
+  RULES, createTable, defaultRules, dispatch, legalPlays, rankOf,
+} from '../src/minigame/daifugo.js';
 import { contestOutcome } from '../src/minigame/contest.js';
 
 const at = (t) => t;
@@ -352,4 +356,57 @@ test('結果: 抜けた人がいても、上がった順のまま数える', () 
   assert.equal(v.rank.at(-1).seat, 1, '抜けた人が最下位になっていない');
   assert.equal(contestOutcome(v, 1).won, false, '抜けた人が優勝になっている');
   assert.equal(contestOutcome(v, v.rank[0].seat).won, true);
+});
+
+// ---- ルールで変わる進めかた ----
+
+test('持ち時間: 選んだ秒数で代わりに打つ', () => {
+  const c = seated([0, 1, 2], 1000, { limit: 15 });
+  assert.equal(c.autoMs, 15000);
+  assert.equal(c.view(at(1000)).turnRemain, 15000);
+});
+
+test('12ボンバー: 席からの数字が卓に届く。放っておくと代わりに選ぶ', () => {
+  const make = () => {
+    const c = seated([0, 1, 2]);
+    c.table.rules.bomber12 = true;
+    c.table.awaiting = { type: 'bomb', player: 1, count: 1 };
+    return c;
+  };
+  const a = make();
+  const kings = [0, 1, 2].flatMap((p) => a.table.hands[p]).filter((x) => x < 52 && x % 13 === 10).length;
+  assert.equal(kings, 4);
+  a.command(1, 'pick', { ranks: [10] }, at(1001));
+  assert.equal(a.table.awaiting, null);
+  assert.equal([0, 1, 2].flatMap((p) => a.table.hands[p]).filter((x) => x < 52 && x % 13 === 10).length, 0);
+  const b = make();
+  b.tick(at(AUTO_MS));
+  assert.equal(b.table.awaiting, null, '待ちのまま止まった');
+});
+
+// どの強さでも、全部のルールを入れて止まらずに終わる。強いほうが上に来る
+test('CPUの強さ: 止まらずに打ち切り、強いほうが上位に来る', () => {
+  const all = Object.fromEntries(RULES.map((r) => [r.id, r.opts ? r.on : true]));
+  const types = { exchange: 'EXCHANGE', give: 'GIVE', discard: 'DISCARD', bomb: 'BOMB' };
+  const rank = { easy: 0, hard: 0 };
+  const games = 40;
+  for (let g = 1; g <= games; g++) {
+    let st = createTable({ seed: g, players: [0, 1, 2, 3], rules: g % 2 ? all : {} });
+    let r = g;
+    const rand = () => { const [s, v] = rngNext(r); r = s; return v; };
+    const level = (p) => ((p + g) % 2 ? 'hard' : 'easy');
+    for (let i = 0; i < 2000 && !st.result; i++) {
+      const who = st.awaiting?.player ?? st.players[st.turn];
+      st.rules.cpu = level(who);
+      const cs = st.awaiting ? null : choosePlay(st, who, rand);
+      const act = st.awaiting ? { type: types[st.awaiting.type], ...choosePick(st, st.awaiting, rand) }
+        : cs ? { type: 'PLAY', cards: cs } : { type: 'PASS' };
+      const out = dispatch(st, { ...act, player: who });
+      assert.equal(out.error, undefined, `種${g}: 通らない手 ${JSON.stringify(act)}`);
+      st = out.state;
+    }
+    assert.ok(st.result, `種${g}: 終わらない`);
+    st.result.order.forEach((p, i) => { rank[level(p)] += i; });
+  }
+  assert.ok(rank.hard < rank.easy, `強いほうが下位: ${JSON.stringify(rank)}`);
 });

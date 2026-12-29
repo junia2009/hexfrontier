@@ -122,7 +122,7 @@ test('大富豪の卓: 札は押すたびに選ぶ/外すが入れ替わる', ()
   assert.deepEqual(app.sent, [['play', { cards: [b] }]]);
   // 出したあとは何も選んでいない
   dfg.onAct('dfg-pick');
-  assert.deepEqual(app.sent[1], ['pick', { cards: [] }]);
+  assert.deepEqual(app.sent[1], ['pick', { cards: [], ranks: [] }]);
 });
 
 test('大富豪の卓: ルールは押したものだけ裏返して送る', () => {
@@ -132,6 +132,42 @@ test('大富豪の卓: ルールは押したものだけ裏返して送る', () 
   assert.ok('kakumei' in base, 'ルールの id が変わった');
   assert.deepEqual(app.sent, [['rules', { rules: { ...base, kakumei: !base.kakumei } }]]);
   assert.deepEqual(app.contest.rules, base, '届いた表を書き換えている');
+});
+
+test('大富豪の卓: 値から選ぶルールは、押した値を送る。初期化で既定に戻す', () => {
+  const app = dfgApp();
+  const dfg = createDaifugoPanel(app);
+  dfg.onAct('dfg-rule', 'joker=1');
+  assert.equal(app.sent[0][1].rules.joker, 1);
+  dfg.onAct('dfg-rules-reset');
+  assert.deepEqual(app.sent[1], ['rules', { rules: defaultRules() }]);
+});
+
+test('大富豪の卓: 12ボンバーは数字を選ぶと送れる', () => {
+  const app = dfgApp(0);
+  app.contest.table.awaiting = { type: 'bomb', player: 0, count: 1 };
+  const dfg = createDaifugoPanel(app);
+  dfg.render();
+  assert.match(el('dfg-act').innerHTML, /data-act="dfg-pick" disabled/);
+  dfg.onAct('dfg-rank', '3');
+  dfg.onAct('dfg-rank', '5');   // 1つしか選べないので入れ替わる
+  assert.doesNotMatch(el('dfg-act').innerHTML, /data-act="dfg-pick" disabled/);
+  dfg.onAct('dfg-pick');
+  assert.deepEqual(app.sent[0], ['pick', { cards: [], ranks: [5] }]);
+});
+
+test('大富豪の卓: 起きた技を卓の上に出す。着席したときの古いぶんは出さない', () => {
+  const app = dfgApp(0);
+  app.walk = { setTableField() {}, setTableTurn() {}, setTableHands() {}, setTableActs() {} };
+  const t = app.contest.table;
+  t.log = [{ t: 'clear', by: 1, cut: 'kiri8' }];
+  const dfg = createDaifugoPanel(app);
+  dfg.render();
+  assert.doesNotMatch(el('dfg-pop').innerHTML ?? '', /8切り/);
+  const more = [{ t: 'bomb', by: 2, ranks: [3, 9], n: 5 }, { t: 'clear', by: 1, cut: 'kyukyu' }];
+  app.contest.table = { ...t, log: [...t.log, ...more] };
+  dfg.render();
+  assert.match(el('dfg-pop').innerHTML, /12ボンバー.*席2: 6・Q が消えた\(5枚\).*救急車/);
 });
 
 test('大富豪の卓: 自分の番だけ「出す」が出て、選ぶと押せる', () => {

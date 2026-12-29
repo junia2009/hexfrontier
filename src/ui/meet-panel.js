@@ -44,7 +44,7 @@ const mmss = (ms) => {
   /** @param {Record<string, boolean>} rules */
   function dfgRuleNames(rules) {
     const now = rules ?? defaultRules();
-    const on = DFG_RULES.filter((r) => now[r.id]).map((r) => r.name);
+    const on = DFG_RULES.filter((r) => !r.opts && now[r.id] && (!r.needs || now[r.needs])).map((r) => r.name);
     return on.length ? `入れるルール: ${on.join(' ・ ')}` : '入れるルール: なし(いちばん素の大富豪)';
   }
 
